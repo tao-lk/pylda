@@ -15,6 +15,13 @@ from pylda.topic_coherence.text_analysis import (
 
 logger = logging.getLogger(__name__)
 
+# Token count one worker must receive before spawning it pays off. Derived from measurement:
+# a child process costs about 0.6s to start because it re-imports numpy, scipy and the
+# package, while one process walks roughly 170k tokens per second, so break-even sits near
+# 100k tokens. The value is deliberately conservative, spending a little time we could have
+# parallelised rather than paying 0.6s per worker for a corpus that finishes in 0.2s.
+_TOKENS_PER_PROCESS = 100_000
+
 
 def p_boolean_document(corpus, segmented_topics):
     """Perform the boolean document probability estimation. Boolean document estimates the probability of a single word
@@ -73,6 +80,39 @@ def p_boolean_document(corpus, segmented_topics):
     """
     top_ids = unique_ids_from_segments(segmented_topics)
     return CorpusAccumulator(top_ids).accumulate(corpus)
+
+
+def _token_count(texts):
+    """Return the total number of tokens, or None when the input cannot be measured cheaply.
+
+    ``texts`` may be any iterable, including a generator that must not be consumed here,
+    so measurement is limited to sequences, which can be counted without side effects.
+    """
+    try:
+        len(texts)
+    except TypeError:
+        return None
+    try:
+        return sum(len(text) for text in texts)
+    except TypeError:
+        return None
+
+
+def _workers_worth_spawning(processes, texts):
+    """Lower the process count when the corpus is too small to repay worker start-up.
+
+    A worker costs about 0.6s to start on this machine, because every child re-imports
+    numpy, scipy and the package. A single process walks roughly 170k tokens per second,
+    so a worker needs about 100k tokens before it breaks even. Below that threshold the
+    serial accumulator is both faster and bit-for-bit identical, because merging partial
+    results only adds integer counts.
+    """
+    if processes <= 1:
+        return 1
+    tokens = _token_count(texts)
+    if tokens is None:
+        return processes
+    return max(1, min(processes, tokens // _TOKENS_PER_PROCESS))
 
 
 def p_boolean_sliding_window(texts, segmented_topics, dictionary, window_size, processes=1):
@@ -148,10 +188,13 @@ def p_boolean_sliding_window(texts, segmented_topics, dictionary, window_size, p
 
     """
     top_ids = unique_ids_from_segments(segmented_topics)
+    processes = _workers_worth_spawning(processes, texts)
     if processes <= 1:
         accumulator = WordOccurrenceAccumulator(top_ids, dictionary)
     else:
         accumulator = ParallelWordOccurrenceAccumulator(processes, top_ids, dictionary)
+    logger.info("using %s to estimate probabilities from sliding windows", accumulator)
+    return accumulator.accumulate(texts, window_size)
     logger.info("using %s to estimate probabilities from sliding windows", accumulator)
     return accumulator.accumulate(texts, window_size)
 

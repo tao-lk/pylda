@@ -101,3 +101,6 @@ pylda/corpora/_mmreader.c
 !pylda/test/test_data/*.npy
 
 .ipynb_checkpoints
+
+bench_out/
+bench_scan.log
