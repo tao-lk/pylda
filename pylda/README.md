@@ -35,6 +35,7 @@
 6. 分布式对象前缀改为`pylda.lda_worker`与`pylda.lda_dispatcher`，与gensim的`gensim.lda_worker`区分开，同一台机器上两套包同时跑分布式时不会抢同名Pyro4对象。
 7. `utils`里的版本别名保持上游名字`gensim_version`，不做改名，取值为本包版本0.0.1。
 8. 根包`__version__`为`0.0.1`，声明与上游版本解耦。
+9. `pylda.vis`是把pyLDAvis 3.4.1的可视化模块整体搬进包内，导入路径改成相对导入，`import pylda.vis`不会再加载pyLDAvis。内核计算与pyLDAvis逐值相同，另加了一个不依赖d3的canvas查看器，见可视化一节。
 
 ## 性能优化
 
@@ -118,6 +119,48 @@ print(model.print_topics(num_topics=2, num_words=5))
 print(model[corpus[0]])
 print(CoherenceModel(model=model, texts=texts, dictionary=dictionary, coherence='c_v').get_coherence())
 ```
+
+## 可视化
+
+`pylda.vis`可以单独使用，不必装pyLDAvis：
+
+```python
+import pylda.vis
+from pylda.models import LdaModel
+
+model = LdaModel.load("output_pylda/lda_model")
+data = pylda.vis.prepare(model, corpus, dictionary, R=30)
+pylda.vis.show(data)                     # 在浏览器里打开
+html = pylda.vis.prepared_data_to_html(data, viewer="plus", lang="zh",
+                                        title="文旅事件主题图谱")
+open("主题气泡图.html", "w", encoding="utf-8").write(html)
+```
+
+`prepared_data_to_html`支持`viewer`、`title`、`subtitle`、`caption`、`lang`五个可选参数，全部带默认值，不传参时的调用方式与pyLDAvis一致。`viewer="plus"`输出自包含单文件，脚本与样式内联，离线双击可开；`viewer="classic"`仍走原来那套d3页面。
+
+### prepare 去掉进程池
+
+pyLDAvis的`_find_relevance`用joblib给每个lambda分片起进程，101个分片扔进11个进程，光进程池启动就占了大半时间。现在改成`_top_terms`纯numpy实现：每个lambda用`np.argpartition`取前R个候选，再用`np.lexsort`按相关度降序、同值按词id升序排定，按主题拼接后`np.unique`保首次出现去重。`n_jobs`参数保留但不再生效。
+
+| 数据 | 改动前 | 改动后 |
+| --- | --- | --- |
+| 真实模型，K=3、词表480、5942篇 | 2.27s | 0.02s |
+| 合成分布，K=20、词表20000、3000篇 | 2.11s | 1.06s |
+
+`topic_info`、`token_table`、`topic_coordinates`三个表与pyLDAvis 3.4.0逐值相等，逐一`DataFrame.equals`为True。合成数据剩下的1.06秒主要是`argpartition`本身，约0.37秒。
+
+### canvas查看器
+
+`viewer="plus"`的页面不用d3，气泡画在canvas上，20个主题首帧约130毫秒。
+
+- 交互：滚轮缩放、拖空白平移、拖单个气泡改位置、悬停看占比与前五词、单击选中、双击聚焦、Esc取消、点底部图例切换主题
+- 文本：标题、副标题、图注都可以直接改，改过之后切语言不会覆盖用户内容
+- 导出：PNG按两倍像素合成标题与图注，图例画在画布内所以一起导出；CSV导出词表全量字段
+- 其他：词表搜索、λ滑杆在词频与独特性之间连续调、气泡内直接标主题号与占比
+
+图例画在画布底部而不是浮层，是为了让导出的PNG自带图例，也避免挡住左下角的气泡。
+
+主题间距离过小、PCoA把坐标压成同一个点时，查看器会把主题按占比均分到一个小圆上并在`__ldv.degenerate`标记，避免画面上只剩一个圆。
 
 ## 验证
 
