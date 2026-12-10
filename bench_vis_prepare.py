@@ -28,7 +28,8 @@ def real_inputs():
     d = model.id2word
     texts = json.loads((PROJ / "corpus_tokens.json").read_text(encoding="utf-8"))
     bow = [d.doc2bow(t) for t in texts]
-    ttd = np.exp(model.get_topics())
+    # get_topics 返回的已经是归一化的主题-词概率，不要再取 exp
+    ttd = np.asarray(model.get_topics(), dtype=float)
     dtd = np.array([model.get_document_topics(x, minimum_probability=0.0) and
                     [p for _, p in model.get_document_topics(x, minimum_probability=0.0)]
                     for x in bow])
