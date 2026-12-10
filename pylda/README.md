@@ -2,6 +2,8 @@
 
 从Gensim 4.4.0原样提取的LDA包。除包名不同外，模块路径、类名、方法签名、参数默认值、属性、数值行为都与gensim一致，代码可以直接把`gensim`换成`pylda`继续用。
 
+包自身版本为0.0.1，与上游4.4.0解耦，后续按本包自己的节奏发版。`pylda.__version__`返回`0.0.1`，`utils.gensim_version`为同值别名，名字沿用上游不做改动。
+
 ## 携带范围
 
 | 模块 | 内容 |
@@ -29,7 +31,8 @@
 2. 上表中的23个源文件在还原包名后与gensim逐字节一致，实现零改动。
 3. 唯一一处代码改动在`topic_coherence/text_analysis.py`：把`Word2Vec`从模块顶部导入改为`WordVectorsAccumulator.accumulate`内的延迟导入。原因是pylda不携带word2vec，而LDA常用的c_v、u_mass、c_uci、c_npmi四条一致性路径都不经过这个累加器。
 4. 分布式对象前缀改为`pylda.lda_worker`与`pylda.lda_dispatcher`，与gensim的`gensim.lda_worker`区分开，同一台机器上两套包同时跑分布式时不会抢同名Pyro4对象。
-5. `utils`里的版本别名保持上游名字`gensim_version`，不做改名。
+5. `utils`里的版本别名保持上游名字`gensim_version`，不做改名，取值为本包版本0.0.1。
+6. 根包`__version__`为`0.0.1`，声明与上游版本解耦。
 
 ## 编译与安装
 

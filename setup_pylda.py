@@ -45,7 +45,7 @@ class CustomBuildExt(build_ext):
 
 setup(
     name='pylda',
-    version='4.4.0',
+    version='0.0.1',
     description='Latent Dirichlet Allocation extracted from Gensim, drop-in for gensim.models.ldamodel',
     long_description=long_description,
     long_description_content_type='text/markdown',

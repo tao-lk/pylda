@@ -53,6 +53,10 @@ RENAMED = {
 # 这样 pylda 不必携带 word2vec 及其编译扩展
 ALLOWED_MISSING = {'topic_coherence.text_analysis': {'Word2Vec'}}
 
+# 版本号相关：pylda 有自己的版本号 0.0.1，不再与 gensim 同步，
+# utils 里沿用原名 gensim_version 的别名因此取值不同，类型必须仍然是 str
+ALLOWED_VALUE_DIFF = {'utils': {'gensim_version'}}
+
 
 def public_names(obj):
     return {n for n in dir(obj) if not n.startswith('_')}
@@ -111,6 +115,10 @@ class TestApiCompat(unittest.TestCase):
                         p_name = renamed.get(attr, attr)
                         if attr in missing_ok:
                             self.assertFalse(hasattr(p, p_name))
+                            continue
+                        if attr in ALLOWED_VALUE_DIFF.get(name, set()):
+                            # 取值不同但类型一致，版本号属于包自身身份
+                            self.assertIsInstance(getattr(p, p_name), type(getattr(g, attr)))
                             continue
                         self.assertEqual(describe(getattr(g, attr)), describe(getattr(p, p_name)))
 

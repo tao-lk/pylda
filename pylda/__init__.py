@@ -10,7 +10,7 @@ The exceptions to that rule, and the modules left behind, are listed in README.m
 
 """
 
-__version__ = '4.4.0'
+__version__ = '0.0.1'
 
 import logging
 
