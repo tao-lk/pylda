@@ -31,7 +31,11 @@
       freq: '词频',
       lift: '提升度',
       empty: '没有匹配的词',
-      none: '未选择主题'
+      none: '未选择主题',
+      unitGlobal: '语料频次',
+      unitTopic: '该主题内占比',
+      metaLine: 'λ={lam}，每主题 {r} 词，数值为{unit}',
+      legendTitle: '主题 / 占比'
     },
     en: {
       title: 'LDA Topic Bubble Map',
@@ -54,7 +58,11 @@
       freq: 'freq',
       lift: 'lift',
       empty: 'no matching term',
-      none: 'no topic selected'
+      none: 'no topic selected',
+      unitGlobal: 'corpus count',
+      unitTopic: 'share within topic',
+      metaLine: 'lambda={lam}, {r} terms per topic, value is {unit}',
+      legendTitle: 'topic / share'
     }
   };
 
@@ -103,6 +111,12 @@
     this.searchText = '';
 
     this.tinfo = this.indexTerms(data.tinfo || {});
+    // 每个主题概率最高的三个词，画在气泡下面当短标签，否则读者只能看到编号
+    this.topTerms = this.topics.map(function (k) {
+      var rows = (this.tinfo['Topic' + k] || []).slice();
+      rows.sort(function (a, b) { return b.logprob - a.logprob; });
+      return rows.slice(0, 3).map(function (r) { return r.term; });
+    }, this);
     this.selected = -1;
     this.hover = -1;
     this.view = { k: 1, tx: 0, ty: 0 };
@@ -357,20 +371,22 @@
     var order = this.world.map(function (p, i) { return i; });
     var self = this;
     order.sort(function (a, b) { return self.freq[b] - self.freq[a]; });
+    this.ctx.font = '400 11px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
+    var labelW = this.ctx.measureText(I18N[this.lang].legendTitle).width + 12;
     this.ctx.font = '600 12px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
     var chips = [];
-    var x = pad, row = 0;
+    var x = pad + labelW, row = 0;
     var maxX = this.w - pad;
     for (var n = 0; n < order.length; n++) {
       var i = order[n];
       var text = this.topics[i] + '  ' + this.shareOf(i).toFixed(1) + '%';
       var cw = 16 + this.ctx.measureText(text).width + 12;
-      if (x + cw > maxX && row === 0) { row = 1; x = pad; }
+      if (x + cw > maxX && row === 0) { row = 1; x = pad + labelW; }
       if (x + cw > maxX) { break; }
       chips.push({ i: i, x: x, y: row * rowH, w: cw, h: rowH - 5, text: text });
       x += cw + gap;
     }
-    return { chips: chips, height: (row + 1) * rowH + 12 };
+    return { chips: chips, height: (row + 1) * rowH + 12, labelW: labelW };
   };
 
   Viewer.prototype.drawLegend = function () {
@@ -390,6 +406,11 @@
     ctx.font = '600 12px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
+    // 图例左端先写一行口径，说明色块是主题号加占比
+    ctx.fillStyle = '#8494a8';
+    ctx.font = '400 11px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
+    ctx.fillText(I18N[this.lang].legendTitle, 14, top + 10 + (L.chips.length ? L.chips[0].h / 2 : 10));
+    ctx.font = '600 12px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
     for (var n = 0; n < L.chips.length; n++) {
       var c = L.chips[n];
       var y = top + 10 + c.y;
@@ -439,8 +460,8 @@
     var ys = this.world.map(function (p) { return p.y; });
     var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs);
     var y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys);
-    var padx = (x1 - x0) * 0.10 || 1;
-    var pady = (y1 - y0) * 0.10 || 1;
+    var padx = (x1 - x0) * 0.06 || 1;
+    var pady = (y1 - y0) * 0.06 || 1;
     return { x0: x0 - padx, x1: x1 + padx, y0: y0 - pady, y1: y1 + pady };
   };
 
@@ -454,7 +475,7 @@
     for (var i = 0; i < this.world.length; i++) {
       rMax = Math.max(rMax, this.radius(i));
     }
-    var m = rMax + 10;
+    var m = rMax * 0.62 + 8;
     var availW = Math.max(w - 2 * m, 60);
     var availH = Math.max(h - lh - 2 * m, 60);
     var k = Math.min(availW / (b.x1 - b.x0), availH / (b.y1 - b.y0));
@@ -478,7 +499,7 @@
   Viewer.prototype.radius = function (i) {
     var maxFreq = Math.max.apply(null, this.freq) || 1;
     var span = Math.min(this.w || 800, (this.h || 520) - (this.legendH || 0));
-    var base = span * 0.085;
+    var base = span * 0.095;
     // 占比极小的主题按面积会缩到看不见，给一个最小可见半径，保证仍能悬停与点击
     return Math.max(base * Math.sqrt(Math.max(this.freq[i], 0) / maxFreq) * Math.sqrt(this.view.k), 7);
   };
@@ -588,21 +609,101 @@
         var fs = clamp(r * 0.58, 9, 24);
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillStyle = dim ? 'rgba(255,255,255,0.7)' : '#ffffff';
         ctx.font = '700 ' + fs.toFixed(1) + 'px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
         var ly = (r >= 26) ? p.y - fs * 0.34 : p.y;
+        // 白字压浅色球对比度不够，先描一圈半透明深色再填白
+        ctx.lineWidth = Math.max(2, fs * 0.14);
+        ctx.strokeStyle = 'rgba(18,36,61,0.28)';
+        ctx.strokeText(String(this.topics[i]), p.x, ly);
+        ctx.fillStyle = dim ? 'rgba(255,255,255,0.75)' : '#ffffff';
         ctx.fillText(String(this.topics[i]), p.x, ly);
         // 球够大时把占比一并写进球里，省得每次都要看图例
         if (r >= 26) {
-          ctx.font = '500 ' + (fs * 0.62).toFixed(1) + 'px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
-          ctx.fillStyle = dim ? 'rgba(255,255,255,0.6)' : 'rgba(255,255,255,0.88)';
+          ctx.font = '600 ' + (fs * 0.62).toFixed(1) + 'px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
+          ctx.lineWidth = Math.max(2, fs * 0.1);
+          ctx.strokeStyle = 'rgba(18,36,61,0.28)';
+          ctx.strokeText(this.shareOf(i).toFixed(1) + '%', p.x, p.y + fs * 0.66);
+          ctx.fillStyle = dim ? 'rgba(255,255,255,0.65)' : 'rgba(255,255,255,0.95)';
           ctx.fillText(this.shareOf(i).toFixed(1) + '%', p.x, p.y + fs * 0.66);
         }
       }
+
+      // 气泡下挂前三个主题词，静态图里也能知道这个球讲什么。
+      // 主题多的时候标签会互相压住，所以放到第二遍统一做避让，见 drawLabels
     }
     ctx.restore();
 
+    this.drawLabels(order, plotH);
     this.drawLegend();
+  };
+
+  // 标签避让：候选位置依次为下、上、右、左，与任何气泡或已放好的标签相交就换下一个，
+  // 四个位置都放不下就跳过。主题数少时全部显示，多时自动退化成只显示放得下的那些。
+  Viewer.prototype.drawLabels = function (order, plotH) {
+    var ctx = this.ctx;
+    var self = this;
+    var boxes = this.world.map(function (p, i) {
+      var s = self.toScreen(p.x, p.y);
+      return { x: s.x, y: s.y, r: self.radius(i) };
+    });
+
+    function hitsCircle(rx, ry, rw, rh, b) {
+      var nx = clamp(b.x, rx, rx + rw);
+      var ny = clamp(b.y, ry, ry + rh);
+      var dx = nx - b.x, dy = ny - b.y;
+      return dx * dx + dy * dy < (b.r + 3) * (b.r + 3);
+    }
+    function hitsRect(a, b) {
+      return !(a.x + a.w < b.x || b.x + b.w < a.x || a.y + a.h < b.y || b.y + b.h < a.y);
+    }
+
+    // 选中的主题优先，其余按占比从大到小
+    var seq = order.slice();
+    if (this.selected >= 0) {
+      seq = [this.selected].concat(seq.filter(function (i) { return i !== self.selected; }));
+    }
+
+    var placed = [];
+    ctx.font = '500 12px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'center';
+    for (var n = 0; n < seq.length; n++) {
+      var i = seq[n];
+      var terms = this.topTerms[i];
+      if (!terms || !terms.length) { continue; }
+      var text = terms.join(' · ');
+      var w = ctx.measureText(text).width;
+      var h = 16;
+      var b = boxes[i];
+      var tries = [
+        { x: b.x - w / 2, y: b.y + b.r + 4 },
+        { x: b.x - w / 2, y: b.y - b.r - 4 - h },
+        { x: b.x + b.r + 6, y: b.y - h / 2 },
+        { x: b.x - b.r - 6 - w, y: b.y - h / 2 }
+      ];
+      var spot = null;
+      for (var k = 0; k < tries.length; k++) {
+        var rect = { x: tries[k].x, y: tries[k].y, w: w, h: h };
+        if (rect.x < 4 || rect.x + rect.w > this.w - 4) { continue; }
+        if (rect.y < 4 || rect.y + rect.h > plotH - 4) { continue; }
+        var bad = false;
+        for (var m = 0; m < boxes.length && !bad; m++) {
+          if (hitsCircle(rect.x, rect.y, rect.w, rect.h, boxes[m])) { bad = true; }
+        }
+        for (var q = 0; q < placed.length && !bad; q++) {
+          if (hitsRect(rect, placed[q])) { bad = true; }
+        }
+        if (!bad) { spot = rect; break; }
+      }
+      if (!spot) { continue; }
+      placed.push(spot);
+      var ty = spot.y + spot.h / 2;
+      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+      ctx.strokeText(text, spot.x + w / 2, ty);
+      ctx.fillStyle = this.selected === i ? '#12243d' : '#33455e';
+      ctx.fillText(text, spot.x + w / 2, ty);
+    }
   };
 
   Viewer.prototype.rowsFor = function () {
@@ -635,10 +736,13 @@
       this.rowsEl.innerHTML = '<div class="ldv-empty">' + t.empty + '</div>';
       return;
     }
-    var maxRel = Math.max.apply(null, rows.map(function (r) { return Math.abs(r.relevance); })) || 1;
     var isTopic = this.selected >= 0;
+    var maxVal = Math.max.apply(null, rows.map(function (r) {
+      return self.rowValue(r, isTopic);
+    })) || 1;
     this.rowsEl.innerHTML = rows.map(function (r) {
-      var pct = Math.max(2, Math.abs(r.relevance) / maxRel * 100);
+      // 条形长度与右侧数字同源，避免出现"数字更大但条形更短"的矛盾
+      var pct = Math.max(2, self.rowValue(r, isTopic) / maxVal * 100);
       var hot = r.loglift >= 0;
       var label = self.valueLabel(r, isTopic);
       return '<div class="ldv-row" data-term="' + r.term + '" title="' + t.freq + ' ' +
@@ -696,10 +800,15 @@
     this.renderTerms();
   };
 
-  // 词条数值口径与侧栏一致：主题视图给该主题内的词频占比，全局视图给语料出现次数
+  // 词条数值口径与侧栏一致：主题视图给该主题内的词频占比，全局视图给语料出现次数。
+  // 条形长度也按这个值归一化，保证条形与数字同源。
+  Viewer.prototype.rowValue = function (r, isTopic) {
+    return (isTopic && r.total) ? (r.freq / r.total * 100) : r.freq;
+  };
+
   Viewer.prototype.valueLabel = function (r, isTopic) {
-    return isTopic && r.total ? (r.freq / r.total * 100).toFixed(1) + '%'
-                              : String(Math.round(r.freq));
+    var v = this.rowValue(r, isTopic);
+    return isTopic ? v.toFixed(1) + '%' : String(Math.round(v));
   };
 
   Viewer.prototype.ellipsize = function (c, text, maxW) {
@@ -715,11 +824,11 @@
     var t = I18N[this.lang];
     var rows = this.rowsFor();
     var isTopic = this.selected >= 0;
-    var maxRel = 0;
+    var maxVal = 0;
     for (var n = 0; n < rows.length; n++) {
-      maxRel = Math.max(maxRel, Math.abs(rows[n].relevance));
+      maxVal = Math.max(maxVal, this.rowValue(rows[n], isTopic));
     }
-    maxRel = maxRel || 1;
+    maxVal = maxVal || 1;
 
     c.textAlign = 'left';
     c.textBaseline = 'middle';
@@ -731,17 +840,26 @@
       : t.termsDefault;
     c.fillText(this.ellipsize(c, head, w), x, y + 10);
 
+    // 表头补口径：排序用的 λ、每主题词数、数字单位，否则同一张图换个 λ 就不可复现
+    var unit = isTopic ? t.unitTopic : t.unitGlobal;
+    c.fillStyle = '#8494a8';
+    c.font = '400 11px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
+    c.fillText(this.ellipsize(c, t.metaLine.replace('{lam}', this.lam.toFixed(2))
+                                        .replace('{r}', this.R)
+                                        .replace('{unit}', unit), w), x, y + 28);
+
     if (!rows.length) {
       c.fillStyle = '#8494a8';
       c.font = '400 12px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
-      c.fillText(t.empty, x, y + 40);
+      c.fillText(t.empty, x, y + 54);
       return;
     }
 
-    var top = y + 30;
-    var rowH = clamp((h - 44) / rows.length, 15, 27);
-    var numW = 44;
-    var trackW = w - numW - 96;
+    var top = y + 44;
+    var rowH = clamp((h - 58) / rows.length, 15, 27);
+    var numW = Math.max(46, w * 0.15);
+    var termW = Math.max(70, w * 0.30);
+    var trackW = w - numW - termW - 10;
     var trackH = Math.max(5, Math.min(7, rowH * 0.3));
     for (var i = 0; i < rows.length; i++) {
       var r = rows[i];
@@ -749,14 +867,14 @@
       c.font = '500 12px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
       c.fillStyle = '#33455e';
       c.textAlign = 'left';
-      c.fillText(this.ellipsize(c, r.term, 90), x, cy);
+      c.fillText(this.ellipsize(c, r.term, termW), x, cy);
 
-      var tx = x + 96;
+      var tx = x + termW + 6;
       c.fillStyle = '#eef2f8';
       c.fillRect(tx, cy - trackH / 2, trackW, trackH);
-      var rel = Math.max(Math.abs(r.relevance) / maxRel, 0.02);
+      var frac = Math.max(this.rowValue(r, isTopic) / maxVal, 0.02);
       c.fillStyle = r.loglift >= 0 ? '#4a7bf7' : '#9aa8bd';
-      c.fillRect(tx, cy - trackH / 2, trackW * rel, trackH);
+      c.fillRect(tx, cy - trackH / 2, trackW * frac, trackH);
 
       c.fillStyle = '#5b6b80';
       c.textAlign = 'right';
