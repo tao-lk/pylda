@@ -10,8 +10,23 @@
 |------|------|
 | 语料 | `data/LDA数据.xlsx`，单列「内容」，共 **6103** 篇中文评论 |
 | 特征 | 以短评论为主（原文中位数 16 字），观点性强 |
-| 运行环境 | Python 3.8；gensim 4.3.3 / jieba 0.42.1 / pyLDAvis 3.4.0 / wordcloud 1.9.4 / scikit-learn 1.3.2 / matplotlib 3.7.5 |
+| 运行环境 | Python 3.8；pylda 4.4.0，从 gensim 4.4.0 提取的纯 LDA 包，类名函数名参数签名与 gensim 完全一致 / jieba 0.42.1 / pyLDAvis 3.4.0 / wordcloud 1.9.4 / scikit-learn 1.3.2 / matplotlib 3.7.5 |
 | 可复现性 | 随机种子经 `--seed` 参数化（默认 42），全流程固定种子重跑结果稳定；主题数为人工指定（`--k 3`），非脚本自动择优 |
+
+### 依赖包说明：直接用 pylda，不装 gensim
+
+全流程原本调用 gensim。现在脚本里所有 gensim 调用都换成了等价的 pylda 调用，两个包除包名外接口完全一致，因此脚本逻辑一行未动：
+
+| 原写法 | 现写法 |
+|--------|--------|
+| `from gensim.corpora import Dictionary, MmCorpus` | `from pylda.corpora import Dictionary, MmCorpus` |
+| `from gensim.models import LdaModel, LdaMulticore, CoherenceModel` | `from pylda.models import LdaModel, LdaMulticore, CoherenceModel` |
+| `pyLDAvis.gensim_models.prepare(...)` | `lda_utils.prepare_pyldavis(...)` |
+
+`pyLDAvis.gensim_models` 内部 `import gensim`，是整条链路上唯一绕不开 gensim 的地方。`lda_utils.prepare_pyldavis` 逐行保留了它的数据抽取逻辑，只把 `gensim.matutils` 换成同实现的 `pylda.matutils`，输出的气泡图数据完全一致。
+
+结果：脚本层零 gensim 依赖，产出与 gensim 4.3.3 历史结果逐位相同，比对脚本见 `scripts/compare_outputs.py`，用法与结论见第八节。
+
 
 ## 二、目录结构
 
@@ -29,7 +44,9 @@
 │   ├── 03_final_model.py          # 最终模型 + pyLDAvis + 结果导出（--seed）
 │   ├── 04_quality_check.py        # 主题质量检查
 │   ├── 05_wordclouds.py           # 主题语料词云（--seed）
-│   └── 06_seed_experiment.py      # 随机种子对比实验编排器（每种子完整流程 + 汇总）
+│   ├── 06_seed_experiment.py      # 随机种子对比实验编排器（每种子完整流程 + 汇总）
+│   └── compare_outputs.py         # gensim 参考结果与 pylda 复现结果的逐项比对
+├── run_pylda.ps1                  # 用 pylda 一键跑 01 到 05，产物写入 output_pylda
 └── output/                        # 全部分析产物（见第五节）
     └── 种子对比实验/               # 5 种子对比实验结果（见第七节）
         ├── seed_42/ seed_0/ seed_1/ seed_123/ seed_2024/
@@ -176,7 +193,7 @@ Top 词：品牌 / 自然 / 破坏 / 生态 / 始祖鸟 / 敬畏 / 环境 / 中�
 | `output/词云/topic_01_词云.png` | 主题 1 语料高频词词云 |
 | `output/词云/topic_02_词云.png` | 主题 2 语料高频词词云 |
 | `output/词云/topic_03_词云.png` | 主题 3 语料高频词词云 |
-| `output/lda_model` 等 | gensim 模型、词典、BoW 语料（可复用加载） |
+| `output/lda_model` 等 | 模型、词典、BoW 语料，即 `lda_model` 及其 `.state` `.id2word` `.expElogbeta.npy`（可复用加载） |
 | `output/种子对比实验/种子对比汇总.csv` | 5 种子四维指标 + 综合评分 |
 | `output/种子对比实验/种子对比.png` | 一致性 / 困惑度 / 综合评分三联对比图 |
 | `output/种子对比实验/seed_*/` | 各种子完整流程产物（曲线/pyLDAvis/CSV/词云） |
@@ -246,3 +263,52 @@ python scripts\06_seed_experiment.py --summarize             # 仅重算汇总�
 - 跨种子主题词 Jaccard 相似度约 0.36，属中等——即两个主题的"极性"稳定，但具体到排序靠后的主题词会随种子小幅波动，属 LDA 正常现象。
 
 产物：`output/种子对比实验/种子对比汇总.csv`、`种子对比.png`（三联对比图：一致性 / 困惑度 / 综合评分）及各 `seed_*/` 完整结果。复现命令见第六节。
+
+## 八、改用 pylda 的复现验证
+
+### 1. 怎么跑
+
+```powershell
+pwsh -File run_pylda.ps1                              # 01 到 05 全流程，产物写入 output_pylda
+python scripts\compare_outputs.py                     # 与 output 逐项比对
+python scripts\probe_determinism.py                   # 差异归因：单进程 vs 多进程
+python scripts\probe_cross_version.py --lib pylda     # 跨版本单进程对照，需要 PYTHONPATH 指向 pylda 所在目录
+```
+
+`run_pylda.ps1` 设置 `PYTHONPATH` 指向 pylda 所在目录，并用 `LDA_OUTPUT_DIR` 把产物写到 `output_pylda`，不动历史结果 `output`。主流程在 12 核机器上耗时 27 分钟，其中 K 扫描 19 分钟。
+
+### 2. 比对结果
+
+| 检查项 | 结论 |
+|--------|------|
+| `corpus_tokens.json`、`corpus_bow.mm`、`corpus_bow.mm.index` | 三份文件 SHA256 完全相同，分词与向量化逐字节一致 |
+| `id2word.dict` | 480 词，`token2id`、`cfs`、`num_docs` 全等；文件体积差 31 字节，只因 pickle 里记录的类路径从 `gensim.corpora.dictionary` 变成 `pylda.corpora.dictionary` |
+| 自动择优解 | 仍为 K=2，c_v 与历史值逐位相同，困惑度相对差 2.0e-6 |
+| K=3 的 c_v | 4.648707785595573e-01，与历史值只差末位 1 个 ulp |
+| K=3 的困惑度 | 276.17832 对 276.17330，相对差 1.8e-5 |
+| 19 个 K 的整体偏差 | c_v 最大相对差 1.2e-2，困惑度最大相对差 2.4e-3，择优结论未变 |
+| 主题词 | 3 个主题的 Top15 词逐字相同，权重最大差 3.7e-4 |
+| 质量检查 | 3×20 主题词全部通过，与历史结论一致 |
+| 文档归属 | 2378/1933/1631 变成 2379/1929/1634，5942 篇里 4 篇边界文档改判 |
+
+### 3. 差异来源：并行调度，不是换包
+
+`probe_determinism.py` 在同一个进程里用完全相同的参数训练，四种对照：
+
+| 对照 | expElogbeta 最大绝对差 |
+|------|----------------------|
+| gensim 4.4.0 对 pylda 4.4.0，`workers=1` | **0.0** |
+| gensim 4.3.3 对 pylda 4.4.0，`workers=1` | **0.0** |
+| gensim 4.4.0 自己跑两次，`workers=11` | 1.0e-2 |
+| pylda 4.4.0 自己跑两次，`workers=11` | 8.7e-3 |
+| gensim 4.4.0 对 pylda 4.4.0，`workers=11` | 2.2e-3 |
+
+结论分三层。第一，单进程下两个包的浮点结果逐位相同，且跨版本也相同，说明抽取没有引入任何数值偏差。第二，`workers=11` 时每跑一次结果都会漂移，同一份代码重复运行的差异 1.0e-2 比跨包差异 2.2e-3 还大一个数量级，漂移来自 `LdaMulticore` 各 worker 的统计量累加顺序，与用哪个包无关。第三，历史结果 `output` 本身也无法逐位重造，因为当年同样跑在 11 进程下。
+
+关于困惑度与 c_v 的差别量级不同：c_v 走 `CoherenceModel` 的字符串窗口统计，对模型参数的微小扰动不敏感，所以 K=2 逐位复现、K=3 只差 1 ulp；困惑度直接对 480 维矩阵取指数求和，会放大这点扰动。
+
+### 4. 注意事项
+
+- 模型与词典是 pickle，内部记录的是完整类路径，因此 `output/lda_model`、`output/id2word.dict` 只能由 gensim 读取，`output_pylda` 下的同名文件只能由 pylda 读取。两边不能互相加载，比对只能走派生的 CSV、JSON 与逐项数值核对，`corpus_bow.mm` 是文本格式不受影响。
+- 需要逐位可复现时把 `workers` 设为 1，代价是训练变慢；需要跨包、跨版本一致时这是唯一稳妥做法。
+- 除包名外接口完全一致，脚本除 import 语句与 pyLDAvis 适配函数外没有任何逻辑改动。

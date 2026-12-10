@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""LDA 流水线共享工具：路径、停用词/同义词加载、中文字体、文本清洗与分词。"""
+"""LDA 流水线共享工具：路径、停用词/同义词加载、中文字体、文本清洗与分词、pyLDAvis 适配。"""
 import os
 import re
 from pathlib import Path
@@ -123,3 +123,91 @@ def tokenize(text: str, stop: set, syn: dict) -> list:
             continue
         tokens.append(tok)
     return tokens
+
+
+def prepare_pyldavis(topic_model, corpus, dictionary, doc_topic_dist=None, **kwargs):
+    """等价于 pyLDAvis.gensim_models.prepare，只是把内部对 gensim.matutils 的依赖换成 pylda.matutils。
+
+    pyLDAvis 自带的 gensim 适配层会 import gensim，本函数保留它同样的数据抽取逻辑，
+    使整条流水线不再需要 gensim。
+
+    Parameters
+    ----------
+    topic_model : pylda.models.ldamodel.LdaModel
+        训练好的 LDA 模型。
+    corpus : MmCorpus 或 scipy CSC 矩阵
+        训练语料。
+    dictionary : pylda.corpora.dictionary.Dictionary
+        与语料对应的词典。
+    doc_topic_dist : 可选
+        已有的文档-主题分布，传入时不再重复推断。
+    **kwargs
+        透传给 pyLDAvis.prepare，例如 mds、sort_topics。
+
+    Returns
+    -------
+    pyLDAvis.PreparedData
+    """
+    import numpy as np
+    import pyLDAvis
+    from scipy.sparse import issparse
+    from pylda import matutils
+
+    if not matutils.ismatrix(corpus):
+        corpus_csc = matutils.corpus2csc(corpus, num_terms=len(dictionary))
+    else:
+        corpus_csc = corpus
+        corpus = matutils.Sparse2Corpus(corpus_csc)
+
+    vocab = list(dictionary.token2id.keys())
+    # 与 pyLDAvis 一致：零频词给一个小常数，避免气泡图里出现 0 频率
+    beta = 0.01
+    fnames_argsort = np.asarray(list(dictionary.token2id.values()), dtype=np.int_)
+    term_freqs = corpus_csc.sum(axis=1).A.ravel()[fnames_argsort]
+    term_freqs[term_freqs == 0] = beta
+    doc_lengths = corpus_csc.sum(axis=0).A.ravel()
+
+    assert term_freqs.shape[0] == len(dictionary), \
+        f"词频与词典维度不一致 {term_freqs.shape[0]} != {len(dictionary)}"
+    assert doc_lengths.shape[0] == len(corpus), \
+        f"文档长度与语料条数不一致 {doc_lengths.shape[0]} != {len(corpus)}"
+
+    if hasattr(topic_model, 'lda_alpha'):
+        num_topics = len(topic_model.lda_alpha)
+    else:
+        num_topics = topic_model.num_topics
+
+    if doc_topic_dist is None:
+        if hasattr(topic_model, 'lda_beta'):
+            gamma = topic_model.inference(corpus)
+        else:
+            gamma, _ = topic_model.inference(corpus)
+        doc_topic_dists = gamma / gamma.sum(axis=1)[:, None]
+    else:
+        if isinstance(doc_topic_dist, list):
+            doc_topic_dists = matutils.corpus2dense(doc_topic_dist, num_topics).T
+        elif issparse(doc_topic_dist):
+            doc_topic_dists = doc_topic_dist.T.todense()
+        doc_topic_dists = doc_topic_dists / doc_topic_dists.sum(axis=1)
+
+    assert doc_topic_dists.shape[1] == num_topics, \
+        f"文档-主题维度与主题数不一致 {doc_topic_dists.shape[1]} != {num_topics}"
+
+    if hasattr(topic_model, 'lda_beta'):
+        topic = topic_model.lda_beta
+    else:
+        topic = topic_model.state.get_lambda()
+    topic = topic / topic.sum(axis=1)[:, None]
+    topic_term_dists = topic[:, fnames_argsort]
+
+    assert topic_term_dists.shape[0] == doc_topic_dists.shape[1]
+
+    opts = {
+        'topic_term_dists': topic_term_dists,
+        'doc_topic_dists': doc_topic_dists,
+        'doc_lengths': doc_lengths,
+        'vocab': vocab,
+        'term_frequency': term_freqs,
+    }
+    opts.update(kwargs)
+    return pyLDAvis.prepare(**opts)

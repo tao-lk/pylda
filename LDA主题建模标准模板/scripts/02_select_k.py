@@ -10,8 +10,8 @@ import math
 import os
 
 import pandas as pd
-from gensim.corpora import Dictionary
-from gensim.models import CoherenceModel, LdaMulticore
+from pylda.corpora import Dictionary
+from pylda.models import CoherenceModel, LdaMulticore
 from loguru import logger
 
 from lda_utils import OUTPUT_DIR, ensure_dirs
@@ -89,7 +89,7 @@ def _scan_k(random_state: int) -> pd.DataFrame:
     vocab_size = len(dictionary)
     logger.info(f"词典规模 {vocab_size}")
 
-    from gensim.corpora import MmCorpus
+    from pylda.corpora import MmCorpus
     dictionary.save(str(OUTPUT_DIR / "id2word.dict"))
     MmCorpus.serialize(str(OUTPUT_DIR / "corpus_bow.mm"), bow)
     logger.info("词典与BoW语料已保存")

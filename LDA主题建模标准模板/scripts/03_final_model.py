@@ -5,12 +5,12 @@ import json
 
 import pandas as pd
 import pyLDAvis
-import pyLDAvis.gensim_models as gensimvis
-from gensim.corpora import Dictionary, MmCorpus
-from gensim.models import LdaMulticore
+from pylda.corpora import Dictionary, MmCorpus
+from pylda.models import LdaMulticore
 from loguru import logger
 
-from lda_utils import OUTPUT_DIR, ensure_dirs, setup_matplotlib_chinese
+from lda_utils import (OUTPUT_DIR, ensure_dirs, prepare_pyldavis,
+                       setup_matplotlib_chinese)
 
 PASSES = 15
 TOPN = 15
@@ -45,7 +45,7 @@ def main():
     logger.success("最终模型已保存")
 
     logger.info("生成 pyLDAvis 气泡图")
-    vis = gensimvis.prepare(model, bow, dictionary, mds="mmds", sort_topics=False)
+    vis = prepare_pyldavis(model, bow, dictionary, mds="mmds", sort_topics=False)
     pyLDAvis.save_html(vis, str(OUTPUT_DIR / "pyLDAvis气泡图.html"))
     logger.success("pyLDAvis 气泡图已保存")
 

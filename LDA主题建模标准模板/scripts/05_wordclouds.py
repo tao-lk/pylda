@@ -4,7 +4,7 @@ import argparse
 import json
 from collections import Counter
 
-from gensim.models import LdaModel
+from pylda.models import LdaModel
 from loguru import logger
 from wordcloud import WordCloud
 
@@ -24,7 +24,7 @@ def main():
     model = LdaModel.load(str(OUTPUT_DIR / "lda_model"))
     corpus = json.loads((OUTPUT_DIR / "corpus_tokens.json").read_text(encoding="utf-8"))
 
-    from gensim.corpora import MmCorpus
+    from pylda.corpora import MmCorpus
     bow_corpus = MmCorpus(str(OUTPUT_DIR / "corpus_bow.mm"))
     stop = load_stopwords_all()
     font = find_chinese_font()

@@ -1,3 +1,6 @@
 # 产物由脚本重新生成，不入库
 output/
 __pycache__/
+output_pylda/
+output_probe/
+run_pylda.log

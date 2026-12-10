@@ -4,7 +4,7 @@ import json
 from collections import Counter
 
 import pandas as pd
-from gensim.models import LdaModel
+from pylda.models import LdaModel
 from loguru import logger
 
 from lda_utils import (CN_PATTERN, OUTPUT_DIR, ensure_dirs,

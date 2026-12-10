@@ -50,7 +50,7 @@ def run_pipeline_for_seed(seed: int):
 
 
 def _topic_words(model_path: Path, topn=15):
-    from gensim.models import LdaModel
+    from pylda.models import LdaModel
     m = LdaModel.load(str(model_path))
     topics = []
     for t in range(m.num_topics):
@@ -98,8 +98,8 @@ def collect_seed_metrics(seed: int):
     dt = pd.read_csv(d / "主题文档概率分布.csv")
 
     # 最终模型一致性/困惑度（在最优K上重算）
-    from gensim.corpora import Dictionary, MmCorpus
-    from gensim.models import CoherenceModel, LdaModel
+    from pylda.corpora import Dictionary, MmCorpus
+    from pylda.models import CoherenceModel, LdaModel
     corpus = json.loads((d / "corpus_tokens.json").read_text(encoding="utf-8"))
     dictionary = Dictionary.load(str(d / "id2word.dict"))
     bow = MmCorpus(str(d / "corpus_bow.mm"))
