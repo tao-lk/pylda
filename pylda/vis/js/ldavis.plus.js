@@ -19,6 +19,7 @@
       legendHint: '滚轮缩放，拖空白平移，拖气泡移动单点',
       termsDefault: '全部主题的高频词',
       termsTopic: '主题 {n} 的高频词',
+      font: '切换字号',
       lam: 'λ 相关性',
       search: '搜索词',
       png: '导出 PNG',
@@ -46,6 +47,7 @@
       legendHint: 'wheel to zoom, drag canvas to pan, drag a bubble to move it',
       termsDefault: 'Top terms across all topics',
       termsTopic: 'Top terms of topic {n}',
+      font: 'cycle text size',
       lam: 'lambda relevance',
       search: 'search terms',
       png: 'Export PNG',
@@ -126,8 +128,17 @@
 
     this.palette = this.topics.map(function (t, i) { return PALETTE[i % PALETTE.length]; });
 
+    // 画布里的文字不跟随 CSS，字号按钮要单独作用在这套尺寸上，1.2 是默认观感
+    this.tsIndex = 0;
+    this.fontScale = 1.2;
+
     this.build();
   }
+
+  Viewer.prototype.fnt = function (weight, size) {
+    return weight + ' ' + (size * this.fontScale).toFixed(1) +
+           'px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
+  };
 
   Viewer.prototype.indexTerms = function (tinfo) {
     var rows = [];
@@ -167,6 +178,7 @@
       '    <span class="ldv-gap"></span>',
       '    <button data-act="png">' + t.png + '</button>',
       '    <button data-act="csv">' + t.csv + '</button>',
+      '    <button data-act="font" title="' + t.font + '">A+</button>',
       '    <span class="ldv-gap"></span>',
       '    <input class="ldv-search" id="ldv-search" placeholder="' + t.search + '">',
       '    <button data-act="lang" class="ldv-lang">' + t.lang + '</button>',
@@ -178,6 +190,7 @@
       '    </section>',
       '    <aside class="ldv-side">',
       '      <h2 class="ldv-side-title" id="ldv-terms-title">' + t.termsDefault + '</h2>',
+      '      <p class="ldv-meta" id="ldv-meta"></p>',
       '      <div class="ldv-terms" id="ldv-rows"></div>',
       '      <label class="ldv-lam">' + t.lam + ' <b id="ldv-lamv">1.00</b>',
       '        <input type="range" id="ldv-lam" min="0" max="1" step="' + this.lamStep + '" value="1">',
@@ -193,6 +206,7 @@
     this.ctx = this.cv.getContext('2d');
     this.tip = this.root.querySelector('#ldv-tip');
     this.rowsEl = this.root.querySelector('#ldv-rows');
+    this.metaEl = this.root.querySelector('#ldv-meta');
     this.titleEl = this.root.querySelector('#ldv-terms-title');
     this.lamEl = this.root.querySelector('#ldv-lam');
     this.lamValEl = this.root.querySelector('#ldv-lamv');
@@ -241,6 +255,7 @@
       if (act === 'reset') { self.userMoved = false; self.resize(); self.fitView(); self.draw(); }
       if (act === 'png') self.exportPNG();
       if (act === 'csv') self.exportCSV();
+      if (act === 'font') self.cycleFont();
       if (act === 'lang') self.toggleLang();
     });
 
@@ -367,13 +382,14 @@
 
   // 图例画在画布底部，这样导出 PNG 时图例跟着一起出去，不会只导出一张没有图例的散点
   Viewer.prototype.legendLayout = function () {
-    var pad = 14, gap = 8, rowH = 24;
+    var pad = 14, gap = 8;
+    var rowH = 25 * this.fontScale;
     var order = this.world.map(function (p, i) { return i; });
     var self = this;
     order.sort(function (a, b) { return self.freq[b] - self.freq[a]; });
-    this.ctx.font = '400 11px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
+    this.ctx.font = this.fnt('400', 11);
     var labelW = this.ctx.measureText(I18N[this.lang].legendTitle).width + 12;
-    this.ctx.font = '600 12px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
+    this.ctx.font = this.fnt('600', 12);
     var chips = [];
     var x = pad + labelW, row = 0;
     var maxX = this.w - pad;
@@ -386,7 +402,7 @@
       chips.push({ i: i, x: x, y: row * rowH, w: cw, h: rowH - 5, text: text });
       x += cw + gap;
     }
-    return { chips: chips, height: (row + 1) * rowH + 12, labelW: labelW };
+    return { chips: chips, height: (row + 1) * rowH + 12 * this.fontScale, labelW: labelW };
   };
 
   Viewer.prototype.drawLegend = function () {
@@ -403,17 +419,17 @@
     ctx.lineTo(this.w, top + 0.5);
     ctx.stroke();
 
-    ctx.font = '600 12px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
+    var padTop = 10 * this.fontScale * 0.85;
     // 图例左端先写一行口径，说明色块是主题号加占比
     ctx.fillStyle = '#8494a8';
-    ctx.font = '400 11px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
-    ctx.fillText(I18N[this.lang].legendTitle, 14, top + 10 + (L.chips.length ? L.chips[0].h / 2 : 10));
-    ctx.font = '600 12px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
+    ctx.font = this.fnt('400', 11);
+    ctx.fillText(I18N[this.lang].legendTitle, 14, top + padTop + (L.chips.length ? L.chips[0].h / 2 : 10));
+    ctx.font = this.fnt('600', 12);
     for (var n = 0; n < L.chips.length; n++) {
       var c = L.chips[n];
-      var y = top + 10 + c.y;
+      var y = top + padTop + c.y;
       var on = this.selected === c.i;
       if (on || this.hoverLegend === c.i) {
         ctx.fillStyle = on ? 'rgba(63,111,216,0.12)' : 'rgba(18,36,61,0.05)';
@@ -421,11 +437,11 @@
         ctx.fill();
       }
       ctx.beginPath();
-      ctx.arc(c.x + 4, y + c.h / 2, 5, 0, Math.PI * 2);
+      ctx.arc(c.x + 5, y + c.h / 2, 5 * this.fontScale, 0, Math.PI * 2);
       ctx.fillStyle = this.palette[c.i];
       ctx.fill();
       ctx.fillStyle = '#334158';
-      ctx.fillText(c.text, c.x + 14, y + c.h / 2 + 0.5);
+      ctx.fillText(c.text, c.x + 14 * this.fontScale, y + c.h / 2 + 0.5);
     }
   };
 
@@ -444,11 +460,12 @@
     var L = this.L;
     if (!L) return -1;
     var top = this.h - L.height;
+    var padTop = 10 * this.fontScale * 0.85;
     if (sy < top) return -1;
     for (var n = 0; n < L.chips.length; n++) {
       var c = L.chips[n];
-      if (sx >= c.x - 5 && sx <= c.x + c.w && sy >= top + 10 + c.y &&
-          sy <= top + 10 + c.y + c.h) {
+      if (sx >= c.x - 5 && sx <= c.x + c.w && sy >= top + padTop + c.y &&
+          sy <= top + padTop + c.y + c.h) {
         return c.i;
       }
     }
@@ -542,6 +559,21 @@
     this.draw();
   };
 
+  // 字号按钮循环三档，界面文字走 --ts 变量，画布文字走 fontScale，
+  // 两者一起变，否则会出现侧栏字大而气泡标签字小的错位
+  Viewer.prototype.cycleFont = function () {
+    var STEPS = [1, 1.18, 0.85];
+    this.tsIndex = (this.tsIndex + 1) % STEPS.length;
+    var ts = STEPS[this.tsIndex];
+    var box = this.root.querySelector('.ldv');
+    if (box) { box.style.setProperty('--ts', ts); }
+    this.fontScale = 1.2 * ts;
+    this.resize();
+    if (!this.userMoved) { this.fitView(); }
+    this.renderTerms();
+    this.draw();
+  };
+
   Viewer.prototype.mix = function (hex, t) {
     var r = parseInt(hex.slice(1, 3), 16), g = parseInt(hex.slice(3, 5), 16);
     var b = parseInt(hex.slice(5, 7), 16);
@@ -606,7 +638,7 @@
       }
 
       if (r >= 9) {
-        var fs = clamp(r * 0.58, 9, 24);
+        var fs = clamp(r * 0.58, 9, 24) * Math.min(this.fontScale, 1.35);
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.font = '700 ' + fs.toFixed(1) + 'px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
@@ -664,7 +696,7 @@
     }
 
     var placed = [];
-    ctx.font = '500 12px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
+    ctx.font = this.fnt('500', 12);
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'center';
     for (var n = 0; n < seq.length; n++) {
@@ -673,7 +705,7 @@
       if (!terms || !terms.length) { continue; }
       var text = terms.join(' · ');
       var w = ctx.measureText(text).width;
-      var h = 16;
+      var h = 16 * this.fontScale;
       var b = boxes[i];
       var tries = [
         { x: b.x - w / 2, y: b.y + b.r + 4 },
@@ -731,6 +763,11 @@
       ? t.termsTopic.replace('{n}', this.topics[this.selected]) + ' · ' + t.share + ' ' +
         this.shareOf(this.selected).toFixed(1) + '%'
       : t.termsDefault;
+    if (this.metaEl) {
+      this.metaEl.textContent = t.metaLine.replace('{lam}', this.lam.toFixed(2))
+                                           .replace('{r}', this.R)
+                                           .replace('{unit}', this.selected >= 0 ? t.unitTopic : t.unitGlobal);
+    }
 
     if (!rows.length) {
       this.rowsEl.innerHTML = '<div class="ldv-empty">' + t.empty + '</div>';
@@ -833,38 +870,38 @@
     c.textAlign = 'left';
     c.textBaseline = 'middle';
     c.fillStyle = '#33455e';
-    c.font = '600 13px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
+    c.font = this.fnt('600', 13);
     var head = this.selected >= 0
       ? t.termsTopic.replace('{n}', this.topics[this.selected]) + ' · ' + t.share + ' ' +
         this.shareOf(this.selected).toFixed(1) + '%'
       : t.termsDefault;
-    c.fillText(this.ellipsize(c, head, w), x, y + 10);
+    c.fillText(this.ellipsize(c, head, w), x, y + 12);
 
     // 表头补口径：排序用的 λ、每主题词数、数字单位，否则同一张图换个 λ 就不可复现
     var unit = isTopic ? t.unitTopic : t.unitGlobal;
     c.fillStyle = '#8494a8';
-    c.font = '400 11px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
+    c.font = this.fnt('400', 11);
     c.fillText(this.ellipsize(c, t.metaLine.replace('{lam}', this.lam.toFixed(2))
                                         .replace('{r}', this.R)
-                                        .replace('{unit}', unit), w), x, y + 28);
+                                        .replace('{unit}', unit), w), x, y + 32);
 
     if (!rows.length) {
       c.fillStyle = '#8494a8';
-      c.font = '400 12px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
-      c.fillText(t.empty, x, y + 54);
+      c.font = this.fnt('400', 12);
+      c.fillText(t.empty, x, y + 58);
       return;
     }
 
-    var top = y + 44;
-    var rowH = clamp((h - 58) / rows.length, 15, 27);
+    var top = y + 48;
+    var rowH = clamp((h - 62) / rows.length, 15 * this.fontScale, 30 * this.fontScale);
     var numW = Math.max(46, w * 0.15);
     var termW = Math.max(70, w * 0.30);
     var trackW = w - numW - termW - 10;
-    var trackH = Math.max(5, Math.min(7, rowH * 0.3));
+    var trackH = Math.max(5, Math.min(8, rowH * 0.3));
     for (var i = 0; i < rows.length; i++) {
       var r = rows[i];
       var cy = top + i * rowH + rowH / 2;
-      c.font = '500 12px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
+      c.font = this.fnt('500', 12);
       c.fillStyle = '#33455e';
       c.textAlign = 'left';
       c.fillText(this.ellipsize(c, r.term, termW), x, cy);
@@ -878,7 +915,7 @@
 
       c.fillStyle = '#5b6b80';
       c.textAlign = 'right';
-      c.font = '400 11px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
+      c.font = this.fnt('400', 11);
       c.fillText(this.valueLabel(r, isTopic), x + w, cy);
     }
   };
