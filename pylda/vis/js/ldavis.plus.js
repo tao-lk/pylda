@@ -128,16 +128,23 @@
 
     this.palette = this.topics.map(function (t, i) { return PALETTE[i % PALETTE.length]; });
 
-    // 画布里的文字不跟随 CSS，字号按钮要单独作用在这套尺寸上，1.2 是默认观感
+    // 画布里的文字不跟随 CSS，字号按钮要单独作用在这套尺寸上，1.45 是默认观感
     this.tsIndex = 0;
-    this.fontScale = 1.2;
+    this.fontScale = 1.45;
 
     this.build();
   }
 
+  Viewer.prototype.fontScaleBase = 1.45;
+
   Viewer.prototype.fnt = function (weight, size) {
     return weight + ' ' + (size * this.fontScale).toFixed(1) +
            'px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
+  };
+
+  // 行高有限的场景需要自己算像素再压字号，不能让字号无限放大撑破容器
+  Viewer.prototype.fntPx = function (weight, px) {
+    return weight + ' ' + px.toFixed(1) + 'px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
   };
 
   Viewer.prototype.indexTerms = function (tinfo) {
@@ -383,7 +390,8 @@
   // 图例画在画布底部，这样导出 PNG 时图例跟着一起出去，不会只导出一张没有图例的散点
   Viewer.prototype.legendLayout = function () {
     var pad = 14, gap = 8;
-    var rowH = 25 * this.fontScale;
+    var rowH = 27 * this.fontScale;
+    var maxRows = 3;
     var order = this.world.map(function (p, i) { return i; });
     var self = this;
     order.sort(function (a, b) { return self.freq[b] - self.freq[a]; });
@@ -397,7 +405,8 @@
       var i = order[n];
       var text = this.topics[i] + '  ' + this.shareOf(i).toFixed(1) + '%';
       var cw = 16 + this.ctx.measureText(text).width + 12;
-      if (x + cw > maxX && row === 0) { row = 1; x = pad + labelW; }
+      // 字号放大后一行装不下就换行，最多三行，超出才舍弃，避免大字号只剩两三个主题
+      while (x + cw > maxX && row < maxRows - 1) { row += 1; x = pad + labelW; }
       if (x + cw > maxX) { break; }
       chips.push({ i: i, x: x, y: row * rowH, w: cw, h: rowH - 5, text: text });
       x += cw + gap;
@@ -562,12 +571,12 @@
   // 字号按钮循环三档，界面文字走 --ts 变量，画布文字走 fontScale，
   // 两者一起变，否则会出现侧栏字大而气泡标签字小的错位
   Viewer.prototype.cycleFont = function () {
-    var STEPS = [1, 1.18, 0.85];
+    var STEPS = [1, 1.28, 0.8];
     this.tsIndex = (this.tsIndex + 1) % STEPS.length;
     var ts = STEPS[this.tsIndex];
     var box = this.root.querySelector('.ldv');
     if (box) { box.style.setProperty('--ts', ts); }
-    this.fontScale = 1.2 * ts;
+    this.fontScale = this.fontScaleBase * ts;
     this.resize();
     if (!this.userMoved) { this.fitView(); }
     this.renderTerms();
@@ -638,11 +647,13 @@
       }
 
       if (r >= 9) {
-        var fs = clamp(r * 0.58, 9, 24) * Math.min(this.fontScale, 1.35);
+        // 字号跟着画布缩放，但必须被半径压住，否则大字号下数字会冲出气泡
+        var fs = Math.min(clamp(r * 0.62, 11, 30) * this.fontScale, Math.max(10, r * 0.95));
+        var showShare = r >= 26 && r >= fs * 1.5;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.font = '700 ' + fs.toFixed(1) + 'px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
-        var ly = (r >= 26) ? p.y - fs * 0.34 : p.y;
+        var ly = showShare ? p.y - fs * 0.34 : p.y;
         // 白字压浅色球对比度不够，先描一圈半透明深色再填白
         ctx.lineWidth = Math.max(2, fs * 0.14);
         ctx.strokeStyle = 'rgba(18,36,61,0.28)';
@@ -650,7 +661,7 @@
         ctx.fillStyle = dim ? 'rgba(255,255,255,0.75)' : '#ffffff';
         ctx.fillText(String(this.topics[i]), p.x, ly);
         // 球够大时把占比一并写进球里，省得每次都要看图例
-        if (r >= 26) {
+        if (showShare) {
           ctx.font = '600 ' + (fs * 0.62).toFixed(1) + 'px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
           ctx.lineWidth = Math.max(2, fs * 0.1);
           ctx.strokeStyle = 'rgba(18,36,61,0.28)';
@@ -696,7 +707,7 @@
     }
 
     var placed = [];
-    ctx.font = this.fnt('500', 12);
+    ctx.font = this.fnt('500', 13);
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'center';
     for (var n = 0; n < seq.length; n++) {
@@ -705,7 +716,7 @@
       if (!terms || !terms.length) { continue; }
       var text = terms.join(' · ');
       var w = ctx.measureText(text).width;
-      var h = 16 * this.fontScale;
+      var h = 17 * this.fontScale;
       var b = boxes[i];
       var tries = [
         { x: b.x - w / 2, y: b.y + b.r + 4 },
@@ -861,6 +872,8 @@
     var t = I18N[this.lang];
     var rows = this.rowsFor();
     var isTopic = this.selected >= 0;
+    // 右栏字号有个上限：再大就只剩两三个字加一条挤不下的短条，反而信息更少
+    var k = Math.min(this.fontScale, 2.2);
     var maxVal = 0;
     for (var n = 0; n < rows.length; n++) {
       maxVal = Math.max(maxVal, this.rowValue(rows[n], isTopic));
@@ -870,43 +883,77 @@
     c.textAlign = 'left';
     c.textBaseline = 'middle';
     c.fillStyle = '#33455e';
-    c.font = this.fnt('600', 13);
+    c.font = this.fnt('600', 14);
     var head = this.selected >= 0
       ? t.termsTopic.replace('{n}', this.topics[this.selected]) + ' · ' + t.share + ' ' +
         this.shareOf(this.selected).toFixed(1) + '%'
       : t.termsDefault;
-    c.fillText(this.ellipsize(c, head, w), x, y + 12);
+    c.fillText(this.ellipsize(c, head, w), x, y + 14 * k);
 
-    // 表头补口径：排序用的 λ、每主题词数、数字单位，否则同一张图换个 λ 就不可复现
+    // 表头补口径：排序用的 λ、每主题词数、数字单位，否则同一张图换个 λ 就不可复现。
+    // 口径行按宽度折行，宁可占两行也不要截断成看不懂的半句
     var unit = isTopic ? t.unitTopic : t.unitGlobal;
+    var meta = t.metaLine.replace('{lam}', this.lam.toFixed(2))
+                         .replace('{r}', this.R)
+                         .replace('{unit}', unit);
+    var fsMeta = 11 * k;
     c.fillStyle = '#8494a8';
-    c.font = this.fnt('400', 11);
-    c.fillText(this.ellipsize(c, t.metaLine.replace('{lam}', this.lam.toFixed(2))
-                                        .replace('{r}', this.R)
-                                        .replace('{unit}', unit), w), x, y + 32);
+    c.font = this.fntPx('400', fsMeta);
+    var metaLines = [];
+    var buf = '';
+    for (var m = 0; m < meta.length; m++) {
+      if (buf && c.measureText(buf + meta[m]).width > w - 2) {
+        metaLines.push(buf);
+        buf = meta[m];
+      } else {
+        buf += meta[m];
+      }
+    }
+    if (buf) { metaLines.push(buf); }
+    var my = y + 34 * k;
+    for (var q = 0; q < metaLines.length; q++) {
+      c.fillText(metaLines[q], x, my);
+      my += fsMeta * 1.45;
+    }
 
     if (!rows.length) {
       c.fillStyle = '#8494a8';
       c.font = this.fnt('400', 12);
-      c.fillText(t.empty, x, y + 58);
+      c.fillText(t.empty, x, my + 6 * k);
       return;
     }
 
-    var top = y + 48;
-    var rowH = clamp((h - 62) / rows.length, 15 * this.fontScale, 30 * this.fontScale);
-    var numW = Math.max(46, w * 0.15);
-    var termW = Math.max(70, w * 0.30);
-    var trackW = w - numW - termW - 10;
-    var trackH = Math.max(5, Math.min(8, rowH * 0.3));
+    var top = my + 6 * k;
+    var availH = Math.max(h - (top - y) - 6 * k, 40);
+    var fsRow = 13 * k;
+    var rowH = fsRow * 1.55;
+    // 字号大、词又多时一行放不下，面板够宽就拆成两栏，否则按可用高度压字号，
+    // 无论走哪条路都不能出现行与行重叠
+    var cols = 1;
+    while (cols < 2 && rows.length * rowH / cols > availH && w >= 460) { cols += 1; }
+    var perCol = Math.ceil(rows.length / cols);
+    if (perCol * rowH > availH) {
+      rowH = availH / perCol;
+      fsRow = Math.max(rowH * 0.72, 8);
+    }
+    var fsNum = Math.min(12 * k, fsRow * 0.92);
+    var colGap = 18;
+    var colW = (w - colGap * (cols - 1)) / cols;
+    var numW = Math.max(46, colW * 0.16);
+    var termW = Math.max(64, colW * 0.44);
+    var trackW = Math.max(30, colW - numW - termW - 8);
+    var trackH = Math.max(6, Math.min(10, rowH * 0.3));
     for (var i = 0; i < rows.length; i++) {
       var r = rows[i];
-      var cy = top + i * rowH + rowH / 2;
-      c.font = this.fnt('500', 12);
+      var ci = Math.floor(i / perCol);
+      var cx = x + ci * (colW + colGap);
+      var cy = top + (i % perCol) * rowH + rowH / 2;
+      c.font = this.fntPx('500', fsRow);
       c.fillStyle = '#33455e';
       c.textAlign = 'left';
-      c.fillText(this.ellipsize(c, r.term, termW), x, cy);
+      c.fillText(this.ellipsize(c, r.term, termW), cx, cy);
 
-      var tx = x + termW + 6;
+      var tx = cx + termW + 6;
       c.fillStyle = '#eef2f8';
       c.fillRect(tx, cy - trackH / 2, trackW, trackH);
       var frac = Math.max(this.rowValue(r, isTopic) / maxVal, 0.02);
@@ -915,10 +962,15 @@
 
       c.fillStyle = '#5b6b80';
       c.textAlign = 'right';
-      c.font = this.fnt('400', 11);
-      c.fillText(this.valueLabel(r, isTopic), x + w, cy);
+      c.font = this.fntPx('400', fsNum);
+      c.fillText(this.valueLabel(r, isTopic), cx + colW, cy);
     }
   };
+
+  // 导出图是给文档和幻灯片用的，缩到一栏宽以后文字会被再压一次，
+  // 所以导出统一在当前档位之上再放大一档，且标题、副标题、页脚也走 fontScale，
+  // 否则点 A+ 只有画布里的字变，导出图的字号永远是常量
+  Viewer.prototype.EXPORT_FONT_BOOST = 1.5;
 
   Viewer.prototype.exportPNG = function () {
     var t = I18N[this.lang];
@@ -926,9 +978,21 @@
     var pad = 28;
     var headH = 96;
     var gap = 24;
-    var sideW = 340;
     var mapW = this.w;
     var mapH = this.h;
+
+    // 临时抬档重绘一次画布，让气泡里的编号、短标签、图例跟着变大。
+    // 这里只重算图例布局，不调 resize：画布尺寸跟着父容器走，导出中途重排会让宽度随
+    // 侧栏文字回流漂移，同一档位导出的图大小会不一样
+    var keep = this.fontScale;
+    this.fontScale = keep * this.EXPORT_FONT_BOOST;
+    this.L = this.legendLayout();
+    this.legendH = this.L.height;
+    if (!this.userMoved) { this.fitView(); }
+    this.draw();
+    // 字号大到一栏排不下 30 个词时就给右栏加宽，改成两栏，宁可图宽一点也不压缩字号
+    var sideW = this.fontScale >= 1.9 ? 540 : 400;
+
     var W = pad * 2 + mapW + gap + sideW;
     var H = headH + mapH + 96;
     var cv = document.createElement('canvas');
@@ -944,13 +1008,17 @@
     var capEl = this.root.querySelector('[data-key="caption"]');
 
     c.textAlign = 'center';
+    c.textBaseline = 'middle';
     c.fillStyle = '#12243d';
-    c.font = '700 22px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
-    c.fillText(titleEl.textContent.trim(), W / 2, pad + 22);
+    c.font = this.fnt('700', 15);
+    // 标题对齐气泡图那一栏，不对齐整张图的中心，否则大字时副标题会压到右侧词表上
+    var headCx = pad + mapW / 2;
+    var headMaxW = mapW - 40;
+    c.fillText(this.ellipsize(c, titleEl.textContent.trim(), headMaxW), headCx, pad + 20);
     c.fillStyle = '#5b6b80';
-    c.font = '400 13px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
+    c.font = this.fnt('400', 11);
     var sub = subEl.textContent.trim();
-    c.fillText(sub.length > 110 ? sub.slice(0, 110) + '…' : sub, W / 2, pad + 46);
+    c.fillText(this.ellipsize(c, sub, headMaxW), headCx, pad + 20 + 26 * this.fontScale / keep);
 
     // 左：气泡图；右：与侧栏同源、同排序的词条条形图，两边共用一套 λ 与搜索条件
     c.drawImage(this.cv, pad, headH, mapW, mapH);
@@ -965,11 +1033,14 @@
     c.lineTo(sx - gap / 2 + 0.5, headH + mapH);
     c.stroke();
 
-    this.drawTermsPanel(c, sx, headH + 14, sideW, mapH - 40);
+    this.drawTermsPanel(c, sx, headH + 10, sideW, mapH - 24);
 
     c.textAlign = 'left';
+    c.textBaseline = 'middle';
     c.fillStyle = '#5b6b80';
-    c.font = '400 12px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
+    var capPx = 10 * this.fontScale;
+    c.font = this.fntPx('400', capPx);
+    var lineH = capPx * 1.75;
     var cap = capEl.textContent.trim();
     var line = '';
     var y = headH + mapH + 26;
@@ -977,7 +1048,7 @@
       var test = line + cap[i];
       if (c.measureText(test).width > W - pad * 2) {
         c.fillText(line, pad, y);
-        y += 20;
+        y += lineH;
         line = cap[i];
       } else {
         line = test;
@@ -990,6 +1061,14 @@
     a.href = url;
     a.download = (this.dirty.title || t.title) + '.png';
     a.click();
+    this.lastExport = { W: W, H: H, mapW: mapW, mapH: mapH, fontScale: this.fontScale };
+
+    // 导完立刻回到屏幕上的档位，别让页面停在被放大的状态
+    this.fontScale = keep;
+    this.L = this.legendLayout();
+    this.legendH = this.L.height;
+    if (!this.userMoved) { this.fitView(); }
+    this.draw();
   };
 
   Viewer.prototype.exportCSV = function () {

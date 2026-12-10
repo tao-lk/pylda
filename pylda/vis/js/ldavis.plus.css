@@ -13,7 +13,7 @@
   border: 1px solid var(--line);
   border-radius: 14px;
   overflow: hidden;
-  max-width: 1280px;
+  max-width: 1360px;
   margin: 0 auto;
 }
 
@@ -24,7 +24,7 @@
 
 .ldv-title {
   margin: 0;
-  font-size: calc(23px * var(--ts));
+  font-size: calc(27px * var(--ts));
   font-weight: 700;
   letter-spacing: 0.2px;
   outline: none;
@@ -33,7 +33,7 @@
 
 .ldv-sub {
   margin: 6px 0 0;
-  font-size: calc(15px * var(--ts));
+  font-size: calc(17px * var(--ts));
   color: var(--muted);
   outline: none;
   border-bottom: 1px dashed transparent;
@@ -57,7 +57,7 @@
   border: 1px solid var(--line);
   background: #fff;
   color: var(--ink);
-  font-size: calc(14px * var(--ts));
+  font-size: calc(16px * var(--ts));
   padding: 6px 11px;
   border-radius: 8px;
   cursor: pointer;
@@ -82,8 +82,8 @@
   border: 1px solid var(--line);
   border-radius: 8px;
   padding: 6px 10px;
-  font-size: calc(14px * var(--ts));
-  width: 150px;
+  font-size: calc(16px * var(--ts));
+  width: 176px;
   outline: none;
 }
 
@@ -93,7 +93,7 @@
 
 .ldv-main {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 320px;
+  grid-template-columns: minmax(0, 1fr) 360px;
   gap: 0;
   border-top: 1px solid var(--line);
 }
@@ -120,7 +120,7 @@
   max-width: 230px;
   background: rgba(18, 36, 61, 0.94);
   color: #fff;
-  font-size: calc(13.5px * var(--ts));
+  font-size: calc(15px * var(--ts));
   line-height: 1.55;
   padding: 9px 11px;
   border-radius: 9px;
@@ -135,7 +135,7 @@
 .ldv-hint {
   margin: 4px 0 0;
   padding: 0;
-  font-size: calc(12.5px * var(--ts));
+  font-size: calc(14px * var(--ts));
   color: #8494a8;
 }
 
@@ -150,7 +150,7 @@
 
 .ldv-side-title {
   margin: 0 0 4px;
-  font-size: calc(15px * var(--ts));
+  font-size: calc(17px * var(--ts));
   font-weight: 600;
   color: #33455e;
 }
@@ -163,18 +163,18 @@
 
 .ldv-meta {
   margin: 0 0 8px;
-  font-size: calc(12.5px * var(--ts));
+  font-size: calc(14px * var(--ts));
   color: #8494a8;
   line-height: 1.5;
 }
 
 .ldv-row {
   display: grid;
-  grid-template-columns: 84px minmax(0, 1fr) 44px;
+  grid-template-columns: 104px minmax(0, 1fr) 52px;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   padding: 3px 0;
-  font-size: calc(14px * var(--ts));
+  font-size: calc(16px * var(--ts));
 }
 
 .ldv-term {
@@ -205,19 +205,19 @@
   text-align: right;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
-  font-size: calc(13px * var(--ts));
+  font-size: calc(15px * var(--ts));
 }
 
 .ldv-empty {
   color: var(--muted);
-  font-size: calc(14px * var(--ts));
+  font-size: calc(16px * var(--ts));
   padding: 20px 0;
 }
 
 .ldv-lam {
   display: block;
   margin-top: 10px;
-  font-size: calc(13px * var(--ts));
+  font-size: calc(15px * var(--ts));
   color: var(--muted);
   border-top: 1px solid var(--line);
   padding-top: 10px;
@@ -237,7 +237,7 @@
 
 .ldv-foot p {
   margin: 0;
-  font-size: calc(13px * var(--ts));
+  font-size: calc(15px * var(--ts));
   color: var(--muted);
   outline: none;
   border-bottom: 1px dashed transparent;
