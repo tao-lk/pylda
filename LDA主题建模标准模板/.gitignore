@@ -4,3 +4,5 @@ __pycache__/
 output_pylda/
 output_probe/
 run_pylda.log
+output_prof/
+!output_prof/耗时排名.csv
