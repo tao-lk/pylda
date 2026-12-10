@@ -178,6 +178,10 @@
     this.boxMode = false;
     this.selRect = null;
 
+    // prepare_views 给的补充视图；没有就给空对象，页签栏不出现
+    this.views = data.extraViews || null;
+    this.tab = 'bubble';
+
     this.styleName = (this.opts.style || 'bubble');
     this.themeName = (this.opts.theme || 'vivid');
     if (!STYLES[this.styleName]) { this.styleName = Object.keys(STYLES)[0]; }
@@ -325,6 +329,7 @@
       '    <input class="ldv-search" id="ldv-search" placeholder="' + t.search + '">',
       '    <button data-act="lang" class="ldv-lang">' + t.lang + '</button>',
       '  </div>',
+      this.views ? this.tabsHTML() : '',
       '  <main class="ldv-main">',
       '    <section class="ldv-map">',
       '      <canvas id="ldv-canvas"></canvas>',
@@ -389,8 +394,59 @@
     }
   };
 
+  // 页签栏：气泡图加上 prepare_views 算出来的补充视图，没数据就不生成这一行
+  Viewer.prototype.tabsHTML = function () {
+    var V = global.LDV_VIEWS || {};
+    var kinds = ['bubble'].concat(V.kinds || []);
+    var field = (V.label && V.label[this.lang]) || {};
+    return '  <nav class="ldv-tabs">' + kinds.map(function (k) {
+      return '<button data-tab="' + k + '"' + (k === this.tab ? ' class="on"' : '') + '>' +
+             (field[k] || k) + '</button>';
+    }, this).join('') + '</nav>';
+  };
+
+  Viewer.prototype.switchTab = function (kind) {
+    this.tab = kind;
+    var box = this.root.querySelector('.ldv');
+    if (box) { box.classList.toggle('v-other', kind !== 'bubble'); }
+    this.root.querySelectorAll('.ldv-tabs button').forEach(function (b) {
+      b.classList.toggle('on', b.getAttribute('data-tab') === kind);
+    });
+    this.hover = -1;
+    this.hoverLegend = -1;
+    this.selRect = null;
+    if (this.boxMode) { this.toggleBox(); }
+    this.hideTip();
+    this.renderTerms();
+    this.draw();
+  };
+
+  // 非气泡页签整张画布交给 LDV_VIEWS，图例、橡皮筋、气泡都不画
+  Viewer.prototype.drawView = function () {
+    var ctx = this.ctx;
+    ctx.globalAlpha = 1;
+    ctx.clearRect(0, 0, this.w, this.h);
+    ctx.fillStyle = this.S.pageBg;
+    ctx.fillRect(0, 0, this.w, this.h);
+    var V = global.LDV_VIEWS;
+    if (V && V.render) { V.render(this, this.tab); }
+    ctx.globalAlpha = 1;
+  };
+
+  Viewer.prototype.bindTabs = function () {
+    var self = this;
+    var tabs = this.root.querySelector('.ldv-tabs');
+    if (!tabs) { return; }
+    tabs.addEventListener('click', function (e) {
+      var b = e.target.closest('button');
+      if (b) { self.switchTab(b.getAttribute('data-tab')); }
+    });
+  };
+
   Viewer.prototype.bind = function () {
     var self = this;
+
+    this.bindTabs();
 
     this.root.querySelector('.ldv-bar').addEventListener('click', function (e) {
       var b = e.target.closest('button');
@@ -445,6 +501,8 @@
 
     var dragging = null;
     this.cv.addEventListener('pointerdown', function (e) {
+      // 补充视图不参与气泡的缩放平移，交互留给后续在各自渲染器里加
+      if (self.tab !== 'bubble') { return; }
       self.cv.setPointerCapture(e.pointerId);
       // 框选优先于平移与拖点，按住 Shift 也能临时拉框，不必先切模式
       if (self.boxMode || e.shiftKey) {
@@ -463,6 +521,7 @@
     });
 
     this.cv.addEventListener('pointermove', function (e) {
+      if (self.tab !== 'bubble') { return; }
       if (!dragging) {
         var lg = self.legendHit(e.offsetX, e.offsetY);
         var hit = self.hitTest(e.offsetX, e.offsetY);
@@ -499,6 +558,7 @@
     });
 
     this.cv.addEventListener('pointerup', function (e) {
+      if (self.tab !== 'bubble') { return; }
       if (dragging && dragging.mode === 'box') {
         var r = self.selRect;
         self.selRect = null;
@@ -535,12 +595,14 @@
     });
 
     this.cv.addEventListener('wheel', function (e) {
+      if (self.tab !== 'bubble') { return; }
       e.preventDefault();
       var factor = Math.exp(-e.deltaY * 0.0015);
       self.zoomAt(e.offsetX, e.offsetY, factor);
     }, { passive: false });
 
     this.cv.addEventListener('dblclick', function (e) {
+      if (self.tab !== 'bubble') { return; }
       var hit = self.hitTest(e.offsetX, e.offsetY);
       if (hit >= 0) {
         self.userMoved = true;
@@ -569,7 +631,9 @@
     this.draw();
   };
 
-  // 拉框放大：把框换算成世界坐标，再反解出能让这个框铺满绘图区的 k 与平移量。
+  // 拉框放大：把框换算成世界坐标，再反解出能把框里的内容铺满整个绘图区的 k 与平移量。
+  // 两个方向共用一个 k，圆才不会被拉成椭圆；取较大的那一档，画布一定被这段内容填满，
+  // 框的宽高比和画布不一致时，多出来的一边按画布边界裁掉，不拉伸也不留白。
   // 直接改 view 而不改 unit，缩放上下限才和滚轮共用同一套约束
   Viewer.prototype.zoomToRect = function (rect) {
     var plotH = this.h - (this.legendH || 0);
@@ -578,17 +642,40 @@
     var y0 = clamp(Math.min(rect.y0, rect.y1), 0, plotH);
     var y1 = clamp(Math.max(rect.y0, rect.y1), 0, plotH);
     if (x1 - x0 < 8 || y1 - y0 < 8) { this.draw(); return; }
-    var w0 = this.toWorld(x0, y0);
-    var w1 = this.toWorld(x1, y1);
-    var pad = 14;
-    var availW = Math.max(this.w - pad * 2, 40);
-    var availH = Math.max(plotH - pad * 2, 40);
-    var k = Math.min(availW / Math.max(w1.x - w0.x, 1e-9),
-                     availH / Math.max(w1.y - w0.y, 1e-9));
-    k = clamp(k, this.unit * 0.25, this.unit * 40);
-    this.view.k = k / this.unit;
-    this.view.tx = this.w / 2 - (w0.x + w1.x) / 2 * k;
-    this.view.ty = plotH / 2 - (w0.y + w1.y) / 2 * k;
+
+    // 先把框里的气泡挑出来，用它们连同半径的整体外框当放大目标，而不是用户随手拖出的矩形。
+    // 拿矩形本身当目标会出现"框里的气泡只放了一半、框外的空白被放大占了半屏"，
+    // 换成内容外框后，选中的气泡一定完整落在画布里，多余的那一轴裁掉的是空白而不是气泡
+    var inside = [];
+    for (var i = 0; i < this.world.length; i++) {
+      var q = this.toScreen(this.world[i].x, this.world[i].y);
+      var rr = this.radius(i);
+      if (q.x + rr < x0 || q.x - rr > x1 || q.y + rr < y0 || q.y - rr > y1) { continue; }
+      inside.push({ x: q.x, y: q.y, r: rr });
+    }
+    var bx0 = x0, bx1 = x1, by0 = y0, by1 = y1;
+    if (!inside.length) {
+      // 框里一个气泡都没有时不放大，否则会朝一片空白推到十几倍，看着像失灵
+      this.draw();
+      return;
+    }
+    bx0 = 1e9; by0 = 1e9; bx1 = -1e9; by1 = -1e9;
+    for (var n = 0; n < inside.length; n++) {
+      bx0 = Math.min(bx0, inside[n].x - inside[n].r);
+      bx1 = Math.max(bx1, inside[n].x + inside[n].r);
+      by0 = Math.min(by0, inside[n].y - inside[n].r);
+      by1 = Math.max(by1, inside[n].y + inside[n].r);
+    }
+    // 外框按屏幕像素算，直接求倍数，不用再经过世界坐标，避免半径与坐标两套口径混用。
+    // 取较小的一档让选中的气泡整体落在画布里，再乘 0.98 留一点边，圆不会被画布边缘切掉；
+    // 宽高比不一致时只在较松的那一轴留窄边，不再是以前按随手框算出来的大片空白
+    var s = Math.min(this.w / Math.max(bx1 - bx0, 1e-6),
+                     plotH / Math.max(by1 - by0, 1e-6)) * 0.98;
+    s = clamp(s, 0.25, 40);
+    var cx = (bx0 + bx1) / 2, cy = (by0 + by1) / 2;
+    this.view.tx = this.w / 2 - (cx - this.view.tx) * s;
+    this.view.ty = plotH / 2 - (cy - this.view.ty) * s;
+    this.view.k = clamp(this.view.k * s, 0.25, 40);
     // 框选是给人看局部的，按 resize 的口径整体放大，气泡、文字、间距一起同比长
     this.proportional = true;
     this.userMoved = true;
@@ -833,6 +920,7 @@
   };
 
   Viewer.prototype.draw = function () {
+    if (this.tab !== 'bubble' && this.views) { return this.drawView(); }
     var ctx = this.ctx;
     ctx.clearRect(0, 0, this.w, this.h);
     ctx.fillStyle = this.S.pageBg;
@@ -1078,6 +1166,14 @@
 
   Viewer.prototype.renderTerms = function () {
     var t = I18N[this.lang];
+    // 非气泡页签没有词表，右栏改成这张图的读法与口径
+    if (this.tab !== 'bubble') {
+      var V = global.LDV_VIEWS || {};
+      var lab = (V.label && V.label[this.lang]) || {};
+      if (this.titleEl) { this.titleEl.textContent = lab[this.tab] || ''; }
+      if (this.metaEl) { this.metaEl.textContent = V.note ? V.note(this.tab, this.lang, this.views) : ''; }
+      return;
+    }
     var rows = this.rowsFor();
     var self = this;
     this.titleEl.textContent = this.selected >= 0
@@ -1179,7 +1275,14 @@
     });
     var boxBtn = this.root.querySelector('[data-act="box"]');
     if (boxBtn) { boxBtn.title = t.boxTip; }
+    // 页签文字也随语言换，重建一遍按钮，选中态按当前 tab 复位
+    var tabs = this.root.querySelector('.ldv-tabs');
+    if (tabs && this.views) {
+      tabs.outerHTML = this.tabsHTML();
+      this.bindTabs();
+    }
     this.renderTerms();
+    this.draw();
   };
 
   // 词条数值口径与侧栏一致：主题视图给该主题内的词频占比，全局视图给语料出现次数。
@@ -1318,7 +1421,8 @@
     this.draw();
     // 右栏照抄浏览器侧栏的版式，一栏到底不换列；宽度按导出字号同比放大，
     // 口径行才不会被折成两行、把 30 个词压得更小
-    var sideW = 520;
+    // 补充视图没有词表，导出就只出画布那一栏
+    var sideW = this.tab === 'bubble' ? 520 : 0;
 
     // 标题区高度按实际字号算，写死 96 像素时下调一级字号就会把副标题下沿压到气泡图下面
     var fsTitle = 15 * this.fontScale;
@@ -1327,7 +1431,7 @@
     var ySub = yTitle + fsTitle * 0.5 + fsSub * 0.95;
     var headH = Math.round(ySub + fsSub * 0.85 + 18);
 
-    var W = pad * 2 + mapW + gap + sideW;
+    var W = pad * 2 + mapW + (sideW ? gap + sideW : 0);
     var H = headH + mapH + 96;
     var cv = document.createElement('canvas');
     cv.width = Math.round(W * dpr);
@@ -1358,16 +1462,18 @@
     c.drawImage(this.cv, pad, headH, mapW, mapH);
 
     var sx = pad + mapW + gap;
-    c.fillStyle = this.S.legendBg;
-    c.fillRect(sx - gap / 2, headH, sideW + gap / 2, mapH);
-    c.strokeStyle = '#e6ecf5';
-    c.lineWidth = 1;
-    c.beginPath();
-    c.moveTo(sx - gap / 2 + 0.5, headH);
-    c.lineTo(sx - gap / 2 + 0.5, headH + mapH);
-    c.stroke();
+    if (sideW) {
+      c.fillStyle = this.S.legendBg;
+      c.fillRect(sx - gap / 2, headH, sideW + gap / 2, mapH);
+      c.strokeStyle = '#e6ecf5';
+      c.lineWidth = 1;
+      c.beginPath();
+      c.moveTo(sx - gap / 2 + 0.5, headH);
+      c.lineTo(sx - gap / 2 + 0.5, headH + mapH);
+      c.stroke();
 
-    this.drawTermsPanel(c, sx, headH + 10, sideW, mapH - 24);
+      this.drawTermsPanel(c, sx, headH + 10, sideW, mapH - 24);
+    }
 
     c.textAlign = 'left';
     c.textBaseline = 'middle';

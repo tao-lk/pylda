@@ -361,3 +361,47 @@
 .ldv-pick select:focus {
   border-color: #9fb6e2;
 }
+
+/* 页签栏：气泡图与四个补充视图共用同一块画布，切换只换内容不换布局 */
+.ldv-tabs {
+  display: flex;
+  gap: 6px;
+  padding: 0 26px 10px;
+  flex-wrap: wrap;
+}
+
+.ldv-tabs button {
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--muted);
+  font-size: calc(15px * var(--ts));
+  padding: 5px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.ldv-tabs button:hover {
+  border-color: #9fb6e2;
+  color: var(--ink);
+}
+
+.ldv-tabs button.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+/* 补充视图没有词表与 λ 滑杆，右栏只留说明，把操作项收起来 */
+.ldv.v-other .ldv-terms,
+.ldv.v-other .ldv-lamwrap {
+  display: none;
+}
+
+.ldv.v-other .ldv-meta {
+  margin-top: 10px;
+  line-height: 1.75;
+  font-size: calc(15px * var(--ts));
+  color: var(--muted);
+}
