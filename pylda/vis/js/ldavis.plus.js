@@ -20,6 +20,8 @@
       box: '框选',
       boxTip: '在图上拖出矩形，松开后该区域铺满画布，再点一次退出框选',
       termsDefault: '全部主题的高频词',
+      termsAll: '全部主题的词',
+      metaAll: 'λ={lam}，按 λ 相关度跨主题取前 {r} 词，数值为{unit}',
       termsTopic: '主题 {n} 的高频词',
       font: '切换字号',
       lam: 'λ 相关性',
@@ -39,7 +41,11 @@
       unitGlobal: '语料频次',
       unitTopic: '该主题内占比',
       metaLine: 'λ={lam}，每主题 {r} 词，数值为{unit}',
-      legendTitle: '主题 / 占比'
+      legendTitle: '主题 / 占比',
+      styleLabel: '风格',
+      themeLabel: '配色',
+      styleNames: { bubble: '气泡', report: '报告', academic: '学术', dark: '深色' },
+      themeNames: { vivid: '鲜明', muted: '柔和', okabe: '色弱友好', cool: '冷色', warm: '暖色' }
     },
     en: {
       title: 'LDA Topic Bubble Map',
@@ -51,6 +57,8 @@
       box: 'Box',
       boxTip: 'drag a rectangle on the map to zoom into it; click again to exit',
       termsDefault: 'Top terms across all topics',
+      termsAll: 'Terms across all topics',
+      metaAll: 'lambda={lam}, top {r} terms across topics by lambda relevance, value is {unit}',
       termsTopic: 'Top terms of topic {n}',
       font: 'cycle text size',
       lam: 'lambda relevance',
@@ -70,12 +78,50 @@
       unitGlobal: 'corpus count',
       unitTopic: 'share within topic',
       metaLine: 'lambda={lam}, {r} terms per topic, value is {unit}',
-      legendTitle: 'topic / share'
+      legendTitle: 'topic / share',
+      styleLabel: 'Style',
+      themeLabel: 'Colour',
+      styleNames: { bubble: 'Bubble', report: 'Report', academic: 'Academic', dark: 'Dark' },
+      themeNames: { vivid: 'Vivid', muted: 'Muted', okabe: 'CVD-safe', cool: 'Cool', warm: 'Warm' }
     }
   };
 
-  var PALETTE = ['#3f6fd8', '#e0663c', '#2f9e8f', '#9b59b6', '#d4a017',
-                 '#5b8c3e', '#c0392b', '#2b7bba', '#8e6bbf', '#c76b1f'];
+  // 视觉风格与配色都由 ldavis.styles.js 这份插件提供，绘制代码只读 STYLES/PALETTES，
+  // 加风格不改这里。插件没加载时退回一份最小可用的默认值，页面不至于白屏。
+  var PLUG = (global.LDV_STYLE_PLUGINS || {});
+  var STYLES = PLUG.styles && Object.keys(PLUG.styles).length ? PLUG.styles : null;
+  var PALETTES = PLUG.palettes && Object.keys(PLUG.palettes).length ? PLUG.palettes : null;
+
+  if (!STYLES || !PALETTES) {
+    var FALLBACK_FONT = '"Inter","Segoe UI","Microsoft YaHei",sans-serif';
+    if (global.console) { global.console.warn('ldavis.styles.js 未加载，使用内置简化风格'); }
+    STYLES = {
+      bubble: {
+        label: { zh: '气泡', en: 'Bubble' },
+        bubble: 'gradient', shadow: 'rgba(18,36,61,0.20)', ring: null,
+        numInk: '#ffffff', numHalo: 'rgba(18,36,61,0.28)', shareInk: '#ffffff',
+        labelInk: '#33455e', labelChip: false, labelHalo: 'rgba(255,255,255,0.92)',
+        chipBg: '#ffffff', legendInk: '#334158', legendBg: '#fbfcfe',
+        pageBg: '#ffffff', muted: '#5b6b80', track: '#eef2f8', bar: '#4a7bf7',
+        line: '#e6ecf5', hl: 'rgba(63,111,216,0.12)', hl2: 'rgba(18,36,61,0.05)',
+        font: FALLBACK_FONT, cls: 's-bubble'
+      }
+    };
+    PALETTES = {
+      vivid: {
+        label: { zh: '鲜明', en: 'Vivid' },
+        colors: ['#3f6fd8', '#e0663c', '#2f9e8f', '#9b59b6', '#d4a017',
+                 '#5b8c3e', '#c0392b', '#2b7bba', '#8e6bbf', '#c76b1f']
+      }
+    };
+  }
+
+  // 下拉框的选项文字优先取插件里带的 label，插件没写才退回 i18n 表
+  function pluginLabel(entry, lang, fallback) {
+    var lab = entry && entry.label;
+    if (lab && lab[lang]) { return lab[lang]; }
+    return fallback || '';
+  }
 
   function pad2(n) { return n < 10 ? '0' + n : String(n); }
 
@@ -130,7 +176,12 @@
     this.boxMode = false;
     this.selRect = null;
 
-    this.palette = this.topics.map(function (t, i) { return PALETTE[i % PALETTE.length]; });
+    this.styleName = (this.opts.style || 'bubble');
+    this.themeName = (this.opts.theme || 'vivid');
+    if (!STYLES[this.styleName]) { this.styleName = Object.keys(STYLES)[0]; }
+    if (!PALETTES[this.themeName]) { this.themeName = Object.keys(PALETTES)[0]; }
+    this.S = STYLES[this.styleName];
+    this.applyPalette();
 
     // 画布里的文字不跟随 CSS，字号按钮要单独作用在这套尺寸上，1.45 是默认观感
     this.tsIndex = 0;
@@ -142,13 +193,37 @@
   Viewer.prototype.fontScaleBase = 1.45;
 
   Viewer.prototype.fnt = function (weight, size) {
-    return weight + ' ' + (size * this.fontScale).toFixed(1) +
-           'px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
+    return weight + ' ' + (size * this.fontScale).toFixed(1) + 'px ' + this.S.font;
   };
 
   // 行高有限的场景需要自己算像素再压字号，不能让字号无限放大撑破容器
   Viewer.prototype.fntPx = function (weight, px) {
-    return weight + ' ' + px.toFixed(1) + 'px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
+    return weight + ' ' + px.toFixed(1) + 'px ' + this.S.font;
+  };
+
+  Viewer.prototype.applyPalette = function () {
+    var set = PALETTES[this.themeName] || PALETTES[Object.keys(PALETTES)[0]];
+    var colors = set.colors || [];
+    this.palette = this.topics.map(function (t, i) { return colors[i % colors.length]; });
+  };
+
+  // 风格切换只改这里的三样：画布读的样式表、配色、根节点上的类名。
+  // 页面底色与文字色交给 CSS 变量，画布里的颜色交给 this.S，两边不会打架
+  Viewer.prototype.applyStyle = function () {
+    this.S = STYLES[this.styleName];
+    var box = this.root.querySelector('.ldv');
+    if (box) {
+      Object.keys(STYLES).forEach(function (k) {
+        box.classList.remove(STYLES[k].cls);
+      });
+      box.classList.add(this.S.cls);
+    }
+    this.applyPalette();
+    this.L = this.legendLayout();
+    this.legendH = this.L.height;
+    if (!this.userMoved) { this.fitView(); }
+    this.renderTerms();
+    this.draw();
   };
 
   // 相关度就是 λ 加权的那条式子，和右栏排序同一口径，两处不会给出两套前三词
@@ -178,10 +253,41 @@
       });
     }
     var byCat = {};
+    // 同一个词可能出现在多个主题词表里，全局视图要按 λ 取它最相关的那个主题，
+    // 所以这里顺手按词建一份索引，拖 λ 时不必再遍历全部行
+    var byTerm = {};
     rows.forEach(function (r) {
       (byCat[r.cat] = byCat[r.cat] || []).push(r);
+      if (r.cat === 'Default') { return; }
+      var e = byTerm[r.term] || (byTerm[r.term] = { term: r.term, freq: r.freq, total: r.total,
+                                                    hits: [] });
+      e.hits.push(r);
     });
+    this.byTerm = byTerm;
     return byCat;
+  };
+
+  // 全局视图的相关度：左边按语料频次，右边按这个词最偏的那个主题的提升度。
+  // prepare 给 Default 行的 logprob/loglift 只是排名，直接代入 λ 式子两边相抵，
+  // 所以以前拖 λ 右栏纹丝不动
+  Viewer.prototype.globalRows = function (lam) {
+    var out = [];
+    var byTerm = this.byTerm || {};
+    Object.keys(byTerm).forEach(function (k) {
+      var e = byTerm[k];
+      var best = null;
+      for (var j = 0; j < e.hits.length; j++) {
+        var h = e.hits[j];
+        if (!best || h.loglift > best.loglift) {
+          best = { logprob: h.logprob, loglift: h.loglift };
+        }
+      }
+      var total = e.total || 1;
+      out.push({ term: e.term, freq: Math.floor(total), total: total,
+                 logprob: best.logprob, loglift: best.loglift,
+                 relevance: lam * Math.log(Math.max(total, 0.5)) + (1 - lam) * best.loglift });
+    });
+    return out;
   };
 
   Viewer.prototype.build = function () {
@@ -204,6 +310,16 @@
       '    <button data-act="csv">' + t.csv + '</button>',
       '    <button data-act="font" title="' + t.font + '">A+</button>',
       '    <span class="ldv-gap"></span>',
+      '    <label class="ldv-pick">' + t.styleLabel + '<select id="ldv-style">' +
+        Object.keys(STYLES).map(function (k) {
+          return '<option value="' + k + '"' + (k === this.styleName ? ' selected' : '') + '>' +
+                 pluginLabel(STYLES[k], this.lang, t.styleNames[k]) + '</option>';
+        }, this).join('') + '</select></label>',
+      '    <label class="ldv-pick">' + t.themeLabel + '<select id="ldv-theme">' +
+        Object.keys(PALETTES).map(function (k) {
+          return '<option value="' + k + '"' + (k === this.themeName ? ' selected' : '') + '>' +
+                 pluginLabel(PALETTES[k], this.lang, t.themeNames[k]) + '</option>';
+        }, this).join('') + '</select></label>',
       '    <input class="ldv-search" id="ldv-search" placeholder="' + t.search + '">',
       '    <button data-act="lang" class="ldv-lang">' + t.lang + '</button>',
       '  </div>',
@@ -243,6 +359,7 @@
     this.fitView();
     this.renderTerms();
     this.draw();
+    this.applyStyle();
 
     // 首帧时父容器可能还没排完版，下一帧按真实尺寸再套一次视野，否则气泡会缩在中间一小块
     var selfFit = this;
@@ -286,6 +403,22 @@
       if (act === 'lang') self.toggleLang();
       if (act === 'box') self.toggleBox();
     });
+
+    // 风格与配色是两张独立的表，换风格不动配色，换配色不动版式
+    var styleSel = this.root.querySelector('#ldv-style');
+    if (styleSel) {
+      styleSel.addEventListener('change', function (e) {
+        self.styleName = e.target.value;
+        self.applyStyle();
+      });
+    }
+    var themeSel = this.root.querySelector('#ldv-theme');
+    if (themeSel) {
+      themeSel.addEventListener('change', function (e) {
+        self.themeName = e.target.value;
+        self.applyStyle();
+      });
+    }
 
     this.root.querySelector('#ldv-search').addEventListener('input', function (e) {
       self.searchText = e.target.value.trim().toLowerCase();
@@ -505,9 +638,9 @@
     if (!L) return;
     var ctx = this.ctx;
     var top = this.h - L.height;
-    ctx.fillStyle = '#fbfcfe';
+    ctx.fillStyle = this.S.legendBg;
     ctx.fillRect(0, top, this.w, L.height);
-    ctx.strokeStyle = '#e6ecf5';
+    ctx.strokeStyle = this.S.line;
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(0, top + 0.5);
@@ -518,7 +651,7 @@
     ctx.textBaseline = 'middle';
     var padTop = 10 * this.fontScale * 0.85;
     // 图例左端先写一行口径，说明色块是主题号加占比
-    ctx.fillStyle = '#8494a8';
+    ctx.fillStyle = this.S.muted;
     ctx.font = this.fnt('400', 11);
     ctx.fillText(I18N[this.lang].legendTitle, 14, top + padTop + (L.chips.length ? L.chips[0].h / 2 : 10));
     ctx.font = this.fnt('600', 12);
@@ -527,15 +660,25 @@
       var y = top + padTop + c.y;
       var on = this.selected === c.i;
       if (on || this.hoverLegend === c.i) {
-        ctx.fillStyle = on ? 'rgba(63,111,216,0.12)' : 'rgba(18,36,61,0.05)';
+        ctx.fillStyle = on ? this.S.hl : this.S.hl2;
         this.roundRect(c.x - 5, y, c.w + 4, c.h, 6);
         ctx.fill();
       }
+      // 图例色块跟气泡画法保持一致，空心风格在缩略图上也是空心圈
+      var cr = 5 * this.fontScale;
       ctx.beginPath();
-      ctx.arc(c.x + 5, y + c.h / 2, 5 * this.fontScale, 0, Math.PI * 2);
-      ctx.fillStyle = this.palette[c.i];
-      ctx.fill();
-      ctx.fillStyle = '#334158';
+      ctx.arc(c.x + 5, y + c.h / 2, cr, 0, Math.PI * 2);
+      if (this.S.bubble === 'hollow') {
+        ctx.fillStyle = this.mix(this.palette[c.i], 0.86);
+        ctx.fill();
+        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = this.palette[c.i];
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = this.palette[c.i];
+        ctx.fill();
+      }
+      ctx.fillStyle = this.S.legendInk;
       ctx.fillText(c.text, c.x + 14 * this.fontScale, y + c.h / 2 + 0.5);
     }
   };
@@ -679,7 +822,7 @@
   Viewer.prototype.draw = function () {
     var ctx = this.ctx;
     ctx.clearRect(0, 0, this.w, this.h);
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = this.S.pageBg;
     ctx.fillRect(0, 0, this.w, this.h);
 
     var plotH = this.h - (this.legendH || 0);
@@ -699,37 +842,59 @@
       var dim = this.selected >= 0 && this.selected !== i;
       var base = this.palette[i];
 
-      // 主球：径向渐变加投影，比纯色圆更有体积感
-      var g = ctx.createRadialGradient(p.x - r * 0.32, p.y - r * 0.38, r * 0.12,
-                                       p.x, p.y, r * 1.02);
-      g.addColorStop(0, this.mix(base, dim ? 0.82 : 0.42));
-      g.addColorStop(1, base);
+      // 气泡外形由风格决定：渐变球、扁平色块、空心圈三种画法共用同一套半径与配色
       ctx.save();
-      if (!dim) {
-        ctx.shadowColor = 'rgba(18,36,61,0.20)';
+      if (this.S.shadow && !dim) {
+        ctx.shadowColor = this.S.shadow;
         ctx.shadowBlur = 12;
         ctx.shadowOffsetY = 3;
       }
       ctx.beginPath();
       ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
-      ctx.fillStyle = g;
       ctx.globalAlpha = dim ? 0.20 : 1;
-      ctx.fill();
+      if (this.S.bubble === 'flat') {
+        ctx.fillStyle = dim ? this.mix(base, 0.82) : base;
+        ctx.fill();
+      } else if (this.S.bubble === 'hollow') {
+        ctx.fillStyle = this.mix(base, dim ? 0.94 : 0.86);
+        ctx.fill();
+        ctx.globalAlpha = dim ? 0.35 : 1;
+        ctx.lineWidth = clamp(r * 0.05, 1.5, 4);
+        ctx.strokeStyle = base;
+        ctx.stroke();
+      } else {
+        var g = ctx.createRadialGradient(p.x - r * 0.32, p.y - r * 0.38, r * 0.12,
+                                         p.x, p.y, r * 1.02);
+        g.addColorStop(0, this.mix(base, dim ? 0.82 : 0.42));
+        g.addColorStop(1, base);
+        ctx.fillStyle = g;
+        ctx.fill();
+      }
       ctx.restore();
       ctx.globalAlpha = 1;
+
+      if (this.S.ring && !dim) {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r - 0.5, 0, Math.PI * 2);
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = this.S.ring;
+        ctx.stroke();
+      }
 
       if (this.selected === i) {
         ctx.beginPath();
         ctx.arc(p.x, p.y, r + 3, 0, Math.PI * 2);
         ctx.lineWidth = 2.5;
-        ctx.strokeStyle = '#12243d';
+        ctx.strokeStyle = this.S.labelInk;
         ctx.stroke();
       } else if (this.hover === i) {
         ctx.beginPath();
         ctx.arc(p.x, p.y, r + 2.5, 0, Math.PI * 2);
         ctx.lineWidth = 2;
-        ctx.strokeStyle = 'rgba(18,36,61,0.42)';
+        ctx.strokeStyle = this.S.labelInk;
+        ctx.globalAlpha = 0.42;
         ctx.stroke();
+        ctx.globalAlpha = 1;
       }
 
       if (r >= 9) {
@@ -738,26 +903,31 @@
         var showShare = r >= 26 && r >= fs * 1.5;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.font = '700 ' + fs.toFixed(1) + 'px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
+        ctx.font = '700 ' + fs.toFixed(1) + 'px ' + this.S.font;
         var ly = showShare ? p.y - fs * 0.34 : p.y;
-        // 白字压浅色球对比度不够，先描一圈半透明深色再填白。
-        // 必须用圆角连接并把斜接限制压小，否则数字 3 中间那个尖角会被描出长长的横向毛刺
+        // 描边光晕用圆角连接并把斜接限制压小，否则数字 3 中间那个尖角会被描出长长的横向毛刺
         ctx.lineJoin = 'round';
         ctx.miterLimit = 2;
-        ctx.lineWidth = Math.max(2, fs * 0.14);
-        ctx.strokeStyle = 'rgba(18,36,61,0.28)';
-        ctx.strokeText(String(this.topics[i]), p.x, ly);
-        ctx.fillStyle = dim ? 'rgba(255,255,255,0.75)' : '#ffffff';
+        if (this.S.numHalo) {
+          ctx.lineWidth = Math.max(2, fs * 0.14);
+          ctx.strokeStyle = this.S.numHalo;
+          ctx.strokeText(String(this.topics[i]), p.x, ly);
+        }
+        ctx.fillStyle = this.S.numInk;
+        if (dim) { ctx.globalAlpha = 0.7; }
         ctx.fillText(String(this.topics[i]), p.x, ly);
         // 球够大时把占比一并写进球里，省得每次都要看图例
         if (showShare) {
-          ctx.font = '600 ' + (fs * 0.62).toFixed(1) + 'px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
-          ctx.lineWidth = Math.max(2, fs * 0.1);
-          ctx.strokeStyle = 'rgba(18,36,61,0.28)';
-          ctx.strokeText(this.shareOf(i).toFixed(1) + '%', p.x, p.y + fs * 0.66);
-          ctx.fillStyle = dim ? 'rgba(255,255,255,0.65)' : 'rgba(255,255,255,0.95)';
+          ctx.font = '600 ' + (fs * 0.62).toFixed(1) + 'px ' + this.S.font;
+          if (this.S.numHalo) {
+            ctx.lineWidth = Math.max(2, fs * 0.1);
+            ctx.strokeStyle = this.S.numHalo;
+            ctx.strokeText(this.shareOf(i).toFixed(1) + '%', p.x, p.y + fs * 0.66);
+          }
+          ctx.fillStyle = this.S.shareInk;
           ctx.fillText(this.shareOf(i).toFixed(1) + '%', p.x, p.y + fs * 0.66);
         }
+        ctx.globalAlpha = 1;
       }
 
       // 气泡下挂前三个主题词，静态图里也能知道这个球讲什么。
@@ -848,22 +1018,37 @@
       if (!spot) { continue; }
       placed.push(spot);
       var ty = spot.y + spot.h / 2;
-      ctx.lineWidth = 3.5;
-      ctx.strokeStyle = 'rgba(255,255,255,0.92)';
-      ctx.strokeText(text, spot.x + w / 2, ty);
-      ctx.fillStyle = this.selected === i ? '#12243d' : '#33455e';
+      if (this.S.labelChip) {
+        // 报告与深色风格给标签垫一块底色，压在气泡或网格上也读得清
+        ctx.globalAlpha = 0.94;
+        ctx.fillStyle = this.S.chipBg;
+        this.roundRect(spot.x - 5, spot.y + 1, w + 10, h - 2, Math.max(3, h * 0.28));
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      } else {
+        ctx.lineJoin = 'round';
+        ctx.miterLimit = 2;
+        ctx.lineWidth = 3.5;
+        ctx.strokeStyle = this.S.labelHalo;
+        ctx.strokeText(text, spot.x + w / 2, ty);
+      }
+      ctx.fillStyle = this.selected === i ? this.S.numInk : this.S.labelInk;
       ctx.fillText(text, spot.x + w / 2, ty);
     }
   };
 
   Viewer.prototype.rowsFor = function () {
-    var t = I18N[this.lang];
-    var cat = this.selected >= 0 ? 'Topic' + this.topics[this.selected] : 'Default';
-    var rows = (this.tinfo[cat] || []).slice();
     var lam = this.lam;
-    rows.forEach(function (r) {
-      r.relevance = lam * r.logprob + (1 - lam) * r.loglift;
-    });
+    var rows;
+    if (this.selected >= 0) {
+      rows = (this.tinfo['Topic' + this.topics[this.selected]] || []).slice();
+      rows.forEach(function (r) {
+        r.relevance = lam * r.logprob + (1 - lam) * r.loglift;
+      });
+    } else {
+      // 未选主题时右栏也要跟着 λ 走，否则拖动滑杆只有气泡标签在变，看着像没生效
+      rows = this.globalRows(lam);
+    }
     rows.sort(function (a, b) { return b.relevance - a.relevance; });
     if (this.searchText) {
       rows = rows.filter(function (r) {
@@ -880,11 +1065,13 @@
     this.titleEl.textContent = this.selected >= 0
       ? t.termsTopic.replace('{n}', this.topics[this.selected]) + ' · ' + t.share + ' ' +
         this.shareOf(this.selected).toFixed(1) + '%'
-      : t.termsDefault;
+      : (this.lam < 0.995 ? t.termsAll : t.termsDefault);
     if (this.metaEl) {
-      this.metaEl.textContent = t.metaLine.replace('{lam}', this.lam.toFixed(2))
-                                           .replace('{r}', this.R)
-                                           .replace('{unit}', this.selected >= 0 ? t.unitTopic : t.unitGlobal);
+      // 未选主题且 λ 拉离 1 时，排序口径不再是纯词频，口径行要跟着换，避免标题与实际不符
+      var line = (this.selected < 0 && this.lam < 0.995) ? t.metaAll : t.metaLine;
+      this.metaEl.textContent = line.replace('{lam}', this.lam.toFixed(2))
+                                     .replace('{r}', this.R)
+                                     .replace('{unit}', this.selected >= 0 ? t.unitTopic : t.unitGlobal);
     }
 
     if (!rows.length) {
@@ -952,6 +1139,28 @@
     png.textContent = t.png;
     csv.textContent = t.csv;
     this.root.querySelector('.ldv-lam').firstChild.textContent = t.lam + ' ';
+    // 两个下拉框的选项名来自插件，切语言时按当前语言重写文字，不能重建 select 否则会丢选中态
+    var sSel = this.root.querySelector('#ldv-style');
+    if (sSel) {
+      Object.keys(STYLES).forEach(function (k, n) {
+        if (sSel.options[n]) {
+          sSel.options[n].textContent = pluginLabel(STYLES[k], this.lang, t.styleNames[k]);
+        }
+      }, this);
+    }
+    var cSel = this.root.querySelector('#ldv-theme');
+    if (cSel) {
+      Object.keys(PALETTES).forEach(function (k, n) {
+        if (cSel.options[n]) {
+          cSel.options[n].textContent = pluginLabel(PALETTES[k], this.lang, t.themeNames[k]);
+        }
+      }, this);
+    }
+    this.root.querySelectorAll('.ldv-pick').forEach(function (lab, n) {
+      lab.firstChild.textContent = n === 0 ? t.styleLabel : t.themeLabel;
+    });
+    var boxBtn = this.root.querySelector('[data-act="box"]');
+    if (boxBtn) { boxBtn.title = t.boxTip; }
     this.renderTerms();
   };
 
@@ -989,7 +1198,7 @@
 
     c.textAlign = 'left';
     c.textBaseline = 'middle';
-    c.fillStyle = '#33455e';
+    c.fillStyle = this.S.legendInk;
     c.font = this.fnt('600', 14);
     var head = this.selected >= 0
       ? t.termsTopic.replace('{n}', this.topics[this.selected]) + ' · ' + t.share + ' ' +
@@ -1004,7 +1213,7 @@
                          .replace('{r}', this.R)
                          .replace('{unit}', unit);
     var fsMeta = 11 * k;
-    c.fillStyle = '#8494a8';
+    c.fillStyle = this.S.muted;
     c.font = this.fntPx('400', fsMeta);
     var metaLines = [];
     var buf = '';
@@ -1024,7 +1233,7 @@
     }
 
     if (!rows.length) {
-      c.fillStyle = '#8494a8';
+      c.fillStyle = this.S.muted;
       c.font = this.fnt('400', 12);
       c.fillText(t.empty, x, my + 6 * k);
       return;
@@ -1049,18 +1258,18 @@
       var r = rows[i];
       var cy = top + i * rowH + rowH / 2;
       c.font = this.fntPx('500', fsRow);
-      c.fillStyle = '#33455e';
+      c.fillStyle = this.S.legendInk;
       c.textAlign = 'left';
       c.fillText(this.ellipsize(c, r.term, termW), x, cy);
 
       var tx = x + termW + 6;
-      c.fillStyle = '#eef2f8';
+      c.fillStyle = this.S.track;
       c.fillRect(tx, cy - trackH / 2, trackW, trackH);
       var frac = Math.max(this.rowValue(r, isTopic) / maxVal, 0.02);
-      c.fillStyle = r.loglift >= 0 ? '#4a7bf7' : '#9aa8bd';
+      c.fillStyle = r.loglift >= 0 ? this.S.bar : this.S.muted;
       c.fillRect(tx, cy - trackH / 2, trackW * frac, trackH);
 
-      c.fillStyle = '#5b6b80';
+      c.fillStyle = this.S.muted;
       c.textAlign = 'right';
       c.font = this.fntPx('400', fsNum);
       c.fillText(this.valueLabel(r, isTopic), x + w, cy);
@@ -1076,7 +1285,6 @@
     var t = I18N[this.lang];
     var dpr = 2;
     var pad = 28;
-    var headH = 96;
     var gap = 24;
     var mapW = this.w;
     var mapH = this.h;
@@ -1094,6 +1302,13 @@
     // 口径行才不会被折成两行、把 30 个词压得更小
     var sideW = 520;
 
+    // 标题区高度按实际字号算，写死 96 像素时下调一级字号就会把副标题下沿压到气泡图下面
+    var fsTitle = 15 * this.fontScale;
+    var fsSub = 11 * this.fontScale;
+    var yTitle = pad + fsTitle * 0.6;
+    var ySub = yTitle + fsTitle * 0.5 + fsSub * 0.95;
+    var headH = Math.round(ySub + fsSub * 0.85 + 18);
+
     var W = pad * 2 + mapW + gap + sideW;
     var H = headH + mapH + 96;
     var cv = document.createElement('canvas');
@@ -1101,7 +1316,7 @@
     cv.height = Math.round(H * dpr);
     var c = cv.getContext('2d');
     c.scale(dpr, dpr);
-    c.fillStyle = '#ffffff';
+    c.fillStyle = this.S.pageBg;
     c.fillRect(0, 0, W, H);
 
     var titleEl = this.root.querySelector('[data-key="title"]');
@@ -1110,22 +1325,22 @@
 
     c.textAlign = 'center';
     c.textBaseline = 'middle';
-    c.fillStyle = '#12243d';
+    c.fillStyle = this.S.labelInk;
     c.font = this.fnt('700', 15);
     // 标题对齐气泡图那一栏，不对齐整张图的中心，否则大字时副标题会压到右侧词表上
     var headCx = pad + mapW / 2;
     var headMaxW = mapW - 40;
-    c.fillText(this.ellipsize(c, titleEl.textContent.trim(), headMaxW), headCx, pad + 20);
-    c.fillStyle = '#5b6b80';
+    c.fillText(this.ellipsize(c, titleEl.textContent.trim(), headMaxW), headCx, yTitle);
+    c.fillStyle = this.S.muted;
     c.font = this.fnt('400', 11);
     var sub = subEl.textContent.trim();
-    c.fillText(this.ellipsize(c, sub, headMaxW), headCx, pad + 20 + 26 * this.fontScale / keep);
+    c.fillText(this.ellipsize(c, sub, headMaxW), headCx, ySub);
 
     // 左：气泡图；右：与侧栏同源、同排序的词条条形图，两边共用一套 λ 与搜索条件
     c.drawImage(this.cv, pad, headH, mapW, mapH);
 
     var sx = pad + mapW + gap;
-    c.fillStyle = '#fbfcfe';
+    c.fillStyle = this.S.legendBg;
     c.fillRect(sx - gap / 2, headH, sideW + gap / 2, mapH);
     c.strokeStyle = '#e6ecf5';
     c.lineWidth = 1;
@@ -1138,7 +1353,7 @@
 
     c.textAlign = 'left';
     c.textBaseline = 'middle';
-    c.fillStyle = '#5b6b80';
+    c.fillStyle = this.S.muted;
     var capPx = 10 * this.fontScale;
     c.font = this.fntPx('400', capPx);
     var lineH = capPx * 1.75;

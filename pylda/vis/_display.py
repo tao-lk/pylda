@@ -127,6 +127,7 @@ body { padding: 18px 18px 26px; }
 <body>
 <div id="{{ visid }}"></div>
 <script>var PYDAVIS_DATA = {{ vis_json }};</script>
+<script>{{ styles_js }}</script>
 <script>{{ js }}</script>
 <script>PyldaVis.render("#{{ visid }}", PYDAVIS_DATA, {{ opts_json }});</script>
 </body>
@@ -139,17 +140,22 @@ def _read_asset(name):
         return fin.read()
 
 
-def _plus_html(data, visid, lang, title, subtitle, caption):
+def _plus_html(data, visid, lang, title, subtitle, caption, style=None, theme=None):
     """自包含的单文件页面，把脚本与样式全部内联，离线双击就能打开。"""
     text = I18N_DEFAULT.get(lang, I18N_DEFAULT["zh"])
     opts = {"lang": lang}
     if title:
         opts["labels"] = {"title": title}
+    if style:
+        opts["style"] = style
+    if theme:
+        opts["theme"] = theme
     vis_json = data.to_json().replace("</", "<\\/")
     html = PLUS_HTML.render(
         lang=lang,
         page_title=title or text["title"],
         css=_read_asset("ldavis.plus.css"),
+        styles_js=_read_asset("ldavis.styles.js"),
         js=_read_asset("ldavis.plus.js"),
         visid=visid,
         vis_json=vis_json,
@@ -182,7 +188,7 @@ I18N_DEFAULT = {
 def prepared_data_to_html(data, d3_url=None, ldavis_url=None, ldavis_css_url=None,
                           template_type="general", visid=None, use_http=False,
                           viewer="plus", title=None, subtitle=None, caption=None,
-                          lang="zh"):
+                          lang="zh", style=None, theme=None):
     """Output HTML with embedded visualization
 
     Parameters
@@ -210,6 +216,11 @@ def prepared_data_to_html(data, d3_url=None, ldavis_url=None, ldavis_css_url=Non
         Default text for the editable heading, subheading and footnote.
     lang : str
         ``"zh"`` or ``"en"``, initial interface language of the built-in viewer.
+    style, theme : str, optional
+        Initial visual style and colour palette of the built-in viewer, e.g.
+        ``style="report"`` for slides or ``style="academic", theme="okabe"`` for
+        journal figures. Both remain switchable from the toolbar. The full set
+        lives in ``js/ldavis.styles.js`` and can be replaced wholesale.
 
     Returns
     -------
@@ -230,7 +241,7 @@ def prepared_data_to_html(data, d3_url=None, ldavis_url=None, ldavis_css_url=Non
         raise ValueError("visid must not contain spaces")
 
     if viewer == "plus":
-        return _plus_html(data, visid, lang, title, subtitle, caption)
+        return _plus_html(data, visid, lang, title, subtitle, caption, style, theme)
 
     template = TEMPLATE_DICT[template_type]
 

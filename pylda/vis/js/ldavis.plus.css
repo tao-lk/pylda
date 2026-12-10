@@ -4,6 +4,8 @@
   --muted: #5b6b80;
   --line: #e3e8ef;
   --bg: #fbfcfe;
+  --soft: #f6f8fc;
+  --card: #ffffff;
   --accent: #3f6fd8;
   /* 字号系数，查看器里的字号按钮会改这个值，所有文字一起缩放 */
   --ts: 1;
@@ -19,7 +21,7 @@
 
 .ldv-head {
   padding: 22px 26px 10px;
-  background: linear-gradient(180deg, #ffffff 0%, var(--bg) 100%);
+  background: linear-gradient(180deg, var(--card) 0%, var(--bg) 100%);
 }
 
 .ldv-title {
@@ -55,7 +57,7 @@
 
 .ldv-bar button {
   border: 1px solid var(--line);
-  background: #fff;
+  background: var(--card);
   color: var(--ink);
   font-size: calc(16px * var(--ts));
   padding: 6px 11px;
@@ -65,16 +67,16 @@
 }
 
 .ldv-bar button:hover {
-  background: #f2f6ff;
-  border-color: #c9d7f2;
+  border-color: #9fb6e2;
+  background: var(--soft);
 }
 
 /* 框选是模式开关，按下后按钮要看得出来，否则用户不知道现在拖拽会拉框 */
 .ldv-bar button.ldv-on {
-  background: #eaf1ff;
+  background: var(--soft);
   border-color: #9fb6e2;
   color: var(--accent);
-  box-shadow: inset 0 0 0 1px #cddffb;
+  box-shadow: inset 0 0 0 1px currentColor;
 }
 
 .ldv-bar .ldv-lang {
@@ -88,6 +90,8 @@
 
 .ldv-search {
   border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
   border-radius: 8px;
   padding: 6px 10px;
   font-size: calc(16px * var(--ts));
@@ -144,12 +148,12 @@
   margin: 4px 0 0;
   padding: 0;
   font-size: calc(14px * var(--ts));
-  color: #8494a8;
+  color: var(--muted);
 }
 
 .ldv-side {
   border-left: 1px solid var(--line);
-  background: #fff;
+  background: var(--card);
   padding: 16px 16px 10px;
   display: flex;
   flex-direction: column;
@@ -160,7 +164,7 @@
   margin: 0 0 4px;
   font-size: calc(17px * var(--ts));
   font-weight: 600;
-  color: #33455e;
+  color: var(--ink);
 }
 
 .ldv-terms {
@@ -172,7 +176,7 @@
 .ldv-meta {
   margin: 0 0 8px;
   font-size: calc(14px * var(--ts));
-  color: #8494a8;
+  color: var(--muted);
   line-height: 1.5;
 }
 
@@ -193,7 +197,7 @@
 
 .ldv-track {
   height: 7px;
-  background: #f0f3f8;
+  background: var(--soft);
   border-radius: 4px;
   overflow: hidden;
 }
@@ -226,7 +230,7 @@
 .ldv-lamwrap {
   position: sticky;
   bottom: 0;
-  background: #fff;
+  background: var(--card);
   padding: 6px 0 2px;
   border-top: 1px solid var(--line);
 }
@@ -247,15 +251,15 @@
 
 .ldv-lam-note {
   margin: 4px 0 0;
-  font-size: calc(12.5px * var(--ts));
+  font-size: calc(13px * var(--ts));
   line-height: 1.5;
-  color: #8494a8;
+  color: var(--muted);
 }
 
 .ldv-foot {
   border-top: 1px solid var(--line);
   padding: 10px 26px 16px;
-  background: #f6f8fc;
+  background: var(--soft);
 }
 
 .ldv-foot p {
@@ -278,4 +282,82 @@
   .ldv-map {
     height: 420px;
   }
+}
+
+/* 风格切换：只换颜色变量与字体，版式与交互逻辑不动 */
+.ldv.s-report {
+  --bg: #ffffff;
+  --soft: #f4f6fa;
+  --line: #dde3ec;
+  --accent: #2f5faa;
+}
+
+.ldv.s-academic {
+  --bg: #ffffff;
+  --soft: #f7f7f7;
+  --ink: #1a1a1a;
+  --muted: #4f4f4f;
+  --line: #d6d6d6;
+  --accent: #1a1a1a;
+  font-family: "Times New Roman", "SimSun", "Songti SC", serif;
+}
+
+.ldv.s-academic .ldv-title,
+.ldv.s-academic .ldv-side-title {
+  letter-spacing: 0;
+}
+
+.ldv.s-dark {
+  --bg: #161c26;
+  --soft: #1a222d;
+  --card: #1b2430;
+  --ink: #e8eef7;
+  --muted: #9aa8bd;
+  --line: #2a3240;
+  --accent: #6f9bff;
+}
+
+.ldv.s-dark .ldv-map {
+  background: radial-gradient(circle at 18% 22%, #1d2634 0%, #171e28 55%, #121821 100%);
+}
+
+.ldv.s-dark .ldv-head {
+  background: linear-gradient(180deg, #1a222d 0%, var(--bg) 100%);
+}
+
+.ldv.s-dark .ldv-track {
+  background: #232c3a;
+}
+
+.ldv.s-dark .ldv-fill {
+  background: linear-gradient(90deg, #6f9bff, #4a7bf7);
+}
+
+.ldv.s-dark .ldv-fill.ldv-cold {
+  background: linear-gradient(90deg, #3c4a5e, #59677a);
+}
+
+/* 风格与配色两个下拉框 */
+.ldv-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: calc(14px * var(--ts));
+  color: var(--muted);
+}
+
+.ldv-pick select {
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  border-radius: 8px;
+  padding: 6px 8px;
+  font-size: calc(14px * var(--ts));
+  font-family: inherit;
+  cursor: pointer;
+  outline: none;
+}
+
+.ldv-pick select:focus {
+  border-color: #9fb6e2;
 }
