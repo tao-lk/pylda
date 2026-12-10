@@ -640,9 +640,7 @@
     this.rowsEl.innerHTML = rows.map(function (r) {
       var pct = Math.max(2, Math.abs(r.relevance) / maxRel * 100);
       var hot = r.loglift >= 0;
-      // 主题视图看该主题内的词频占比，全局视图直接给语料里的出现次数
-      var label = isTopic && r.total ? (r.freq / r.total * 100).toFixed(1) + '%'
-                                     : String(Math.round(r.freq));
+      var label = self.valueLabel(r, isTopic);
       return '<div class="ldv-row" data-term="' + r.term + '" title="' + t.freq + ' ' +
              Math.round(r.freq) + ' / ' + t.lift + ' ' + Number(r.loglift).toFixed(2) + '">' +
              '<span class="ldv-term">' + r.term + '</span>' +
@@ -698,19 +696,89 @@
     this.renderTerms();
   };
 
+  // 词条数值口径与侧栏一致：主题视图给该主题内的词频占比，全局视图给语料出现次数
+  Viewer.prototype.valueLabel = function (r, isTopic) {
+    return isTopic && r.total ? (r.freq / r.total * 100).toFixed(1) + '%'
+                              : String(Math.round(r.freq));
+  };
+
+  Viewer.prototype.ellipsize = function (c, text, maxW) {
+    if (c.measureText(text).width <= maxW) { return text; }
+    var s = text;
+    while (s.length > 1 && c.measureText(s + '…').width > maxW) {
+      s = s.slice(0, -1);
+    }
+    return s + '…';
+  };
+
+  Viewer.prototype.drawTermsPanel = function (c, x, y, w, h) {
+    var t = I18N[this.lang];
+    var rows = this.rowsFor();
+    var isTopic = this.selected >= 0;
+    var maxRel = 0;
+    for (var n = 0; n < rows.length; n++) {
+      maxRel = Math.max(maxRel, Math.abs(rows[n].relevance));
+    }
+    maxRel = maxRel || 1;
+
+    c.textAlign = 'left';
+    c.textBaseline = 'middle';
+    c.fillStyle = '#33455e';
+    c.font = '600 13px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
+    var head = this.selected >= 0
+      ? t.termsTopic.replace('{n}', this.topics[this.selected]) + ' · ' + t.share + ' ' +
+        this.shareOf(this.selected).toFixed(1) + '%'
+      : t.termsDefault;
+    c.fillText(this.ellipsize(c, head, w), x, y + 10);
+
+    if (!rows.length) {
+      c.fillStyle = '#8494a8';
+      c.font = '400 12px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
+      c.fillText(t.empty, x, y + 40);
+      return;
+    }
+
+    var top = y + 30;
+    var rowH = clamp((h - 44) / rows.length, 15, 27);
+    var numW = 44;
+    var trackW = w - numW - 96;
+    var trackH = Math.max(5, Math.min(7, rowH * 0.3));
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      var cy = top + i * rowH + rowH / 2;
+      c.font = '500 12px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
+      c.fillStyle = '#33455e';
+      c.textAlign = 'left';
+      c.fillText(this.ellipsize(c, r.term, 90), x, cy);
+
+      var tx = x + 96;
+      c.fillStyle = '#eef2f8';
+      c.fillRect(tx, cy - trackH / 2, trackW, trackH);
+      var rel = Math.max(Math.abs(r.relevance) / maxRel, 0.02);
+      c.fillStyle = r.loglift >= 0 ? '#4a7bf7' : '#9aa8bd';
+      c.fillRect(tx, cy - trackH / 2, trackW * rel, trackH);
+
+      c.fillStyle = '#5b6b80';
+      c.textAlign = 'right';
+      c.font = '400 11px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
+      c.fillText(this.valueLabel(r, isTopic), x + w, cy);
+    }
+  };
+
   Viewer.prototype.exportPNG = function () {
     var t = I18N[this.lang];
     var dpr = 2;
     var pad = 28;
     var headH = 96;
-    var sideW = 0;
+    var gap = 24;
+    var sideW = 340;
     var mapW = this.w;
     var mapH = this.h;
-    var W = mapW + pad * 2;
+    var W = pad * 2 + mapW + gap + sideW;
     var H = headH + mapH + 96;
     var cv = document.createElement('canvas');
-    cv.width = W * dpr;
-    cv.height = H * dpr;
+    cv.width = Math.round(W * dpr);
+    cv.height = Math.round(H * dpr);
     var c = cv.getContext('2d');
     c.scale(dpr, dpr);
     c.fillStyle = '#ffffff';
@@ -727,9 +795,22 @@
     c.fillStyle = '#5b6b80';
     c.font = '400 13px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
     var sub = subEl.textContent.trim();
-    c.fillText(sub.length > 90 ? sub.slice(0, 90) + '…' : sub, W / 2, pad + 46);
+    c.fillText(sub.length > 110 ? sub.slice(0, 110) + '…' : sub, W / 2, pad + 46);
 
+    // 左：气泡图；右：与侧栏同源、同排序的词条条形图，两边共用一套 λ 与搜索条件
     c.drawImage(this.cv, pad, headH, mapW, mapH);
+
+    var sx = pad + mapW + gap;
+    c.fillStyle = '#fbfcfe';
+    c.fillRect(sx - gap / 2, headH, sideW + gap / 2, mapH);
+    c.strokeStyle = '#e6ecf5';
+    c.lineWidth = 1;
+    c.beginPath();
+    c.moveTo(sx - gap / 2 + 0.5, headH);
+    c.lineTo(sx - gap / 2 + 0.5, headH + mapH);
+    c.stroke();
+
+    this.drawTermsPanel(c, sx, headH + 14, sideW, mapH - 40);
 
     c.textAlign = 'left';
     c.fillStyle = '#5b6b80';

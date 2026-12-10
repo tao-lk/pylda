@@ -69,6 +69,15 @@ with sync_playwright() as p:
     tip = page.evaluate("() => getComputedStyle(document.querySelector('#ldv-tip')).display")
     page.screenshot(path=shot, full_page=True)
 
+    # 先在没有选中主题、中文界面的状态下导一次，看左右双栏的默认效果
+    export_path = str(Path(shot).with_name(Path(shot).stem + "_export.png"))
+    try:
+        with page.expect_download(timeout=8000) as dl:
+            page.click("[data-act='png']")
+        dl.value.save_as(export_path)
+    except Exception as exc:
+        export_path = "导出失败: %s" % exc
+
     # 点击选中该主题
     page.mouse.click(info["firstBubble"][0], info["firstBubble"][1])
     page.wait_for_timeout(180)
@@ -119,4 +128,5 @@ print(json.dumps({"载入到首帧": "%.0f ms" % load_ms,
                   "放大后 k": round(zoomed, 2),
                   "切英文标题": after_lang,
                   "canvas 导出字节": png,
+                  "导出文件": export_path,
                   "错误": errors[:10]}, ensure_ascii=False, indent=1))
