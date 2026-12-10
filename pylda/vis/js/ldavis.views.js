@@ -601,6 +601,13 @@
                  w: cell.w, h: cell.h - (opts && opts.header ? 22 : 0) };
     var maxFs = Math.min(area.w, area.h) * (opts && opts.maxScale ? opts.maxScale : 0.24);
     var minFs = Math.max(8, maxFs * 0.11);
+    // 格子小的时候，把 60 个词硬塞进去每个都只有八九像素，等于谁也读不出来；
+    // 按面积定上限，一格里大约每 1600 平方像素一个词，最少留 12 个
+    var cap = Math.round(area.w * area.h / 1600);
+    cap = Math.max(12, Math.min(cap, terms.length));
+    terms = terms.slice(0, cap);
+    // 词少了字号下限跟着抬，最小的那几个也还看得清
+    if (cap < 30) { minFs = Math.max(minFs, maxFs * 0.26); }
     var placed = layoutCloud(v, terms, area, shapeName || 'circle', maxFs, minFs);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
