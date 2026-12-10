@@ -28,12 +28,13 @@
 ## 与gensim的差异
 
 1. 包名，`import gensim`改为`import pylda`。
-2. 22个源文件在还原包名后与gensim逐字节一致，实现零改动。
+2. 21个源文件在还原包名后与gensim逐字节一致，实现零改动。
 3. `topic_coherence/text_analysis.py`：把`Word2Vec`从模块顶部导入改为`WordVectorsAccumulator.accumulate`内的延迟导入。原因是pylda不携带word2vec，而LDA常用的c_v、u_mass、c_uci、c_npmi四条一致性路径都不经过这个累加器。
 4. `topic_coherence/probability_estimation.py`：新增内部函数按语料规模下调进程数，见下节。这是与上游唯一的性能实现差异，公开接口与数值都不变。
-5. 分布式对象前缀改为`pylda.lda_worker`与`pylda.lda_dispatcher`，与gensim的`gensim.lda_worker`区分开，同一台机器上两套包同时跑分布式时不会抢同名Pyro4对象。
-6. `utils`里的版本别名保持上游名字`gensim_version`，不做改名，取值为本包版本0.0.1。
-7. 根包`__version__`为`0.0.1`，声明与上游版本解耦。
+5. `models/ldamulticore.py`：worker进程池跨模型复用，新增的模块级名字全部以下划线开头，`update`的对外行为与数值不变，见性能优化一节。
+6. 分布式对象前缀改为`pylda.lda_worker`与`pylda.lda_dispatcher`，与gensim的`gensim.lda_worker`区分开，同一台机器上两套包同时跑分布式时不会抢同名Pyro4对象。
+7. `utils`里的版本别名保持上游名字`gensim_version`，不做改名，取值为本包版本0.0.1。
+8. 根包`__version__`为`0.0.1`，声明与上游版本解耦。
 
 ## 性能优化
 
@@ -55,9 +56,38 @@ c_v 的概率估计默认走 `ParallelWordOccurrenceAccumulator`，它会为每�
 
 语料规模超过阈值后自动恢复并行，行为与上游一致。
 
+### 训练进程池跨模型复用
+
+`LdaMulticore.update` 原先每次调用都新建一个 `Pool`，训练结束就 `terminate`。Windows 上一个 worker 要重新导入 numpy、scipy 与 pylda，实测约 1 到 3 秒，跟机器空闲程度有关，所以扫 K 时这部分成本每个模型都要付一次。
+
+现在 worker 进程在模块级缓存，按 `workers` 数量分组，进程首次创建后一直存活到解释器退出，`atexit` 负责回收。训练新模型时不再重建进程，只把新模型通过队列投递一次重新绑定消息，worker 换掉手里的模型并回报进程号，父进程按不同进程号计数确认绑定完成。绑定用弱引用判等身份，不用 `id()`，因为对象回收后 `id` 会被复用。
+
+三个保障：
+
+1. 子进程就绪时主动回报 `_READY`，父进程等待就绪的时间按进程数放宽，并且一旦发现某个进程已死亡就立刻放弃，不靠固定短超时猜。
+2. 绑定失败或进程异常时回退到原来的私有 `Pool`，行为与上游完全一致，只多打一条 warning。
+3. 公开接口不变：`worker_e_step` 的签名与投递格式保持原样，新增的模块级名字全部以下划线开头，`test_api_compat.py` 的公开名字集合比对仍然通过。
+
+实测同一份语料、K=3、passes=8、chunksize=1000，逐个模型计时，第一个模型包含冷启动：
+
+| 配置 | 改动前每个模型 | 改动后第一个模型 | 改动后后续模型 |
+| --- | --- | --- | --- |
+| `workers=1` | 6.88 至 7.01s | 7.33s | 3.96 至 4.47s |
+| `workers=11` | 7.52 至 8.55s | 7.44s | 1.54 至 1.94s |
+
+单个模型的用户不受影响，第一个模型的耗时与改动前持平。连续训练 19 个模型，`workers=11` 合计从约 133 秒降到 27.8 秒，平均每个模型 1.46 秒。完整扫描 K=2 到 K=20 的端到端耗时从 149 秒降到 48.2 秒，其中训练 30.7 秒、困惑度 10.4 秒、c_v 7.2 秒。
+
+### 数值一致性
+
+`workers=1` 与改动前逐位相同，chunksize 取 1000、2000、10000 三种，`expElogbeta` 最大差都是 0.0。
+
+`workers` 大于 1 时上游本身就不可逐位复现：多进程结果按到达顺序合并，浮点求和顺序每次不同。实测原版连跑五次，两两最大差 2.11e-03；新版五次内部最大差 1.47e-03，新旧交叉最大差 2.14e-03，都落在原版自身的波动范围内，没有引入额外偏差。
+
 ### 重复测量方式
 
 仓库根的 `bench_pylda_clean.py` 与 `bench_scan.py` 可复现上表。`bench_pylda_clean.py` 每项重复三次取最小值，因为本机在其它进程抢占时会漂移一倍以上，单次测量不足为据。
+
+进程池专项的复现脚本：`bench_ab.py` 逐模型计时做新旧对照，`bench_verify_pool.py` 用改动前存下的基准数组做逐位校验，`bench_spread.py` 采样多 worker 的浮点波动，`bench_gen_base.py` 生成单个基准数组，`bench_debug.py` 单独诊断绑定与派发。
 
 
 ## 编译与安装
