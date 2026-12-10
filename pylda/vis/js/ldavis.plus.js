@@ -18,7 +18,7 @@
       legendColor: '颜色区分主题',
       legendHint: '滚轮缩放，拖空白平移，拖气泡移动单点，Shift 拖动或点框选拉框放大',
       box: '框选',
-      boxTip: '在图上拖出矩形，松开后该区域铺满画布，再点一次退出框选',
+      boxTip: '在图上拖出矩形，松开后整块按同一比例放大并居中，气泡与文字一起放大；一次放大后自动退出',
       termsDefault: '全部主题的高频词',
       termsAll: '全部主题的词',
       metaAll: 'λ={lam}，按 λ 相关度跨主题取前 {r} 词，数值为{unit}',
@@ -55,7 +55,7 @@
       legendColor: 'colour = topic',
       legendHint: 'wheel to zoom, drag canvas to pan, drag a bubble to move it, Shift+drag to box zoom',
       box: 'Box',
-      boxTip: 'drag a rectangle on the map to zoom into it; click again to exit',
+      boxTip: 'drag a rectangle to magnify that region by a single scale, bubbles and labels grow together; exits after one zoom',
       termsDefault: 'Top terms across all topics',
       termsAll: 'Terms across all topics',
       metaAll: 'lambda={lam}, top {r} terms across topics by lambda relevance, value is {unit}',
@@ -172,6 +172,8 @@
     this.view = { k: 1, tx: 0, ty: 0 };
     this.dirty = {};
     this.userMoved = false;
+    // 框选进入整体放大口径，复位时退回滚轮的阻尼口径
+    this.proportional = false;
     this.hoverLegend = -1;
     this.boxMode = false;
     this.selRect = null;
@@ -396,7 +398,7 @@
       var act = b.getAttribute('data-act');
       if (act === 'zin') self.zoomBy(1.35);
       if (act === 'zout') self.zoomBy(1 / 1.35);
-      if (act === 'reset') { self.userMoved = false; self.resize(); self.fitView(); self.draw(); }
+      if (act === 'reset') { self.userMoved = false; self.proportional = false; self.resize(); self.fitView(); self.draw(); }
       if (act === 'png') self.exportPNG();
       if (act === 'csv') self.exportCSV();
       if (act === 'font') self.cycleFont();
@@ -587,6 +589,8 @@
     this.view.k = k / this.unit;
     this.view.tx = this.w / 2 - (w0.x + w1.x) / 2 * k;
     this.view.ty = plotH / 2 - (w0.y + w1.y) / 2 * k;
+    // 框选是给人看局部的，按 resize 的口径整体放大，气泡、文字、间距一起同比长
+    this.proportional = true;
     this.userMoved = true;
     this.draw();
   };
@@ -755,8 +759,16 @@
     var maxFreq = Math.max.apply(null, this.freq) || 1;
     var span = Math.min(this.w || 800, (this.h || 520) - (this.legendH || 0));
     var base = span * 0.095;
+    // 气泡半径决定观感口径：框选放大时半径和间距一起同比放大，画面就是纯缩放；
+    // 滚轮探索时半径按开根号长，主题挤在一起时还能把气泡分开看
+    var zoom = this.proportional ? this.view.k : Math.sqrt(this.view.k);
     // 占比极小的主题按面积会缩到看不见，给一个最小可见半径，保证仍能悬停与点击
-    return Math.max(base * Math.sqrt(Math.max(this.freq[i], 0) / maxFreq) * Math.sqrt(this.view.k), 7);
+    return Math.max(base * Math.sqrt(Math.max(this.freq[i], 0) / maxFreq) * zoom, 7);
+  };
+
+  // 画布上跟着缩放走的文字与间距系数，1 表示按阻尼口径不动
+  Viewer.prototype.mag = function () {
+    return this.proportional ? Math.max(this.view.k, 1) : 1;
   };
 
   Viewer.prototype.shareOf = function (i) {
@@ -787,6 +799,7 @@
     this.view.tx = sx - (sx - this.view.tx) * scale;
     this.view.ty = sy - (sy - this.view.ty) * scale;
     this.view.k = k1;
+    // 框选进来的是整体放大，滚轮继续在同一口径下推拉，不再切回半径阻尼版
     this.userMoved = true;
     this.draw();
   };
@@ -883,14 +896,14 @@
 
       if (this.selected === i) {
         ctx.beginPath();
-        ctx.arc(p.x, p.y, r + 3, 0, Math.PI * 2);
-        ctx.lineWidth = 2.5;
+        ctx.arc(p.x, p.y, r + 3 * this.mag(), 0, Math.PI * 2);
+        ctx.lineWidth = 2.5 * this.mag();
         ctx.strokeStyle = this.S.labelInk;
         ctx.stroke();
       } else if (this.hover === i) {
         ctx.beginPath();
-        ctx.arc(p.x, p.y, r + 2.5, 0, Math.PI * 2);
-        ctx.lineWidth = 2;
+        ctx.arc(p.x, p.y, r + 2.5 * this.mag(), 0, Math.PI * 2);
+        ctx.lineWidth = 2 * this.mag();
         ctx.strokeStyle = this.S.labelInk;
         ctx.globalAlpha = 0.42;
         ctx.stroke();
@@ -899,8 +912,9 @@
 
       if (r >= 9) {
         // 字号跟着画布缩放，但必须被半径压住，否则大字号下数字会冲出气泡
-        var fs = Math.min(clamp(r * 0.62, 11, 30) * this.fontScale, Math.max(10, r * 0.95));
-        var showShare = r >= 26 && r >= fs * 1.5;
+        var mg = this.mag();
+        var fs = Math.min(clamp(r * 0.62, 11 * mg, 30 * mg) * this.fontScale, Math.max(10, r * 0.95));
+        var showShare = r >= 26 * mg && r >= fs * 1.5;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.font = '700 ' + fs.toFixed(1) + 'px ' + this.S.font;
@@ -971,7 +985,8 @@
       var nx = clamp(b.x, rx, rx + rw);
       var ny = clamp(b.y, ry, ry + rh);
       var dx = nx - b.x, dy = ny - b.y;
-      return dx * dx + dy * dy < (b.r + 3) * (b.r + 3);
+      var g = 3 * self.mag();
+      return dx * dx + dy * dy < (b.r + g) * (b.r + g);
     }
     function hitsRect(a, b) {
       return !(a.x + a.w < b.x || b.x + b.w < a.x || a.y + a.h < b.y || b.y + b.h < a.y);
@@ -984,7 +999,9 @@
     }
 
     var placed = [];
-    ctx.font = this.fnt('500', 13);
+    // 框选放大时标签字号与间距同比放大，否则只有气泡变大、字还那么小
+    var m = this.mag();
+    ctx.font = this.fnt('500', 13 * m);
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'center';
     for (var n = 0; n < seq.length; n++) {
@@ -993,13 +1010,14 @@
       if (!terms || !terms.length) { continue; }
       var text = terms.join(' · ');
       var w = ctx.measureText(text).width;
-      var h = 17 * this.fontScale;
+      var h = 17 * this.fontScale * m;
       var b = boxes[i];
+      var g = 6 * m;
       var tries = [
-        { x: b.x - w / 2, y: b.y + b.r + 4 },
-        { x: b.x - w / 2, y: b.y - b.r - 4 - h },
-        { x: b.x + b.r + 6, y: b.y - h / 2 },
-        { x: b.x - b.r - 6 - w, y: b.y - h / 2 }
+        { x: b.x - w / 2, y: b.y + b.r + g },
+        { x: b.x - w / 2, y: b.y - b.r - g - h },
+        { x: b.x + b.r + g, y: b.y - h / 2 },
+        { x: b.x - b.r - g - w, y: b.y - h / 2 }
       ];
       var spot = null;
       for (var k = 0; k < tries.length; k++) {
@@ -1022,13 +1040,13 @@
         // 报告与深色风格给标签垫一块底色，压在气泡或网格上也读得清
         ctx.globalAlpha = 0.94;
         ctx.fillStyle = this.S.chipBg;
-        this.roundRect(spot.x - 5, spot.y + 1, w + 10, h - 2, Math.max(3, h * 0.28));
+        this.roundRect(spot.x - 5 * m, spot.y + m, w + 10 * m, h - 2 * m, Math.max(3, h * 0.28));
         ctx.fill();
         ctx.globalAlpha = 1;
       } else {
         ctx.lineJoin = 'round';
         ctx.miterLimit = 2;
-        ctx.lineWidth = 3.5;
+        ctx.lineWidth = 3.5 * m;
         ctx.strokeStyle = this.S.labelHalo;
         ctx.strokeText(text, spot.x + w / 2, ty);
       }
