@@ -8,7 +8,6 @@ import logging
 import numpy as np
 import pandas as pd
 from collections import namedtuple
-from joblib import Parallel, delayed, cpu_count
 from scipy.stats import entropy
 from scipy.spatial.distance import pdist, squareform
 from sklearn.manifold import MDS, TSNE
@@ -194,29 +193,29 @@ def _topic_coordinates(mds, topic_term_dists, topic_proportion, start_index=1):
     return mds_df
 
 
-def _chunks(lambda_seq, n):
-    """ Yield successive n-sized chunks from lambda_seq.
+def _top_terms(log_ttd, log_lift, R, lambda_seq):
+    """逐 lambda 取每个主题的前 R 个词，返回长度 L 的列表，每项是 K×R 的词 id。
+
+    原实现用 pandas 的 nlargest 逐 lambda 排序，再交给 joblib 并行。真正计算量只有
+    L×K×V 次比较，而 Windows 上仅进程池启动就要 3 到 6 秒，批处理反而把钱花在启动上。
+    这里改成 numpy 全向量化、单进程完成：argpartition 取前 R 个候选，再按值降序、
+    同值按词 id 升序排定顺序，与 pandas 的结果一致。
     """
-    for i in range(0, len(lambda_seq), n):
-        yield lambda_seq[i:i + n]
-
-
-def _job_chunks(lambda_seq, n_jobs):
-    n_chunks = n_jobs
-    if n_jobs < 0:
-        # so, have n chunks if we are using all n cores/cpus
-        n_chunks = cpu_count() + 1 - n_jobs
-
-    return _chunks(lambda_seq, n_chunks)
-
-
-def _find_relevance(log_ttd, log_lift, R, lambda_):
-    relevance = lambda_ * log_ttd + (1 - lambda_) * log_lift
-    return relevance.T.apply(lambda topic: topic.nlargest(R).index)
-
-
-def _find_relevance_chunks(log_ttd, log_lift, R, lambda_seq):
-    return pd.concat([_find_relevance(log_ttd, log_lift, R, seq) for seq in lambda_seq])
+    ttd = np.asarray(log_ttd, dtype="float64")
+    lift = np.asarray(log_lift, dtype="float64")
+    K, V = ttd.shape
+    R = min(R, V)
+    tops = []
+    for lam in lambda_seq:
+        rel = lam * ttd + (1.0 - lam) * lift
+        if R < V:
+            cand = np.argpartition(-rel, R - 1, axis=1)[:, :R]
+        else:
+            cand = np.tile(np.arange(V), (K, 1))
+        vals = np.take_along_axis(rel, cand, axis=1)
+        order = np.lexsort((cand, -vals), axis=1)
+        tops.append(np.take_along_axis(cand, order, axis=1))
+    return tops
 
 
 def _topic_info(topic_term_dists, topic_proportion, term_frequency, term_topic_freq,
@@ -256,25 +255,29 @@ def _topic_info(topic_term_dists, topic_proportion, term_frequency, term_topic_f
     log_ttd = np.log(pd.eval("topic_term_dists")).astype("float64")
     lambda_seq = np.arange(0, 1 + lambda_step, lambda_step)
 
-    def topic_top_term_df(tup):
-        new_topic_id, (original_topic_id, topic_terms) = tup
-        term_ix = topic_terms.unique()
-        df = pd.DataFrame({'Term': vocab[term_ix],
-                           'Freq': term_topic_freq.loc[original_topic_id, term_ix],
-                           'Total': term_frequency[term_ix],
-                           'Category': 'Topic%d' % new_topic_id,
-                           'logprob': log_ttd.loc[original_topic_id, term_ix].round(4),
-                           'loglift': log_lift.loc[original_topic_id, term_ix].round(4),
-                           })
-        return df.reindex(columns=[
-            "Term", "Freq", "Total", "Category", "logprob", "loglift"
-        ])
+    tops = _top_terms(log_ttd, log_lift, R, lambda_seq)
+    ttd_arr = log_ttd.to_numpy()
+    lift_arr = log_lift.to_numpy()
+    ttf_arr = term_topic_freq.to_numpy()
+    tf_arr = term_frequency.to_numpy()
+    vocab_arr = np.asarray(vocab)
 
-    top_terms = pd.concat(Parallel(n_jobs=n_jobs)
-                          (delayed(_find_relevance_chunks)(log_ttd, log_lift, R, ls)
-                          for ls in _job_chunks(lambda_seq, n_jobs)))
-    topic_dfs = map(topic_top_term_df, enumerate(top_terms.T.iterrows(), start_index))
-    return pd.concat([default_term_info] + list(topic_dfs))
+    topic_dfs = []
+    for k in range(ttd_arr.shape[0]):
+        # 各主题在各 lambda 下的前 R 词按 lambda 升序拼接，再按首次出现去重，
+        # 与 pandas 的 unique 顺序一致
+        merged = np.concatenate([top[k] for top in tops])
+        _, first = np.unique(merged, return_index=True)
+        term_ix = merged[np.sort(first)]
+        topic_dfs.append(pd.DataFrame({
+            'Term': vocab_arr[term_ix],
+            'Freq': ttf_arr[k][term_ix],
+            'Total': tf_arr[term_ix],
+            'Category': 'Topic%d' % (k + start_index),
+            'logprob': np.round(ttd_arr[k][term_ix], 4),
+            'loglift': np.round(lift_arr[k][term_ix], 4),
+        }, index=term_ix, columns=["Term", "Freq", "Total", "Category", "logprob", "loglift"]))
+    return pd.concat([default_term_info] + topic_dfs)
 
 
 def _token_table(topic_info, term_topic_freq, vocab, term_frequency, start_index=1):
