@@ -69,6 +69,14 @@
   border-color: #c9d7f2;
 }
 
+/* 框选是模式开关，按下后按钮要看得出来，否则用户不知道现在拖拽会拉框 */
+.ldv-bar button.ldv-on {
+  background: #eaf1ff;
+  border-color: #9fb6e2;
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px #cddffb;
+}
+
 .ldv-bar .ldv-lang {
   margin-left: auto;
   font-weight: 600;
@@ -214,19 +222,34 @@
   padding: 20px 0;
 }
 
+/* 词表很长时 λ 控件会被推到底部看不见，贴底固定住，滚到哪都能调 */
+.ldv-lamwrap {
+  position: sticky;
+  bottom: 0;
+  background: #fff;
+  padding: 6px 0 2px;
+  border-top: 1px solid var(--line);
+}
+
 .ldv-lam {
   display: block;
-  margin-top: 10px;
+  margin-top: 0;
   font-size: calc(15px * var(--ts));
   color: var(--muted);
-  border-top: 1px solid var(--line);
-  padding-top: 10px;
+  padding-top: 6px;
 }
 
 .ldv-lam input {
   width: 100%;
   margin-top: 6px;
   accent-color: var(--accent);
+}
+
+.ldv-lam-note {
+  margin: 4px 0 0;
+  font-size: calc(12.5px * var(--ts));
+  line-height: 1.5;
+  color: #8494a8;
 }
 
 .ldv-foot {

@@ -16,11 +16,14 @@
       caption: '注：左侧为主题地图，点击气泡查看该主题的高频词；右侧词表随 λ 变化，λ=1 只看词频，λ=0 只看独特性',
       legendSize: '面积 ∝ 主题占比',
       legendColor: '颜色区分主题',
-      legendHint: '滚轮缩放，拖空白平移，拖气泡移动单点',
+      legendHint: '滚轮缩放，拖空白平移，拖气泡移动单点，Shift 拖动或点框选拉框放大',
+      box: '框选',
+      boxTip: '在图上拖出矩形，松开后该区域铺满画布，再点一次退出框选',
       termsDefault: '全部主题的高频词',
       termsTopic: '主题 {n} 的高频词',
       font: '切换字号',
       lam: 'λ 相关性',
+      lamNote: '左端偏独特性词，右端偏高频词；拖动后右栏词表与气泡下方短标签同步重排',
       search: '搜索词',
       png: '导出 PNG',
       csv: '导出 CSV',
@@ -44,11 +47,14 @@
       caption: 'Note: click a bubble to inspect its top terms. The term list follows lambda; lambda=1 ranks by frequency, lambda=0 by exclusivity',
       legendSize: 'area ∝ prevalence',
       legendColor: 'colour = topic',
-      legendHint: 'wheel to zoom, drag canvas to pan, drag a bubble to move it',
+      legendHint: 'wheel to zoom, drag canvas to pan, drag a bubble to move it, Shift+drag to box zoom',
+      box: 'Box',
+      boxTip: 'drag a rectangle on the map to zoom into it; click again to exit',
       termsDefault: 'Top terms across all topics',
       termsTopic: 'Top terms of topic {n}',
       font: 'cycle text size',
       lam: 'lambda relevance',
+      lamNote: 'left favours exclusive terms, right favours frequent ones; the term list and bubble labels re-rank as you drag',
       search: 'search terms',
       png: 'Export PNG',
       csv: 'Export CSV',
@@ -113,18 +119,16 @@
     this.searchText = '';
 
     this.tinfo = this.indexTerms(data.tinfo || {});
-    // 每个主题概率最高的三个词，画在气泡下面当短标签，否则读者只能看到编号
-    this.topTerms = this.topics.map(function (k) {
-      var rows = (this.tinfo['Topic' + k] || []).slice();
-      rows.sort(function (a, b) { return b.logprob - a.logprob; });
-      return rows.slice(0, 3).map(function (r) { return r.term; });
-    }, this);
+    // 气泡下挂的三个词按当前 λ 取相关度最高的三个，拖动滑杆时地图上会有可见变化
+    this.refreshTopTerms();
     this.selected = -1;
     this.hover = -1;
     this.view = { k: 1, tx: 0, ty: 0 };
     this.dirty = {};
     this.userMoved = false;
     this.hoverLegend = -1;
+    this.boxMode = false;
+    this.selRect = null;
 
     this.palette = this.topics.map(function (t, i) { return PALETTE[i % PALETTE.length]; });
 
@@ -145,6 +149,18 @@
   // 行高有限的场景需要自己算像素再压字号，不能让字号无限放大撑破容器
   Viewer.prototype.fntPx = function (weight, px) {
     return weight + ' ' + px.toFixed(1) + 'px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
+  };
+
+  // 相关度就是 λ 加权的那条式子，和右栏排序同一口径，两处不会给出两套前三词
+  Viewer.prototype.refreshTopTerms = function () {
+    var lam = this.lam;
+    this.topTerms = this.topics.map(function (k) {
+      var rows = (this.tinfo['Topic' + k] || []).map(function (r) {
+        return { term: r.term, rel: lam * r.logprob + (1 - lam) * r.loglift };
+      });
+      rows.sort(function (a, b) { return b.rel - a.rel; });
+      return rows.slice(0, 3).map(function (r) { return r.term; });
+    }, this);
   };
 
   Viewer.prototype.indexTerms = function (tinfo) {
@@ -182,6 +198,7 @@
       '    <button data-act="zin" title="' + t.zin + '">＋</button>',
       '    <button data-act="zout" title="' + t.zout + '">－</button>',
       '    <button data-act="reset" title="' + t.reset + '">复位</button>',
+      '    <button data-act="box" title="' + t.boxTip + '">' + t.box + '</button>',
       '    <span class="ldv-gap"></span>',
       '    <button data-act="png">' + t.png + '</button>',
       '    <button data-act="csv">' + t.csv + '</button>',
@@ -199,9 +216,12 @@
       '      <h2 class="ldv-side-title" id="ldv-terms-title">' + t.termsDefault + '</h2>',
       '      <p class="ldv-meta" id="ldv-meta"></p>',
       '      <div class="ldv-terms" id="ldv-rows"></div>',
-      '      <label class="ldv-lam">' + t.lam + ' <b id="ldv-lamv">1.00</b>',
-      '        <input type="range" id="ldv-lam" min="0" max="1" step="' + this.lamStep + '" value="1">',
-      '      </label>',
+      '      <div class="ldv-lamwrap">',
+      '        <label class="ldv-lam">' + t.lam + ' <b id="ldv-lamv">1.00</b>',
+      '          <input type="range" id="ldv-lam" min="0" max="1" step="' + this.lamStep + '" value="1">',
+      '        </label>',
+      '        <p class="ldv-lam-note" id="ldv-lamnote">' + t.lamNote + '</p>',
+      '      </div>',
       '    </aside>',
       '  </main>',
       '  <footer class="ldv-foot"><p contenteditable="true" spellcheck="false" data-key="caption">' + t.caption + '</p>',
@@ -264,6 +284,7 @@
       if (act === 'csv') self.exportCSV();
       if (act === 'font') self.cycleFont();
       if (act === 'lang') self.toggleLang();
+      if (act === 'box') self.toggleBox();
     });
 
     this.root.querySelector('#ldv-search').addEventListener('input', function (e) {
@@ -274,7 +295,10 @@
     this.lamEl.addEventListener('input', function (e) {
       self.lam = parseFloat(e.target.value);
       self.lamValEl.textContent = self.lam.toFixed(2);
+      // 地图上的短标签和右栏用的是同一条相关度式子，拖动时两边一起换词
+      self.refreshTopTerms();
       self.renderTerms();
+      self.draw();
     });
 
     // 编辑标题与图注后记下来，切语言时不再覆盖用户改动
@@ -287,6 +311,12 @@
     var dragging = null;
     this.cv.addEventListener('pointerdown', function (e) {
       self.cv.setPointerCapture(e.pointerId);
+      // 框选优先于平移与拖点，按住 Shift 也能临时拉框，不必先切模式
+      if (self.boxMode || e.shiftKey) {
+        dragging = { mode: 'box', x: e.offsetX, y: e.offsetY };
+        self.selRect = { x0: e.offsetX, y0: e.offsetY, x1: e.offsetX, y1: e.offsetY };
+        return;
+      }
       var lg = self.legendHit(e.offsetX, e.offsetY);
       if (lg >= 0) {
         dragging = { mode: 'legend', hit: lg, x: e.offsetX, y: e.offsetY };
@@ -306,8 +336,14 @@
           self.hover = hit;
           self.draw();
         }
-        self.cv.style.cursor = lg >= 0 ? 'pointer' : (hit >= 0 ? 'grab' : 'move');
+        self.cv.style.cursor = self.boxMode ? 'crosshair' : (lg >= 0 ? 'pointer' : (hit >= 0 ? 'grab' : 'move'));
         self.showTip(e.offsetX, e.offsetY, hit);
+        return;
+      }
+      if (dragging.mode === 'box') {
+        self.selRect = { x0: dragging.x, y0: dragging.y, x1: e.offsetX, y1: e.offsetY };
+        self.hideTip();
+        self.draw();
         return;
       }
       if (dragging.mode === 'legend') { return; }
@@ -328,6 +364,20 @@
     });
 
     this.cv.addEventListener('pointerup', function (e) {
+      if (dragging && dragging.mode === 'box') {
+        var r = self.selRect;
+        self.selRect = null;
+        dragging = null;
+        if (r && Math.abs(r.x1 - r.x0) > 8 && Math.abs(r.y1 - r.y0) > 8) {
+          self.zoomToRect(r);
+          // 一次框选就够用，放大后自动退出框选，把左键还给平移和拖点
+          if (self.boxMode) { self.toggleBox(); }
+        } else {
+          self.draw();
+        }
+        self.hideTip();
+        return;
+      }
       if (dragging && dragging.mode === 'legend') {
         self.select(self.selected === dragging.hit ? -1 : dragging.hit);
       } else if (dragging && dragging.mode === 'node' && Math.abs(e.offsetX - dragging.x) < 3) {
@@ -368,8 +418,44 @@
     });
 
     global.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape') { self.select(-1); }
+      if (e.key === 'Escape') {
+        self.select(-1);
+        if (self.boxMode) { self.toggleBox(); }
+      }
     });
+  };
+
+  Viewer.prototype.toggleBox = function () {
+    this.boxMode = !this.boxMode;
+    this.selRect = null;
+    var b = this.root.querySelector('[data-act="box"]');
+    if (b) { b.classList.toggle('ldv-on', this.boxMode); }
+    this.cv.style.cursor = this.boxMode ? 'crosshair' : 'move';
+    this.draw();
+  };
+
+  // 拉框放大：把框换算成世界坐标，再反解出能让这个框铺满绘图区的 k 与平移量。
+  // 直接改 view 而不改 unit，缩放上下限才和滚轮共用同一套约束
+  Viewer.prototype.zoomToRect = function (rect) {
+    var plotH = this.h - (this.legendH || 0);
+    var x0 = clamp(Math.min(rect.x0, rect.x1), 0, this.w);
+    var x1 = clamp(Math.max(rect.x0, rect.x1), 0, this.w);
+    var y0 = clamp(Math.min(rect.y0, rect.y1), 0, plotH);
+    var y1 = clamp(Math.max(rect.y0, rect.y1), 0, plotH);
+    if (x1 - x0 < 8 || y1 - y0 < 8) { this.draw(); return; }
+    var w0 = this.toWorld(x0, y0);
+    var w1 = this.toWorld(x1, y1);
+    var pad = 14;
+    var availW = Math.max(this.w - pad * 2, 40);
+    var availH = Math.max(plotH - pad * 2, 40);
+    var k = Math.min(availW / Math.max(w1.x - w0.x, 1e-9),
+                     availH / Math.max(w1.y - w0.y, 1e-9));
+    k = clamp(k, this.unit * 0.25, this.unit * 40);
+    this.view.k = k / this.unit;
+    this.view.tx = this.w / 2 - (w0.x + w1.x) / 2 * k;
+    this.view.ty = plotH / 2 - (w0.y + w1.y) / 2 * k;
+    this.userMoved = true;
+    this.draw();
   };
 
   Viewer.prototype.resize = function () {
@@ -654,7 +740,10 @@
         ctx.textBaseline = 'middle';
         ctx.font = '700 ' + fs.toFixed(1) + 'px "Inter","Segoe UI","Microsoft YaHei",sans-serif';
         var ly = showShare ? p.y - fs * 0.34 : p.y;
-        // 白字压浅色球对比度不够，先描一圈半透明深色再填白
+        // 白字压浅色球对比度不够，先描一圈半透明深色再填白。
+        // 必须用圆角连接并把斜接限制压小，否则数字 3 中间那个尖角会被描出长长的横向毛刺
+        ctx.lineJoin = 'round';
+        ctx.miterLimit = 2;
         ctx.lineWidth = Math.max(2, fs * 0.14);
         ctx.strokeStyle = 'rgba(18,36,61,0.28)';
         ctx.strokeText(String(this.topics[i]), p.x, ly);
@@ -678,6 +767,24 @@
 
     this.drawLabels(order, plotH);
     this.drawLegend();
+
+    // 框选中的橡皮筋画在最上层，虚线加淡填充，松手前就能看清要放大的范围
+    if (this.selRect) {
+      var sr = this.selRect;
+      var rx = Math.min(sr.x0, sr.x1), ry = Math.min(sr.y0, sr.y1);
+      var rw = Math.abs(sr.x1 - sr.x0), rh = Math.abs(sr.y1 - sr.y0);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, this.w, plotH);
+      ctx.clip();
+      ctx.fillStyle = 'rgba(63,111,216,0.10)';
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.setLineDash([6, 4]);
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = '#3f6fd8';
+      ctx.strokeRect(rx + 0.5, ry + 0.5, rw, rh);
+      ctx.restore();
+    }
   };
 
   // 标签避让：候选位置依次为下、上、右、左，与任何气泡或已放好的标签相交就换下一个，
@@ -927,33 +1034,26 @@
     var availH = Math.max(h - (top - y) - 6 * k, 40);
     var fsRow = 13 * k;
     var rowH = fsRow * 1.55;
-    // 字号大、词又多时一行放不下，面板够宽就拆成两栏，否则按可用高度压字号，
-    // 无论走哪条路都不能出现行与行重叠
-    var cols = 1;
-    while (cols < 2 && rows.length * rowH / cols > availH && w >= 460) { cols += 1; }
-    var perCol = Math.ceil(rows.length / cols);
-    if (perCol * rowH > availH) {
-      rowH = availH / perCol;
+    // 导出与浏览器里的侧栏保持同一版式：一栏到底，不为了字号去换列。
+    // 行放不下时压行高与字号，保证 30 个词都能完整显示且互不重叠
+    if (rows.length * rowH > availH) {
+      rowH = availH / rows.length;
       fsRow = Math.max(rowH * 0.72, 8);
     }
     var fsNum = Math.min(12 * k, fsRow * 0.92);
-    var colGap = 18;
-    var colW = (w - colGap * (cols - 1)) / cols;
-    var numW = Math.max(46, colW * 0.16);
-    var termW = Math.max(64, colW * 0.44);
-    var trackW = Math.max(30, colW - numW - termW - 8);
+    var numW = Math.max(46, w * 0.14);
+    var termW = Math.max(64, w * 0.32);
+    var trackW = Math.max(30, w - numW - termW - 8);
     var trackH = Math.max(6, Math.min(10, rowH * 0.3));
     for (var i = 0; i < rows.length; i++) {
       var r = rows[i];
-      var ci = Math.floor(i / perCol);
-      var cx = x + ci * (colW + colGap);
-      var cy = top + (i % perCol) * rowH + rowH / 2;
+      var cy = top + i * rowH + rowH / 2;
       c.font = this.fntPx('500', fsRow);
       c.fillStyle = '#33455e';
       c.textAlign = 'left';
-      c.fillText(this.ellipsize(c, r.term, termW), cx, cy);
+      c.fillText(this.ellipsize(c, r.term, termW), x, cy);
 
-      var tx = cx + termW + 6;
+      var tx = x + termW + 6;
       c.fillStyle = '#eef2f8';
       c.fillRect(tx, cy - trackH / 2, trackW, trackH);
       var frac = Math.max(this.rowValue(r, isTopic) / maxVal, 0.02);
@@ -963,7 +1063,7 @@
       c.fillStyle = '#5b6b80';
       c.textAlign = 'right';
       c.font = this.fntPx('400', fsNum);
-      c.fillText(this.valueLabel(r, isTopic), cx + colW, cy);
+      c.fillText(this.valueLabel(r, isTopic), x + w, cy);
     }
   };
 
@@ -990,8 +1090,9 @@
     this.legendH = this.L.height;
     if (!this.userMoved) { this.fitView(); }
     this.draw();
-    // 字号大到一栏排不下 30 个词时就给右栏加宽，改成两栏，宁可图宽一点也不压缩字号
-    var sideW = this.fontScale >= 1.9 ? 540 : 400;
+    // 右栏照抄浏览器侧栏的版式，一栏到底不换列；宽度按导出字号同比放大，
+    // 口径行才不会被折成两行、把 30 个词压得更小
+    var sideW = 520;
 
     var W = pad * 2 + mapW + gap + sideW;
     var H = headH + mapH + 96;
