@@ -6,6 +6,7 @@ import random
 import json
 import jinja2
 import re
+import os
 from pylda.vis._server import serve
 from pylda.vis.utils import get_id, write_ipynb_local_js, NumPyEncoder
 from pylda.vis._prepare import PreparedData
@@ -111,8 +112,77 @@ TEMPLATE_DICT = {"simple": SIMPLE_HTML,
                  "general": GENERAL_HTML}
 
 
+PLUS_HTML = jinja2.Template("""<!DOCTYPE html>
+<html lang="{{ lang }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ page_title }}</title>
+<style>
+html, body { margin: 0; padding: 0; background: #eef2f8; }
+body { padding: 18px 18px 26px; }
+</style>
+<style>{{ css }}</style>
+</head>
+<body>
+<div id="{{ visid }}"></div>
+<script>var PYDAVIS_DATA = {{ vis_json }};</script>
+<script>{{ js }}</script>
+<script>PyldaVis.render("#{{ visid }}", PYDAVIS_DATA, {{ opts_json }});</script>
+</body>
+</html>
+""")
+
+
+def _read_asset(name):
+    with open(os.path.join(urls.LOCAL_JS_DIR, name), "r", encoding="utf-8") as fin:
+        return fin.read()
+
+
+def _plus_html(data, visid, lang, title, subtitle, caption):
+    """自包含的单文件页面，把脚本与样式全部内联，离线双击就能打开。"""
+    text = I18N_DEFAULT.get(lang, I18N_DEFAULT["zh"])
+    opts = {"lang": lang}
+    if title:
+        opts["labels"] = {"title": title}
+    vis_json = data.to_json().replace("</", "<\\/")
+    html = PLUS_HTML.render(
+        lang=lang,
+        page_title=title or text["title"],
+        css=_read_asset("ldavis.plus.css"),
+        js=_read_asset("ldavis.plus.js"),
+        visid=visid,
+        vis_json=vis_json,
+        opts_json=json.dumps(opts, ensure_ascii=False),
+    )
+    if title or subtitle or caption:
+        head = []
+        if title:
+            head.append(("title", title))
+        if subtitle:
+            head.append(("subtitle", subtitle))
+        if caption:
+            head.append(("caption", caption))
+        for key, value in head:
+            html = re.sub(r'(data-key="%s">)[^<]*' % key,
+                          lambda m: m.group(1) + value, html, count=1)
+    return html
+
+
+I18N_DEFAULT = {
+    "zh": {"title": "LDA 主题模型气泡图",
+           "subtitle": "圆面积表示主题在语料中的占比，位置由主题间 Jensen-Shannon 距离降维得到",
+           "caption": "注：点击气泡查看该主题的高频词，λ 控制词表按词频还是按独特性排序"},
+    "en": {"title": "LDA Topic Bubble Map",
+           "subtitle": "Bubble area encodes topic prevalence; positions come from Jensen-Shannon distance reduction",
+           "caption": "Note: click a bubble to inspect its top terms; lambda trades frequency against exclusivity"},
+}
+
+
 def prepared_data_to_html(data, d3_url=None, ldavis_url=None, ldavis_css_url=None,
-                          template_type="general", visid=None, use_http=False):
+                          template_type="general", visid=None, use_http=False,
+                          viewer="plus", title=None, subtitle=None, caption=None,
+                          lang="zh"):
     """Output HTML with embedded visualization
 
     Parameters
@@ -120,27 +190,26 @@ def prepared_data_to_html(data, d3_url=None, ldavis_url=None, ldavis_css_url=Non
     data : PreparedData, created using :func:`prepare`
         The data for the visualization.
     d3_url : string (optional)
-        The URL of the d3 library.  If not specified, a standard web path
-        will be used.
+        The URL of the d3 library. Ignored by the default viewer, which needs no
+        external script.
     ldavis_url : string (optional)
-        The URL of the LDAvis library.  If not specified, a standard web path
-        will be used.
+        The URL of the LDAvis library. Ignored by the default viewer.
     template_type : string
-        string specifying the type of HTML template to use. Options are:
-
-        ``"simple"``
-             suitable for a simple html page with one visualization.  Will
-             fail if require.js is available on the page.
-        ``"notebook"``
-             assumes require.js and jquery are available.
-        ``"general"``
-             more complicated, but works both in and out of the
-             notebook, whether or not require.js and jquery are available
+        Only used when `viewer` is ``"classic"``. Options are ``"simple"``,
+        ``"notebook"`` and ``"general"``.
     visid : string (optional)
         The html/css id of the visualization div, which must not contain spaces.
         If not specified, a random id will be generated.
     use_http : boolean (optional)
         If true, use http:// instead of https:// for d3_url and ldavis_url.
+    viewer : str
+        ``"plus"`` renders the built-in canvas viewer: zoom, pan, drag, hover tips,
+        editable text, language switch, PNG and CSV export, all in one file with no
+        network access needed. ``"classic"`` keeps the original pyLDAvis d3 viewer.
+    title, subtitle, caption : str, optional
+        Default text for the editable heading, subheading and footnote.
+    lang : str
+        ``"zh"`` or ``"en"``, initial interface language of the built-in viewer.
 
     Returns
     -------
@@ -155,6 +224,14 @@ def prepared_data_to_html(data, d3_url=None, ldavis_url=None, ldavis_css_url=Non
     :func:`display` : embed visualization within the IPython notebook
     :func:`enable_notebook` : automatically embed visualizations in IPython notebook
     """
+    if visid is None:
+        visid = 'ldavis_' + get_id(data) + str(int(random.random() * 1E10))
+    elif re.search(r'\s', visid):
+        raise ValueError("visid must not contain spaces")
+
+    if viewer == "plus":
+        return _plus_html(data, visid, lang, title, subtitle, caption)
+
     template = TEMPLATE_DICT[template_type]
 
     d3_url = d3_url or urls.D3_URL
@@ -164,11 +241,6 @@ def prepared_data_to_html(data, d3_url=None, ldavis_url=None, ldavis_css_url=Non
     if use_http:
         d3_url = d3_url.replace('https://', 'http://')
         ldavis_url = ldavis_url.replace('https://', 'http://')
-
-    if visid is None:
-        visid = 'ldavis_' + get_id(data) + str(int(random.random() * 1E10))
-    elif re.search(r'\s', visid):
-        raise ValueError("visid must not contain spaces")
 
     return template.render(visid=json.dumps(visid),
                            visid_raw=visid,
@@ -254,13 +326,14 @@ def show(data, ip='127.0.0.1', port=8888, n_retries=50,
     :func:`enable_notebook` : automatically embed visualizations in IPython notebook
     """
     files = None
-    if local:
-        kwargs['ldavis_url'] = urls.LDAVIS_URL
-        kwargs['d3_url'] = urls.D3_URL
-        kwargs['ldavis_css_url'] = urls.LDAVIS_CSS_URL
-        files = {'/LDAvis.js': ["text/javascript", open(urls.LDAVIS_LOCAL, 'r').read()],
-                 '/LDAvis.css': ["text/css", open(urls.LDAVIS_CSS_URL, 'r').read()],
-                 '/d3.js': ["text/javascript", open(urls.D3_URL, 'r').read()]}
+    # 默认的 plus 视图把脚本与样式都内联了，不需要额外提供静态文件
+    if local and kwargs.get("viewer", "plus") == "classic":
+        kwargs['ldavis_url'] = '/LDAvis.js'
+        kwargs['d3_url'] = '/d3.js'
+        kwargs['ldavis_css_url'] = '/LDAvis.css'
+        files = {'/LDAvis.js': ["text/javascript", _read_asset(os.path.basename(urls.LDAVIS_LOCAL))],
+                 '/LDAvis.css': ["text/css", _read_asset(os.path.basename(urls.LDAVIS_CSS_LOCAL))],
+                 '/d3.js': ["text/javascript", _read_asset(os.path.basename(urls.D3_LOCAL))]}
     html = prepared_data_to_html(data, **kwargs)
     serve(html, ip=ip, port=port, n_retries=n_retries, files=files,
           open_browser=open_browser, http_server=http_server)
