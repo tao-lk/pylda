@@ -241,6 +241,8 @@ class LdaMulticore(LdaModel):
         else:
             updatetype = "online"
             updateafter = self.chunksize * self.workers
+            if _MSTEP_CHUNKS:
+                updateafter = min(lencorpus, self.chunksize * _MSTEP_CHUNKS)
         eval_every = self.eval_every or 0
         evalafter = min(lencorpus, eval_every * updateafter)
 
@@ -315,6 +317,10 @@ class LdaMulticore(LdaModel):
                         process_result_queue()
 
                 process_result_queue()
+                if _MSTEP_SYNC:
+                    # 一个窗口只放这么多分片，等它们全部回来并做完 M 步再继续
+                    while queue_size[0] > 0:
+                        process_result_queue(force=True)
             # endfor single corpus pass
 
             # wait for all outstanding jobs to finish
@@ -396,6 +402,16 @@ _READY = "ready"
 # as a process is found dead.
 _READY_TIMEOUT_BASE = 30.0
 _READY_TIMEOUT_PER_WORKER = 10.0
+
+# M 步的聚合窗口，以 chunksize 为单位。None 表示沿用上游的 chunksize * workers。
+# 设成 1 时窗口等于 chunksize，和 LdaModel 的 update_every=1 步数完全相同，
+# 但每个窗口都要等齐结果再更新，并行度会掉，属于实验开关，默认不改上游行为。
+_MSTEP_CHUNKS = None
+
+# 与 _MSTEP_CHUNKS 配套的严格同步开关：派完一个窗口内的分片就等齐做完 M 步，
+# 再派下一个窗口。默认关闭，开启后 worker 拿到的 lambda 不会是过期的，
+# 但并行流水线被打断，只用于验证"步数对齐到底能不能复现 LdaModel"。
+_MSTEP_SYNC = False
 
 _ENTRIES = {}
 
