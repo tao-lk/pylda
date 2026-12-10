@@ -362,6 +362,15 @@
   border-color: #9fb6e2;
 }
 
+/* 词云形状只在词云页签下出现，其它视图用不到这个下拉框 */
+.ldv-shapepick {
+  display: none;
+}
+
+.ldv.v-cloud .ldv-shapepick {
+  display: inline-flex;
+}
+
 /* 页签栏：气泡图与四个补充视图共用同一块画布，切换只换内容不换布局 */
 .ldv-tabs {
   display: flex;

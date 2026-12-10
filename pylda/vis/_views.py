@@ -212,9 +212,21 @@ def _network(topic_term_dists, vocab, term_frequency, corpus, top_terms, min_coo
     return {"nodes": nodes, "edges": edges, "docs": int(len(corpus))}
 
 
+def _cloud(topic_term_dists, vocab, terms=60):
+    """每个主题取概率最高的若干词，权重就是该词在主题内的概率。"""
+    tt = np.asarray(topic_term_dists, dtype="float64")
+    out = []
+    for row in tt:
+        idx = np.argsort(-row)[:terms]
+        out.append([{"t": str(vocab[i]), "w": round(float(row[i]), 6)}
+                    for i in idx if row[i] > 0])
+    return {"topics": out, "terms": int(terms)}
+
+
 def prepare_views(topic_term_dists, doc_topic_dists, vocab, term_frequency=None,
                   corpus=None, time_slices=None, max_docs=4000, top_terms=40,
-                  min_cooccur=6, random_state=42, n_slices=4, id2word=None):
+                  min_cooccur=6, random_state=42, n_slices=4, id2word=None,
+                  cloud_terms=60):
     """Build the payload for the extra canvases.
 
     Arguments follow :func:`prepare`. ``corpus`` is only needed by the co-occurrence
@@ -233,6 +245,7 @@ def prepare_views(topic_term_dists, doc_topic_dists, vocab, term_frequency=None,
         "cluster": _cluster(dist),
         "docmap": _doc_map(doc_topic_dists, max_docs, random_state),
         "flow": _topic_flow(doc_topic_dists, time_slices, n_slices=n_slices),
+        "cloud": _cloud(topic_term_dists, vocab, cloud_terms),
         "meta": {"docs": int(np.asarray(doc_topic_dists).shape[0]),
                  "topics": int(np.asarray(doc_topic_dists).shape[1]),
                  "timeGiven": time_slices is not None}
