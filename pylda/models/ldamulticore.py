@@ -88,9 +88,13 @@ Query, or update the model using new, unseen documents
 
 """
 
+import atexit as _atexit
 import logging
+import os as _os
 import queue
-from multiprocessing import Pool, Queue, cpu_count
+import time as _time
+import weakref as _weakref
+from multiprocessing import Process as _Process, Pool, Queue, cpu_count
 
 import numpy as np
 
@@ -255,9 +259,6 @@ class LdaMulticore(LdaModel):
                 "consider increasing the number of passes or iterations to improve accuracy"
             )
 
-        job_queue = Queue(maxsize=2 * self.workers)
-        result_queue = Queue()
-
         # rho is the "speed" of updating; TODO try other fncs
         # pass_ + num_updates handles increasing the starting t for each pass,
         # while allowing it to "reset" on the first pass of each update
@@ -272,7 +273,11 @@ class LdaMulticore(LdaModel):
             """
             merged_new = False
             while not result_queue.empty():
-                other.merge(result_queue.get())
+                kind, payload = result_queue.get()
+                if kind != _RESULT:
+                    # readiness and rebind acknowledgements share the queue with results
+                    continue
+                other.merge(payload)
                 queue_size[0] -= 1
                 merged_new = True
 
@@ -283,7 +288,8 @@ class LdaMulticore(LdaModel):
                     self.log_perplexity(chunk, total_docs=lencorpus)
 
         logger.info("training LDA model using %i processes", self.workers)
-        pool = Pool(self.workers, worker_e_step, (job_queue, result_queue, self))
+        job_queue, result_queue, pool = self._acquire_pool()
+
         for pass_ in range(self.passes):
             queue_size, reallen = [0], 0
             other = LdaState(self.eta, self.state.sstats.shape)
@@ -295,7 +301,7 @@ class LdaMulticore(LdaModel):
                 # put the chunk into the workers' input job queue
                 while True:
                     try:
-                        job_queue.put((chunk_no, chunk, self.state), block=False)
+                        job_queue.put((_CHUNK, chunk_no, chunk, self.state), block=False)
                         queue_size[0] += 1
                         logger.info(
                             "PROGRESS: pass %i, dispatched chunk #%i = documents up to #%i/%i, "
@@ -319,7 +325,32 @@ class LdaMulticore(LdaModel):
                 raise RuntimeError("input corpus size changed during training (don't use generators as input)")
         # endfor entire update
 
-        pool.terminate()
+        if pool is not None:
+            # A pool created for this call only, because the cached one could not be
+            # rebound to this model. It keeps the old behaviour of tearing down.
+            pool.terminate()
+
+    def _acquire_pool(self):
+        """Return `(job_queue, result_queue, pool)` ready for this model.
+
+        The returned queues are the ones the workers already read from. `pool` is None
+        when the module-level pool was reused, otherwise it is a private pool that the
+        caller must terminate.
+        """
+        entry = _shared_pool(self.workers)
+        if entry is not None:
+            if _bind(entry, self, self.workers):
+                return entry["job_queue"], entry["result_queue"], None
+            # A half bound pool would keep training the previous model, so drop it and
+            # let the fallback path below serve this model instead.
+            _ENTRIES.pop(self.workers, None)
+            _close(entry)
+
+        logger.warning("shared pool could not be rebound, falling back to a private pool")
+        job_queue = Queue(maxsize=2 * self.workers)
+        result_queue = Queue()
+        pool = Pool(self.workers, _worker_loop, (job_queue, result_queue, self))
+        return job_queue, result_queue, pool
 
 
 def worker_e_step(input_queue, result_queue, worker_lda):
@@ -349,3 +380,146 @@ def worker_e_step(input_queue, result_queue, worker_lda):
         result_queue.put(worker_lda.state)
         worker_lda.state = None
         logger.debug("result put")
+
+
+# Job tags for the cached pool. Workers keep the model they were bound to and only
+# rebuild it when a rebind job arrives, so a pool survives across models.
+_CHUNK = "chunk"
+_REBIND = "rebind"
+_RESULT = "result"
+_ACK = "ack"
+_READY = "ready"
+
+# A child re-imports numpy and this package on Windows, which takes about a second when
+# the machine is idle and much longer when it is busy, so readiness is not probed with a
+# short fixed timeout: the wait scales with the number of processes and gives up as soon
+# as a process is found dead.
+_READY_TIMEOUT_BASE = 30.0
+_READY_TIMEOUT_PER_WORKER = 10.0
+
+_ENTRIES = {}
+
+
+def _worker_loop(input_queue, result_queue, initial_lda):
+    """Worker loop shared by the cached pool and the one-off fallback pool."""
+    worker_lda = initial_lda
+    result_queue.put((_READY, _os.getpid()))
+    while True:
+        job = input_queue.get()
+        if job is None:
+            return
+        if job[0] == _REBIND:
+            worker_lda = job[1]
+            result_queue.put((_ACK, _os.getpid()))
+            continue
+        _, chunk_no, chunk, w_state = job
+        worker_lda.state = w_state
+        worker_lda.sync_state()
+        worker_lda.state.reset()
+        worker_lda.do_estep(chunk)  # TODO: auto-tune alpha?
+        del chunk
+        result_queue.put((_RESULT, worker_lda.state))
+        worker_lda.state = None
+
+
+def _shared_pool(workers):
+    """Return the cached pool entry for `workers`, creating it on first use.
+
+    A child process costs about 0.3s to start on Windows, because it re-imports numpy,
+    scipy and this package, so spawning a fresh set of workers for every model throws
+    that cost away once per model. The pool is therefore kept for the life of the
+    process and rebound to each new model instead.
+
+    Returns None when the workers could not be started, in which case the caller falls
+    back to a private pool.
+    """
+    entry = _ENTRIES.get(workers)
+    if entry is not None:
+        return entry
+
+    job_queue = Queue(maxsize=2 * workers)
+    result_queue = Queue()
+    procs = [_Process(target=_worker_loop, args=(job_queue, result_queue, None))
+             for _ in range(workers)]
+    for proc in procs:
+        proc.daemon = True
+        proc.start()
+
+    entry = {
+        "job_queue": job_queue,
+        "result_queue": result_queue,
+        "procs": procs,
+        "model_ref": None,
+    }
+    if not _wait_for(entry, _READY, workers):
+        _close(entry)
+        return None
+    _ENTRIES[workers] = entry
+    return entry
+
+
+def _wait_for(entry, tag, count):
+    """Collect `count` distinct process ids that reported `tag`, False on failure."""
+    result_queue, procs = entry["result_queue"], entry["procs"]
+    seen = set()
+    deadline = _time.time() + _READY_TIMEOUT_BASE + _READY_TIMEOUT_PER_WORKER * len(procs)
+    while len(seen) < count:
+        if not all(proc.is_alive() for proc in procs):
+            return False
+        if _time.time() > deadline:
+            return False
+        try:
+            kind, payload = result_queue.get(timeout=0.05)
+        except queue.Empty:
+            continue
+        if kind == tag:
+            seen.add(payload)
+    return True
+
+
+def _drain(result_queue):
+    while True:
+        try:
+            result_queue.get_nowait()
+        except queue.Empty:
+            return
+
+
+def _bind(entry, model, workers):
+    """Bind every worker of `entry` to `model`, returning True on success.
+
+    Workers announce the process id they acked from, so the parent can tell how many
+    distinct workers hold the model. Identity is tracked with a weak reference rather
+    than ``id(model)``: Python reuses object ids, so an id comparison would happily
+    treat a brand new model as already bound and leave the workers training the
+    previous one.
+    """
+    ref = entry["model_ref"]
+    if ref is not None and ref() is model:
+        return True
+
+    job_queue = entry["job_queue"]
+    _drain(entry["result_queue"])
+    for _ in range(workers):
+        job_queue.put((_REBIND, model))
+    if not _wait_for(entry, _ACK, workers):
+        return False
+    entry["model_ref"] = _weakref.ref(model)
+    return True
+
+
+def _close(entry):
+    for proc in entry["procs"]:
+        if proc.is_alive():
+            proc.terminate()
+    for proc in entry["procs"]:
+        proc.join(timeout=1.0)
+
+
+def _shutdown_pools():
+    for entry in list(_ENTRIES.values()):
+        _close(entry)
+    _ENTRIES.clear()
+
+
+_atexit.register(_shutdown_pools)
