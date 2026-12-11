@@ -10,7 +10,7 @@
 
 除包名不同外，模块路径、类名、方法签名、参数默认值、属性、数值行为都与gensim一致，代码里把`gensim`换成`pylda`就能继续用。可视化部分单独成模块`pylda.vis`，`import pylda.vis`不会再去加载pyLDAvis。
 
-包自身版本`0.0.1`，与上游4.4.0解耦，后续按本包节奏发版。`pylda.__version__`返回`0.0.1`，`utils.gensim_version`为同值别名，名字沿用上游不做改动。
+包自身版本号由`pylda.__version__`给出，与上游4.4.0解耦，后续按本包节奏发版。`utils.gensim_version`为同值别名，名字沿用上游不做改动。
 
 ![主题气泡图](https://raw.githubusercontent.com/tao-lk/pylda/main/images/bubble.png)
 
@@ -443,8 +443,8 @@ K=12时一屏12格，格头写主题号与占比，字号按词在主题内的�
 4. `topic_coherence/probability_estimation.py`：新增内部函数按语料规模下调进程数，见[性能优化](#性能优化)。这是与上游唯一的性能实现差异，公开接口与数值都不变。
 5. `models/ldamulticore.py`：worker进程池跨模型复用，新增的模块级名字全部以下划线开头，`update`的对外行为与数值不变。
 6. 分布式对象前缀改为`pylda.lda_worker`与`pylda.lda_dispatcher`，与gensim的`gensim.lda_worker`区分开，同一台机器上两套包同时跑分布式时不会抢同名Pyro4对象。
-7. `utils`里的版本别名保持上游名字`gensim_version`，不做改名，取值为本包版本`0.0.1`。
-8. 根包`__version__`为`0.0.1`，声明与上游版本解耦。
+7. `utils`里的版本别名保持上游名字`gensim_version`，不做改名，取值同`pylda.__version__`。
+8. 根包`__version__`声明与上游版本解耦，按本包节奏递增。
 9. 新增`pylda.vis`，把pyLDAvis 3.4.1的可视化模块整体搬进包内，导入路径改成相对导入，另加一个不依赖d3的canvas查看器与六张补充视图。`pylda.vis.__version__`仍是`3.4.1`，标的是它继承的内核版本。
 10. 新增`pylda.umap`，源码取自umap-learn 0.5.7，10个模块的相对导入已改写，`_compat.py`用`inspect.signature`把sklearn 1.3不认的`ensure_all_finite`翻成`force_all_finite`，因此不依赖已装的umap-learn版本。
 
@@ -598,4 +598,4 @@ LGPL-2.1-only，继承自gensim 4.4.0。各派生文件保留上游版权声明�
 
 ## 发布
 
-在包目录执行`python -m build --no-isolation`，两代numpy要分开构建：3.8用numpy 1.x，3.9到3.12用numpy 2.x，扩展的ABI只认编译它的那一代。上传前跑`twine check dist/*`，先发TestPyPI验证页面与安装，再发正式源，之后等各家镜像同步。
+在包目录执行`python -m build --no-isolation`，两代numpy要分开构建：3.8用numpy 1.x，3.9到3.12用numpy 2.x，扩展的ABI只认编译它的那一代。上传前跑`twine check dist/*`，先发TestPyPI验证页面与安装，再发正式源，之后等各家镜像同步。发版前把`setup.py`的`version`与`__init__.py`的`__version__`改成同一个值，两处不一致会让安装后的版本报告对不上页面。PyPI上的项目名是`pylda-topic`，`pylda`被判与已有项目相似而注册不下来，导入名不受影响。
