@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/tao-lk/pylda"><img src="https://img.shields.io/badge/python-3.8%20%7C%203.9%20%7C%203.10%20%7C%203.11%20%7C%203.12-3776ab" alt="Python"></a>
   <a href="https://github.com/tao-lk/pylda/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-LGPL--2.1--only-4c1" alt="License"></a>
-  <a href="https://pypi.org/project/pylda-topic/"><img src="https://img.shields.io/pypi/v/pylda-topic?color=0073b7" alt="PyPI"></a>
+  <a href="https://pypi.org/project/pylda-topic/"><img src="https://img.shields.io/pypi/v/pylda-topic?color=0073b7&amp;cacheSeconds=600" alt="PyPI"></a>
 </p>
 
 除包名外，模块路径、类名、方法签名、参数默认值、属性与数值行为均与gensim一致，既有代码仅需将`gensim`替换为`pylda`，其余部分无需改动。可视化部分独立为`pylda.vis`，`import pylda.vis`不再加载pyLDAvis。
