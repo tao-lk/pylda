@@ -327,8 +327,10 @@
                              'No timestamps; four equal slices in document order, ribbon width is the shared share'),
                     66);
     var labH = 15 * v.fontScale + 16;
-    var b = box(v, 66, 40, 66, labH + 12 + cap.h + 10);
-    var colW = Math.max(14, Math.min(30, b.w / (n * 3.2)));
+    var area = box(v, 40, 40, 40, labH + 12 + cap.h + 10);
+    // 竖柱铺满整块可用高度会显得又窄又长，取一半多一点的高度，左右边距收窄让图更宽
+    var b = { x: area.x, y: area.y + area.h * 0.16, w: area.w, h: area.h * 0.56 };
+    var colW = Math.max(14, Math.min(42, b.w / (n * 2.6)));
     var span = b.w - colW;
     var xi = function (i) { return n === 1 ? b.x : b.x + span * i / (n - 1); };
     var stack = function (i) {
@@ -369,11 +371,19 @@
         ctx.fillStyle = v.palette[t3 % v.palette.length];
         ctx.fillRect(x, seg.y, colW, Math.max(seg.h - 1, 0.6));
         if (seg.h >= 18 * v.fontScale && colW >= 20) {
-          ctx.fillStyle = '#ffffff';
+          // 百分比压在色块上会跟底色糊在一起，先垫一层 80% 黑底再写字
+          var pct = Math.round(shares[c][t3] * 100) + '%';
           ctx.font = v.fnt('600', 10);
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          ctx.fillText(Math.round(shares[c][t3] * 100) + '%', x + colW / 2, seg.y + seg.h / 2);
+          var tw = ctx.measureText(pct).width;
+          var bh = 13 * v.fontScale;
+          ctx.globalAlpha = 0.8;
+          ctx.fillStyle = '#000000';
+          ctx.fillRect(x + colW / 2 - tw / 2 - 3, seg.y + seg.h / 2 - bh / 2, tw + 6, bh);
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(pct, x + colW / 2, seg.y + seg.h / 2);
         }
       }
       ctx.fillStyle = v.S.labelInk;
@@ -843,3 +853,4 @@
 
   global.LDV_VIEWS = V;
 })(window);
+
