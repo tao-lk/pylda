@@ -721,15 +721,20 @@
       return;
     }
     var dens = sub.density != null ? sub.density.toFixed(2) : '0.00';
-    var crossN = 0;
+    var crossN = 0, semOn = false;
     for (var ci = 0; ci < edges.length; ci++) {
       if (edges[ci][4]) { crossN += 1; }
+      if (edges[ci].length > 5) { semOn = true; }
     }
+    var semMin = (nw.semantic && nw.semantic.min != null) ? nw.semantic.min : 0.1;
     var cap = sel === 'g'
-      ? capBox(v, L(v, '按主题排他度取 ' + nodes.length + ' 词，' + edges.length
-                     + ' 条边，其中跨主题 ' + crossN + ' 条，密度 ' + dens + '，线宽是 NPMI',
-                     'Top ' + nodes.length + ' terms by exclusivity, ' + edges.length
-                     + ' edges, ' + crossN + ' cross-topic, density ' + dens + '; width is NPMI'), 40)
+      ? capBox(v, L(v, '按频次与排他度取 ' + nodes.length + ' 词，' + edges.length
+                     + ' 条边，其中跨主题 ' + crossN + ' 条，密度 ' + dens
+                     + '，线宽为 NPMI 与语义余弦的融合'
+                     + (semOn ? '，余弦低于 ' + semMin + ' 的边已略去' : ''),
+                     'Top ' + nodes.length + ' terms by frequency and exclusivity, '
+                     + edges.length + ' edges, ' + crossN + ' cross-topic, density ' + dens
+                     + '; width blends NPMI with semantic cosine'), 40)
       : capBox(v, L(v, '主题 ' + (tint + 1) + ' 的 ' + nodes.length + ' 个高概率词，'
                      + edges.length + ' 条边，密度 ' + dens + '，线宽是 NPMI',
                      'Top ' + nodes.length + ' terms of topic ' + (tint + 1) + ', '
@@ -759,10 +764,10 @@
       var ed = edges[e];
       var A = nodes[ed[0]], B = nodes[ed[1]];
       if (!A || !B) { continue; }
-      // NPMI 落在 0 到 1，线宽与透明度直接读它，不再做最大值归一，
-      // 否则一堆弱边里只要有一条满分边，其余全被压成几乎看不见；
-      // 开方是为了拉开中段强度，0.3 在视觉上不能和 0.05 一样淡
-      var wgt = Math.sqrt(Math.max(0, Math.min(1, ed[2])));
+      // 全局档的线宽读融合权重，即 NPMI 与语义余弦按五成五、四成五合成的那一列，
+      // 主题档没有这一列，退回 NPMI 本身
+      var base = ed.length > 5 ? ed[5] : ed[2];
+      var wgt = Math.sqrt(Math.max(0, Math.min(1, base)));
       var cross = ed[4] ? 1 : 0;
       ctx.strokeStyle = edgeColor(A, cross);
       if (tint >= 0) {
@@ -1179,10 +1184,10 @@
     }
     if (kind === 'network') {
       return zh
-        ? { title: '关键词共现', subtitle: '边权是文档级 NPMI，正值为绑定紧，与词频高低无关',
-            caption: '注：默认看单个主题内部的词网，可切到全局桥接；线宽读 NPMI，不读出现次数' }
-        : { title: 'Term Co-occurrence', subtitle: 'Edge weight is document-level NPMI, independent of term frequency',
-            caption: 'Note: default is one topic network; switch to the global bridge view; width reads NPMI' };
+        ? { title: '关键词共现', subtitle: '边权由文档级 NPMI 与词向量余弦融合，只画正相关',
+            caption: '注：默认看单个主题内部的词网，切到全局网络看跨主题桥接；线宽不读出现次数' }
+        : { title: 'Term Co-occurrence', subtitle: 'Edge weight blends document-level NPMI with semantic cosine',
+            caption: 'Note: default is one topic network; switch to the global view for cross-topic bridges' };
     }
     if (kind === 'cloud') {
       return zh
@@ -1236,13 +1241,15 @@
       var nw = views && views.network;
       var nT = nw && nw.topics ? nw.topics.length : 0;
       var nG = nw && nw.global ? nw.global.nodes.length : 0;
-      return zh ? '共 ' + nT + ' 个主题子网，每网取该主题的高概率词；全局档取排他度最高的 '
-                + nG + ' 词，画出全部边，跨主题的加深，用来找桥接词。节点大小按语料频次，'
+      return zh ? '共 ' + nT + ' 个主题子网，每网取该主题的高概率词；全局网络取频次与排他度混合靠前的 '
+                + nG + ' 词，跨主题的边加深，用来找桥接词。节点大小按语料频次，'
                 + '图注里的密度是实际边数除以可能边数，越低说明这个词网越松。'
-                + '边权是文档级 NPMI：实际同现比独立假设多多少取对数，再除以 -log p(a,b) 归一，'
-                + '1 表示总一起出现，0 表示与随机无异。中频但强绑定的词也能显出来，不会被高频词淹没。'
-                : nT + ' topic subnets plus one global view with cross-topic edges highlighted. '
-                + 'Node size follows corpus frequency; density is edges over possible edges.';
+                + '边权先算文档级 NPMI，即实际同现比独立假设多多少取对数，再除以 -log p(a,b) 归一；'
+                + '全局网络再叠一层 PPMI-SVD 词向量余弦，按共现五成五、语义四成五融合，'
+                + '余弦低于门限的边直接略去。共现只说明一起出现，余弦才说明意思是否相近。'
+                : nT + ' topic subnets plus one global view. Node size follows corpus frequency; '
+                + 'density is edges over possible edges; global edge width blends NPMI with '
+                + 'PPMI-SVD cosine.';
     }
     if (kind === 'cloud') {
       var terms = (views && views.cloud && views.cloud.terms) || 0;

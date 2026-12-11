@@ -318,6 +318,34 @@ def _npmi(df, co, n_docs):
     return np.clip(out, -1.0, 1.0)
 
 
+def _ppmi_vectors(co, df, n_docs, dim=64):
+    """PPMI 共现矩阵做截断奇异值分解，得到词的分布语义向量。
+
+    负 PMI 表示两词互斥，按 0 处理是分布语义的通行做法。词向量做 L2 归一化后
+    余弦即内积，落在 0 到 1。候选词只有几十个，SVD 的开销可以忽略。
+    """
+    m = co.shape[0]
+    if n_docs <= 0 or m < 4:
+        return None
+    cof = np.asarray(co, dtype="float64")
+    dfv = np.asarray(df, dtype="float64")
+    den = np.maximum(dfv[:, None] * dfv[None, :], 1.0)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        pmi = np.log(np.maximum(cof * float(n_docs), 1e-12) / den)
+    ppmi = np.where((cof > 0) & (pmi > 0), pmi, 0.0)
+    if not np.any(ppmi > 0):
+        return None
+    d = int(min(dim, max(2, m - 1)))
+    try:
+        _, s, vt = np.linalg.svd(ppmi, full_matrices=False)
+    except np.linalg.LinAlgError:
+        return None
+    vec = vt[:d].T * np.sqrt(np.maximum(s[:d], 0.0))
+    norm = np.linalg.norm(vec, axis=1, keepdims=True)
+    # 全零行留在原处，归一化后是零向量，下标不会错位
+    return vec / np.maximum(norm, 1e-12)
+
+
 def _layout(n_nodes, edges, random_state=42, iters=420, min_gap=0.28):
     """Fruchterman-Reingold on a circle seed, deterministic, for up to ~60 nodes.
 
@@ -381,18 +409,22 @@ def _layout(n_nodes, edges, random_state=42, iters=420, min_gap=0.28):
 
 def _network(topic_term_dists, vocab, term_frequency, corpus, top_terms, min_cooccur,
              random_state, id2word=None, topic_terms=15, global_terms=None,
-             min_doc_freq=2, npmi_min=0.05):
-    """两档共现：每主题一张子网，另加一档跨主题的桥接网。
+             min_doc_freq=2, npmi_min=0.05, sem_min=0.10):
+    """两档共现：每主题一张子网，另加一张全局语义网。
 
-    主题子网回答「这个主题里哪些词是一伙的」，节点就是该主题的高概率词，权重大小
-    按主题内概率给。桥接网回答「哪些词把两个主题连起来」，节点按排他度选，只留
-    跨主题的边。两档的边权都是 NPMI，不用原始共现次数，否则高频词天然连成星形，
-    图只反映谁常见，不反映谁绑定紧。
+    主题子网回答「这个主题里哪些词是一伙的」，节点取该主题的高概率词。全局网回答
+    「哪些词把主题连起来」，节点按频次与排他度的混合取，选池放宽到全语料高频区，
+    否则跨主题的通用词会被排他度先筛掉，桥接边永远是零。
+
+    两档的边权都以文档级 NPMI 为底，不用原始共现次数，否则高频词天然连成星形；
+    全局网再叠一层 PPMI-SVD 词向量余弦，按共现五成五、语义四成五融合，并把余弦
+    低于 sem_min 的边挡掉。共现只说明一起出现，语义余弦才说明意思是否相近。
     """
     freq = np.asarray(term_frequency, dtype="float64")
     tt = np.asarray(topic_term_dists, dtype="float64")
     k, v = tt.shape
-    global_terms = int(global_terms or top_terms)
+    # 全局档的节点上限按 40 给，比主题档的 15 宽，网才撑得开
+    global_terms = int(global_terms or 40)
     topic_terms = max(3, min(int(topic_terms), v))
     arg = tt.argmax(axis=0)
     mass = np.maximum(tt.sum(axis=0), 1e-12)
@@ -403,11 +435,15 @@ def _network(topic_term_dists, vocab, term_frequency, corpus, top_terms, min_coo
     for t in range(k):
         idx = [int(i) for i in np.argsort(-tt[t])[:topic_terms] if freq[i] > 0]
         picks.append(idx)
-    pool = [i for i in range(v) if freq[i] > 0]
-    pool.sort(key=lambda i: (-excl[i], -freq[i]))
-    gidx = pool[:global_terms]
 
-    cand = sorted({i for lst in picks for i in lst} | set(gidx))
+    # 全局档的候选池先按语料频次取前 400 词，算完共现再按文档频次与排他度筛。
+    # 排他度高的词是主题专属词，彼此几乎不跨主题同现，真正搭桥的是通用词，
+    # 选池只留排他度前十几个，跨主题边就永远是零
+    hot = [i for i in range(v) if freq[i] > 0]
+    hot.sort(key=lambda i: (-freq[i], i))
+    hot = hot[:400]
+
+    cand = sorted({i for lst in picks for i in lst} | set(hot))
     if not cand:
         empty = {"nodes": [], "edges": []}
         return {"docs": 0, "metric": "npmi", "topics": [], "global": empty,
@@ -423,12 +459,41 @@ def _network(topic_term_dists, vocab, term_frequency, corpus, top_terms, min_coo
     # 只出现过一两次的词 NPMI 极不稳定，单独出现一次就能算出满分边
     ok = df >= int(min_doc_freq)
     npmi = _npmi(np.where(ok, df, 0), np.where(ok[:, None] & ok[None, :], co, 0), seen)
+    # 共现只说明「一起出现」，不说明「意思相近」。补一层 PPMI-SVD 词向量，
+    # 用余弦把固定搭配式的共现压下去，边权再按共现与语义各半融合
+    vec = _ppmi_vectors(co, df, seen)
+    cos = np.dot(vec, vec.T) if vec is not None else None
     max_f = max([freq[i] for i in cand] + [1.0])
     # 小语料里固定要 6 篇同现，边会全被砍光，图就散成一堆孤点。
     # 这里按语料规模收紧门槛，大语料仍按调用方给的次数
     eff_min = max(1, min(int(min_cooccur), int(round(seen * 0.05))))
+    # 语义门限随语料自适应：取固定下限与「够共现门槛的候选对」余弦 30 分位的较大者。
+    # 不按全部候选对算，那些从未同现的词对余弦恒为零，会把分位压到 0，
+    # 门限就等于没设
+    sem_thr = float(sem_min)
+    if cos is not None and len(cand) > 2:
+        iu = np.triu_indices(len(cand), 1)
+        cv = cos[iu][co[iu] >= eff_min]
+        cv = cv[np.isfinite(cv)]
+        if cv.size:
+            sem_thr = max(float(sem_min), float(np.percentile(cv, 30)))
+    # 全局档的选池：七成按频次与排他度的混合分取，保住各主题的簇心词；
+    # 三成按纯频次补，把「景区」「游客」这类通用词放进来。桥接词恰恰排他度低，
+    # 只按排他度取会把它们剪光，跨主题边随之归零；只按频次取又会全是大词
+    hot_ok = [i for i in hot if df[slot[i]] >= int(min_doc_freq)] or list(hot)
+    by_mix = sorted(hot_ok, key=lambda i: (-(freq[i] * (0.4 + 0.6 * excl[i])), i))
+    by_freq = sorted(hot_ok, key=lambda i: (-freq[i], i))
+    gsel = by_mix[:max(1, int(global_terms * 0.7))]
+    have = set(gsel)
+    for i in by_freq:
+        if len(gsel) >= global_terms:
+            break
+        if i not in have:
+            gsel.append(i)
+            have.add(i)
+    gidx = gsel
 
-    def make(idx, weight_of, cross_only=False, mark_cross=False, prune=False):
+    def make(idx, weight_of, cross_only=False, mark_cross=False, prune=False, semi=False):
         idx = list(idx)
         if not idx:
             return {"nodes": [], "edges": [], "density": 0.0}
@@ -441,9 +506,19 @@ def _network(topic_term_dists, vocab, term_frequency, corpus, top_terms, min_coo
                     continue
                 c = int(co[slot[ia], slot[ib]])
                 w = float(npmi[slot[ia], slot[ib]])
+                cs = float(cos[slot[ia], slot[ib]]) if cos is not None else 0.0
                 # 只画正相关的边：负 NPMI 是互斥，画成连线读者会理解成一起出现
                 if c >= eff_min and w >= float(npmi_min) and w > 0:
-                    edges.append([a, b, round(w, 3), c, cross if mark_cross else 0])
+                    # 语义档再卡一道余弦，共现了但意思不搭的边不进图
+                    if semi and cos is not None and cs < sem_thr:
+                        continue
+                    mix = round(0.55 * w + 0.45 * max(cs, 0.0), 3) if semi else round(w, 3)
+                    edges.append([a, b, round(w, 3), c, cross if mark_cross else 0,
+                                  mix, round(cs, 3)])
+        # 语义门限在短语料上可能把边全砍掉，退回到不卡余弦的一版，宁可弱也不空图
+        if semi and not edges:
+            return make(idx, weight_of, cross_only=cross_only, mark_cross=mark_cross,
+                        prune=prune, semi=False)
         # 全局档在短语料里常常是几十个孤点加几条边，散点把网挤到一隅。
         # 有边词够多时只画它们，网才立得住；不够就保留全量，宁可散也不空
         if prune and edges:
@@ -451,7 +526,7 @@ def _network(topic_term_dists, vocab, term_frequency, corpus, top_terms, min_coo
             if len(keep) >= 5:
                 remap = {old: n for n, old in enumerate(keep)}
                 idx = [idx[i] for i in keep]
-                edges = [[remap[e[0]], remap[e[1]], e[2], e[3], e[4]] for e in edges]
+                edges = [[remap[e[0]], remap[e[1]]] + list(e[2:]) for e in edges]
                 # 只剩五六个词时整张图太单薄，按排他度补几个没边的词当背景，淡色画
                 if len(idx) < 12:
                     have = set(idx)
@@ -502,9 +577,11 @@ def _network(topic_term_dists, vocab, term_frequency, corpus, top_terms, min_coo
         sub["k"] = t
         topics.append(sub)
     glob = make(gidx, lambda i: freq[i] / max_f, cross_only=False, mark_cross=True,
-                prune=True)
+                prune=True, semi=True)
     return {"docs": int(seen), "metric": "npmi", "topics": topics, "global": glob,
-            "nodes": glob["nodes"], "edges": glob["edges"]}
+            "nodes": glob["nodes"], "edges": glob["edges"],
+            "semantic": {"dim": int(0 if vec is None else vec.shape[1]),
+                         "min": round(float(sem_thr), 3), "mix": [0.55, 0.45]}}
 
 
 def _cloud(topic_term_dists, vocab, terms=60):
