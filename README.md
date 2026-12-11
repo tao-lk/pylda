@@ -59,6 +59,7 @@
 ├── _matutils_np1.c          按numpy 1.x预生成的C，供装不到numpy 2的解释器
 ├── vis/                     七页签查看器，前端源码在vis/js
 ├── umap/                    精简移植的umap-learn
+├── skills/pylda/            随包分发的agent skill，import时同步到用户主目录
 ├── test/                    移植自gensim的测试
 ├── images/                  README效果图
 ├── setup.py                 构建入口，扩展与打包元数据
@@ -144,6 +145,20 @@ pip install "pylda-topic[vis]" -i https://mirrors.cloud.tencent.com/pypi/simple
 | 3.12.3 | 1.26.0 | 通过 | 0.353996 | 通过 | 通过 |
 
 c_v在numpy 1.24、1.26、2.0、2.2四代下逐位一致，跨版本没有数值漂移。七页签首次调用要等numba编译，约80到100秒，之后同一进程内不再等。
+
+### 自带的agent skill
+
+包里带一份`skills/pylda/SKILL.md`，写清了建模步骤、七个视图的调用、演变双口径怎么选和常见坑。`import pylda`时自动同步到用户主目录：
+
+| 系统 | 落点 |
+| --- | --- |
+| Linux | `~/.agents/skills/pylda` |
+| macOS | `~/.agents/skills/pylda` |
+| Windows | `%USERPROFILE%\.agents\skills\pylda` |
+
+同步按版本号判断，目录里的`.pylda-version`与`pylda.__version__`一致就不动，包升级后第一次import自动覆盖。写盘失败、目录只读、磁盘满都只跳过同步，不影响建模。不想要这份skill就把环境变量`PYLDA_NO_SKILL`设为任意非空值。
+
+覆盖是逐文件复制，你在这个目录里自己加的附件不会被删掉，但同名的`SKILL.md`会被包里的版本盖掉。
 
 ## 快速开始
 

@@ -59,7 +59,7 @@ class FlatBuildPy(build_py):
 
 setup(
     name='pylda-topic',
-    version='0.0.5',
+    version='0.0.6',
     description='Latent Dirichlet Allocation extracted from Gensim, drop-in for gensim.models.ldamodel',
     long_description=long_description,
     long_description_content_type='text/markdown',
@@ -77,7 +77,7 @@ setup(
     ],
     package_dir={'pylda': '.'},
     package_data={
-        'pylda': ['vis/js/*.js', 'vis/js/*.css', '*.c', '*.pyx', 'corpora/*.c', 'corpora/*.pyx'],
+        'pylda': ['skills/pylda/*', 'vis/js/*.js', 'vis/js/*.css', '*.c', '*.pyx', 'corpora/*.c', 'corpora/*.pyx'],
         'pylda.test': ['test_data/*', 'test_data/DTM/*'],
     },
 

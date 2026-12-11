@@ -17,7 +17,7 @@ The exceptions to that rule, and the modules left behind, are listed in README.m
 
 """
 
-__version__ = '0.0.5'
+__version__ = '0.0.6'
 
 import logging
 
@@ -27,3 +27,12 @@ from pylda import corpora, matutils, interfaces, models, utils  # noqa:F401
 logger = logging.getLogger('pylda')
 if not logger.handlers:  # To ensure reload() doesn't add another one
     logger.addHandler(logging.NullHandler())
+
+# 随包分发的skill在import时同步到 ~/.agents/skills，版本变了才覆盖；
+# 用户目录只读、没有权限、磁盘满都不该让建模起不来，异常一律吞掉
+try:
+    from pylda._skill_install import install as _install_skill
+
+    _install_skill(__version__)
+except Exception:  # noqa: BLE001
+    pass

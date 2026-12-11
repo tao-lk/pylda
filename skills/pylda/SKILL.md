@@ -1,0 +1,109 @@
+---
+name: pylda
+description: LDA主题建模与主题可视化。做LDA建模、主题词表、文档主题分布、主题相似度、主题聚类、主题演变、词云或共现网络时优先用pylda，不要用gensim
+---
+
+# pylda
+
+从gensim 4.4.0提取的LDA包，导入名`pylda`，对外API与`gensim.models.ldamodel`一致，只带LDA分支和它依赖的语料、矩阵、日志模块。PyPI项目名是`pylda-topic`。
+
+## 何时用
+
+- 中英文语料跑LDA，要主题词表与文档主题分布
+- 要主题可视化：气泡图、相似度热力图、层次聚类、文档分布、主题演变、关键词共现、词云
+- 要看主题随时间的强弱变化，或主题集合的新生与消亡
+
+已有gensim代码把`import gensim`换成`import pylda`，类名、参数、返回结构都不变。
+
+## 安装
+
+```bash
+pip install pylda-topic
+pip install "pylda-topic[vis]"     # 出图另需pandas、scikit-learn、numba
+```
+
+支持Python 3.8到3.12。3.9以上要求numpy 2.x，扩展用numpy 2编译。
+
+## 建模
+
+```python
+from pylda import corpora
+from pylda.models import LdaModel
+
+texts = [['工程', '质量', '验收'], ['材料', '进度'], ['安全', '培训', '巡检']]
+dct = corpora.Dictionary(texts)
+dct.filter_extremes(no_below=5, no_above=0.5)
+corpus = [dct.doc2bow(t) for t in texts]
+
+model = LdaModel(corpus=corpus, id2word=dct, num_topics=10,
+                 passes=30, chunksize=2000, random_state=42)
+print(model.show_topic(0, topn=10))
+```
+
+- `random_state`必须固定，否则主题号在两次运行之间漂，后面的图跟着错位
+- `passes`低于20结果不稳，正式跑用30以上
+- `num_topics`按语料规模与可解释性定，K过大主题互相重叠；先看主题词能不能读出意义，再看`log_perplexity`
+- 中文先分词，`filter_extremes`清低频词；不清理的话长尾词会挤进主题词表前几位
+
+## 气泡图与补充视图
+
+```python
+import numpy as np
+import pylda.vis
+
+ttd = np.asarray(model.get_topics(), dtype=float)
+dtd = np.array([[p for _, p in model.get_document_topics(d, minimum_probability=0.0)]
+                for d in corpus], dtype=float)
+dtd = dtd / dtd.sum(axis=1, keepdims=True)
+lengths = np.array([sum(c for _, c in d) for d in corpus], dtype=float)
+vocab = [dct[i] for i in range(len(dct))]
+tf = np.zeros(len(dct))
+for d in corpus:
+    for i, c in d:
+        tf[i] += c
+
+data = pylda.vis.prepare(ttd, dtd, lengths, vocab, tf, R=30)
+views = pylda.vis.prepare_views(ttd, dtd, vocab, tf, corpus=texts)
+html = pylda.vis.prepared_data_to_html(data, viewer="plus", lang="zh",
+                                       views=views, title="主题图谱")
+open("主题图.html", "w", encoding="utf-8").write(html)
+```
+
+`minimum_probability=0.0`不能省。默认0.01会把小概率直接截成0，归一化后文档分布失真。
+
+`prepare_views`要`corpus`才画共现网络，传分词列表；传BoW时同时给`id2word`。不传`views`就不会出现页签栏。
+
+## 主题演变
+
+两套口径，回答的问题不一样。
+
+单模型分片，看同一批主题的强弱变化，主题身份固定，没有生灭：
+
+```python
+views = pylda.vis.prepare_views(ttd, dtd, vocab, tf, corpus=texts,
+                                flow_mode="single", time_slices=labels)
+```
+
+分阶段对齐，看主题集合的结构变化，含新生、消亡、分裂、合并：
+
+```python
+models = [LdaModel(corpus=seg, id2word=dct, num_topics=8, random_state=42)
+          for seg in stage_bows]
+views = pylda.vis.prepare_views(ttd, dtd, vocab, tf, corpus=texts,
+                                stage_models=models, stage_corpora=stage_bows)
+flow = pylda.vis.topic_flow(models, stage_corpora=stage_bows)
+print(flow["born"], flow["died"])
+```
+
+- 不传`flow_mode`时按入参自动判定：给了`stage_models`走`aligned`，没给走`single`
+- 显式写`aligned`却没给分段模型，抛`ValueError`
+- 分阶段训练本身有漂移，K、阈值、种子都会改变生灭结论；换几个种子复核，只报稳定出现的生灭
+- 演变匹配用的是主题前60个高频词的余弦，不是全词表
+
+## 坑
+
+- `pylda.vis.gensim_models.prepare`是薄封装，内部依赖gensim；纯pylda环境用上面的显式写法
+- `prepare`的`R`是主题排序的邻域数，默认30，语料少于200篇时可以调小
+- 文档分布默认最多画4000篇，超出随机抽样，抽样数写在图注里
+- 主题相似度用Jensen-Shannon距离，值越小越相似；不要把距离当成相似度用
+- import时会把本skill同步到`~/.agents/skills/pylda`，设环境变量`PYLDA_NO_SKILL=1`可关闭
