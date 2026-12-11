@@ -2,45 +2,32 @@
 
 从gensim 4.4.0原样提取的LDA包，外加一套不依赖pyLDAvis和d3的可视化。
 
-![主题气泡图](https://raw.githubusercontent.com/tao-lk/pylda/main/images/bubble.png)
-
-5942篇文旅语料训练出的K=20主题气泡图。圆面积表示主题占比，右侧按词频排全部主题的高频词，底部图例给主题号与占比，λ滑杆控制词的两端偏好。
+[![Python](https://img.shields.io/badge/python-3.8%20%7C%203.9%20%7C%203.10%20%7C%203.11%20%7C%203.12-3776ab)](https://github.com/tao-lk/pylda)
+[![License](https://img.shields.io/badge/license-LGPL--2.1--only-4c1)](https://github.com/tao-lk/pylda/blob/main/LICENSE)
+[![PyPI](https://img.shields.io/badge/pypi-0.0.1-0073b7)](https://pypi.org/project/pylda/)
 
 除包名不同外，模块路径、类名、方法签名、参数默认值、属性、数值行为都与gensim一致，代码里把`gensim`换成`pylda`就能继续用。可视化部分单独成模块`pylda.vis`，`import pylda.vis`不会再去加载pyLDAvis。
 
 包自身版本`0.0.1`，与上游4.4.0解耦，后续按本包节奏发版。`pylda.__version__`返回`0.0.1`，`utils.gensim_version`为同值别名，名字沿用上游不做改动。
 
+![主题气泡图](https://raw.githubusercontent.com/tao-lk/pylda/main/images/bubble.png)
+
+5942篇文旅语料训练出的K=20主题气泡图。圆面积表示主题占比，右侧按词频排全部主题的高频词，底部图例给主题号与占比，λ滑杆控制词的两端偏好。
+
 ## 目录
 
 - [能做什么](#能做什么)
+- [仓库结构](#仓库结构)
 - [安装](#安装)
-  - [两代numpy的wheel分工](#两代numpy的wheel分工)
 - [快速开始](#快速开始)
+- [可视化](#可视化)
 - [携带范围](#携带范围)
 - [与gensim的差异](#与gensim的差异)
-- [可视化](#可视化)
-  - [入口函数](#入口函数)
-  - [页面结构](#页面结构)
-  - [工具栏与快捷键](#工具栏与快捷键)
-  - [λ口径](#λ口径)
-  - [框选与缩放](#框选与缩放)
-  - [视觉风格与配色](#视觉风格与配色)
-  - [导出](#导出)
-  - [图注与版式](#图注与版式)
-  - [补充视图](#补充视图)
-  - [词云](#词云)
-  - [可视化自检脚本](#可视化自检脚本)
 - [性能优化](#性能优化)
-  - [一致性计算不再为小语料启动进程池](#一致性计算不再为小语料启动进程池)
-  - [训练进程池跨模型复用](#训练进程池跨模型复用)
-  - [数值一致性](#数值一致性)
-  - [prepare去掉进程池](#prepare去掉进程池)
-  - [复现方式](#复现方式)
 - [M步粒度](#m步粒度)
 - [验证](#验证)
 - [踩过的坑](#踩过的坑)
 - [已知限制](#已知限制)
-- [不包含](#不包含)
 - [许可](#许可)
 - [发布](#发布)
 
@@ -54,9 +41,33 @@
 - 导出2倍像素PNG，按主题批量导出词云，词表导出CSV
 - 四套视觉风格、五套配色、中英双语、三档字号，出版与汇报两种场合都能直接用
 
+## 仓库结构
+
+仓库根就是包目录，`package_dir`把`pylda`映射到根，pip装好后`import pylda`命中的是根下的`__init__.py`。
+
+```text
+├── __init__.py              包入口，__version__
+├── models/                  LdaModel、LdaMulticore、LdaSeqModel、EnsembleLda、CoherenceModel
+├── corpora/                 Dictionary、MmCorpus、IndexedCorpus
+├── topic_coherence/         一致性管道的分段、概率估计、确认度量、聚合
+├── matutils.py              稀疏矩阵与BoW互转、dirichlet_expectation、logsumexp
+├── utils.py                 语料判定、随机数、SaveLoad
+├── interfaces.py            转换接口基类
+├── _matutils.pyx            Cython扩展源码
+├── _matutils_np1.c          按numpy 1.x预生成的C，供装不到numpy 2的解释器
+├── vis/                     七页签查看器，前端源码在vis/js
+├── umap/                    精简移植的umap-learn
+├── test/                    移植自gensim的测试
+├── images/                  README效果图
+├── setup.py                 构建入口，扩展与打包元数据
+├── pyproject.toml           构建后端与pytest配置
+├── LICENSE                  LGPL-2.1全文
+└── README.md
+```
+
 ## 安装
 
-支持Python 3.8到3.12，`python_requires`声明`>=3.8`，classifiers逐个小版本标了。
+支持Python 3.8到3.12，`python_requires`声明`>=3.8`，classifiers逐个小版本标了。装完用`python -c "import pylda; print(pylda.__version__)"`确认版本，下面几种装法按环境挑一种。
 
 预编译包直接装：
 
@@ -191,43 +202,6 @@ html = pylda.vis.prepared_data_to_html(data, lang="zh", views=views,
 ```
 
 `corpus`可以是分词后的词列表，也可以是BoW，后者需要同时给`id2word`。不传`views`时页面上没有页签，与旧版完全一样。
-
-## 携带范围
-
-| 模块 / 目录 | 内容 |
-| --- | --- |
-| `pylda.models.ldamodel` | `LdaModel`、`LdaState`、`update_dir_prior` |
-| `pylda.models.ldamulticore` | `LdaMulticore` |
-| `pylda.models.lda_worker` | `LdaWorker`，分布式worker |
-| `pylda.models.lda_dispatcher` | `Dispatcher`，分布式调度 |
-| `pylda.models.ldaseqmodel` | `LdaSeqModel`，LDA序列模型 |
-| `pylda.models.ensemblelda` | `EnsembleLda`，LDA模型集成 |
-| `pylda.models.coherencemodel` | `CoherenceModel` |
-| `pylda.models.callbacks` | `Callback`、`PerplexityMetric`、`CoherenceMetric`、`DiffMetric`、`ConvergenceVisualizer` |
-| `pylda.topic_coherence` | 一致性管道的分段、概率估计、确认度量、聚合 |
-| `pylda.corpora.dictionary` | `Dictionary` |
-| `pylda.corpora.mmcorpus` | `MmCorpus` |
-| `pylda.corpora.indexedcorpus` | `IndexedCorpus`，语料基类 |
-| `pylda.matutils` | 稀疏矩阵与BoW互转、`dirichlet_expectation`、`logsumexp`等 |
-| `pylda.utils` | 语料判定、随机数、`SaveLoad`等 |
-| `pylda.interfaces` | 转换接口基类 |
-| `pylda._matutils`、`pylda.corpora._mmreader` | 两个Cython扩展 |
-| `pylda.vis` | pyLDAvis 3.4.1的可视化内核，加自写canvas查看器 |
-| `pylda.vis.js` | 查看器的四份前端源码，`ldavis.plus.js`、`ldavis.views.js`、`ldavis.styles.js`、`ldavis.plus.css` |
-| `pylda.umap` | umap-learn的精简移植，只服务文档分布那一张图 |
-
-## 与gensim的差异
-
-1. 包名，`import gensim`改为`import pylda`。
-2. 21个源文件在还原包名后与gensim逐字节一致，实现零改动。
-3. `topic_coherence/text_analysis.py`：把`Word2Vec`从模块顶部导入改为`WordVectorsAccumulator.accumulate`内的延迟导入。原因是pylda不携带word2vec，而LDA常用的c_v、u_mass、c_uci、c_npmi四条一致性路径都不经过这个累加器。
-4. `topic_coherence/probability_estimation.py`：新增内部函数按语料规模下调进程数，见[性能优化](#性能优化)。这是与上游唯一的性能实现差异，公开接口与数值都不变。
-5. `models/ldamulticore.py`：worker进程池跨模型复用，新增的模块级名字全部以下划线开头，`update`的对外行为与数值不变。
-6. 分布式对象前缀改为`pylda.lda_worker`与`pylda.lda_dispatcher`，与gensim的`gensim.lda_worker`区分开，同一台机器上两套包同时跑分布式时不会抢同名Pyro4对象。
-7. `utils`里的版本别名保持上游名字`gensim_version`，不做改名，取值为本包版本`0.0.1`。
-8. 根包`__version__`为`0.0.1`，声明与上游版本解耦。
-9. 新增`pylda.vis`，把pyLDAvis 3.4.1的可视化模块整体搬进包内，导入路径改成相对导入，另加一个不依赖d3的canvas查看器与六张补充视图。`pylda.vis.__version__`仍是`3.4.1`，标的是它继承的内核版本。
-10. 新增`pylda.umap`，源码取自umap-learn 0.5.7，10个模块的相对导入已改写，`_compat.py`用`inspect.signature`把sklearn 1.3不认的`ensure_all_finite`翻成`force_all_finite`，因此不依赖已装的umap-learn版本。
 
 ## 可视化
 
@@ -392,6 +366,43 @@ K=12时一屏12格，格头写主题号与占比，字号按词在主题内的�
 - `check_caps.py`读回图注与绘图区坐标查越界，`check_export_no_caption.py`查六个页签导出图底部残留
 - `check_cloud_*`覆盖词云截图与分主题导出，`check_style*`与`check_lambda_rows.py`覆盖风格切换与λ拖动后的重排
 
+## 携带范围
+
+| 模块 / 目录 | 内容 |
+| --- | --- |
+| `pylda.models.ldamodel` | `LdaModel`、`LdaState`、`update_dir_prior` |
+| `pylda.models.ldamulticore` | `LdaMulticore` |
+| `pylda.models.lda_worker` | `LdaWorker`，分布式worker |
+| `pylda.models.lda_dispatcher` | `Dispatcher`，分布式调度 |
+| `pylda.models.ldaseqmodel` | `LdaSeqModel`，LDA序列模型 |
+| `pylda.models.ensemblelda` | `EnsembleLda`，LDA模型集成 |
+| `pylda.models.coherencemodel` | `CoherenceModel` |
+| `pylda.models.callbacks` | `Callback`、`PerplexityMetric`、`CoherenceMetric`、`DiffMetric`、`ConvergenceVisualizer` |
+| `pylda.topic_coherence` | 一致性管道的分段、概率估计、确认度量、聚合 |
+| `pylda.corpora.dictionary` | `Dictionary` |
+| `pylda.corpora.mmcorpus` | `MmCorpus` |
+| `pylda.corpora.indexedcorpus` | `IndexedCorpus`，语料基类 |
+| `pylda.matutils` | 稀疏矩阵与BoW互转、`dirichlet_expectation`、`logsumexp`等 |
+| `pylda.utils` | 语料判定、随机数、`SaveLoad`等 |
+| `pylda.interfaces` | 转换接口基类 |
+| `pylda._matutils`、`pylda.corpora._mmreader` | 两个Cython扩展 |
+| `pylda.vis` | pyLDAvis 3.4.1的可视化内核，加自写canvas查看器 |
+| `pylda.vis.js` | 查看器前端源码，自写四份`ldavis.plus.js`、`ldavis.views.js`、`ldavis.styles.js`、`ldavis.plus.css`，另有pyLDAvis原版样式与d3副本 |
+| `pylda.umap` | umap-learn的精简移植，只服务文档分布那一张图 |
+
+## 与gensim的差异
+
+1. 包名，`import gensim`改为`import pylda`。
+2. 21个源文件在还原包名后与gensim逐字节一致，实现零改动。
+3. `topic_coherence/text_analysis.py`：把`Word2Vec`从模块顶部导入改为`WordVectorsAccumulator.accumulate`内的延迟导入。原因是pylda不携带word2vec，而LDA常用的c_v、u_mass、c_uci、c_npmi四条一致性路径都不经过这个累加器。
+4. `topic_coherence/probability_estimation.py`：新增内部函数按语料规模下调进程数，见[性能优化](#性能优化)。这是与上游唯一的性能实现差异，公开接口与数值都不变。
+5. `models/ldamulticore.py`：worker进程池跨模型复用，新增的模块级名字全部以下划线开头，`update`的对外行为与数值不变。
+6. 分布式对象前缀改为`pylda.lda_worker`与`pylda.lda_dispatcher`，与gensim的`gensim.lda_worker`区分开，同一台机器上两套包同时跑分布式时不会抢同名Pyro4对象。
+7. `utils`里的版本别名保持上游名字`gensim_version`，不做改名，取值为本包版本`0.0.1`。
+8. 根包`__version__`为`0.0.1`，声明与上游版本解耦。
+9. 新增`pylda.vis`，把pyLDAvis 3.4.1的可视化模块整体搬进包内，导入路径改成相对导入，另加一个不依赖d3的canvas查看器与六张补充视图。`pylda.vis.__version__`仍是`3.4.1`，标的是它继承的内核版本。
+10. 新增`pylda.umap`，源码取自umap-learn 0.5.7，10个模块的相对导入已改写，`_compat.py`用`inspect.signature`把sklearn 1.3不认的`ensure_all_finite`翻成`force_all_finite`，因此不依赖已装的umap-learn版本。
+
 ## 性能优化
 
 ### 一致性计算不再为小语料启动进程池
@@ -484,7 +495,7 @@ pyLDAvis的`_find_relevance`用joblib给每个lambda分片起进程，101个分�
 
 ## 验证
 
-`pylda/test`下是移植自gensim的官方LDA测试，只改了导入路径：
+`test`目录下是移植自gensim的官方LDA测试，只改了导入路径：
 
 - `test_ldamodel.py`，覆盖训练、推理、增量更新、序列化、多核、一致性、旧版本模型加载
 - `test_ldaseqmodel.py`、`test_ensemblelda.py`、`test_lda_callback.py`
@@ -492,12 +503,12 @@ pyLDAvis的`_find_relevance`用joblib给每个lambda分片起进程，101个分�
 `test_api_compat.py`是接口比对测试，逐模块核对公开名字集合、每个名字的类型、函数与类的签名、类的成员与基类链条，并确认导入pylda全程不会加载gensim。
 
 ```bash
-python -m pytest pylda/test -q
+python -m pytest test -q
 ```
 
 本机3.12加numpy 1.26的实测结果是60 passed、14 skipped。跳过分两类：一类是上游带的多核与平台条件用例，另一类是9个加载gensim历史模型的对照用例，`test_data`里的`.state`与`ensemblelda`参考模型是gensim序列化的，pickle里带gensim命名空间，本包没有gensim时反序列化不了。装一份可用的gensim后再跑，这批会自动恢复执行。
 
-`pyproject.toml`里的`testpaths`只收`pylda/test`，`pylda/umap/tests`原样来自umap-learn，写的是`import umap`，默认不进入收集范围。
+`pyproject.toml`里的`testpaths`只收`test`，`umap/tests`原样来自umap-learn，写的是`import umap`，默认不进入收集范围。
 
 可视化的版式回归分三项：图注不越界不压图、导出图底部无残留文字、七个页签截图供人眼复核。多K回归用一份5942篇的语料现场训练五档模型再逐项检查，七页签乘五档全部通过。
 
@@ -524,7 +535,7 @@ python -m pytest pylda/test -q
 - 图例屏幕最多四行、导出最多五行，主题数多到排不下时尾部主题不显示在图例里，但画布上的气泡仍在
 - 补充视图的框选与缩放只影响当前页签，切页签不复位
 
-## 不包含
+### 不包含
 
 word2vec、fasttext、doc2vec、hdp、lsi、nmf、tfidf、bm25、atmodel、phrases、poincare、translation_matrix等非LDA模型；`parsing`、`similarities`、`downloads`；除`Dictionary`与`MmCorpus`之外的语料格式。
 
