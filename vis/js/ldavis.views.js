@@ -188,11 +188,13 @@
       ctx.fillText(hh.toFixed(2), b.x - 10, py(hh));
     }
 
-    ctx.strokeStyle = ink(v, 0.78);
-    ctx.lineWidth = 3.2;
+    ctx.lineWidth = 4.6;
     ctx.lineJoin = 'round';
     for (var s = 0; s < segs.length; s++) {
       var q = segs[s];
+      // 第五个字段是该簇最左叶子的序号，用它取主题配色，分支之间才有颜色区分
+      var li = q.length > 4 ? q[4] : 0;
+      ctx.strokeStyle = v.palette[leaves[li] % v.palette.length];
       ctx.beginPath();
       ctx.moveTo(px(q[0]), py(q[1]));
       ctx.lineTo(px(q[2]), py(q[3]));
@@ -204,15 +206,15 @@
     for (var i = 0; i < n; i++) {
       var cx = px((i + 0.5) / n);
       var top = py(0);
-      ctx.strokeStyle = ink(v, 0.6);
-      ctx.lineWidth = 2.3;
+      ctx.strokeStyle = v.palette[leaves[i] % v.palette.length];
+      ctx.lineWidth = 3.2;
       ctx.beginPath();
       ctx.moveTo(cx, top);
       ctx.lineTo(cx, top + 8);
       ctx.stroke();
       ctx.fillStyle = v.palette[leaves[i] % v.palette.length];
       ctx.beginPath();
-      ctx.arc(cx, top + 13, 5.8, 0, Math.PI * 2);
+      ctx.arc(cx, top + 13, 6.6, 0, Math.PI * 2);
       ctx.fill();
       ctx.font = v.fnt('600', 11);
       ctx.fillStyle = v.S.labelInk;

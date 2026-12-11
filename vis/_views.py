@@ -42,9 +42,12 @@ def _cluster(distance):
     segments = []
     for xs, ys in zip(icoord, dcoord):
         # icoord 每条折线是 4 个点：左竖、左横、右横、右竖；除以 10k 换成叶子宽度上的比例
+        # 第五个字段记该簇最左叶子的序号，前端据此取主题配色，分支才不会清一色
+        leaf_lo = int(float(xs[0]) // 10)
         for a in range(3):
             segments.append([round(xs[a] / (10.0 * k), 4), round(ys[a] / max_h, 4),
-                             round(xs[a + 1] / (10.0 * k), 4), round(ys[a + 1] / max_h, 4)])
+                             round(xs[a + 1] / (10.0 * k), 4), round(ys[a + 1] / max_h, 4),
+                             leaf_lo])
     leaves = [int(v) for v in tree["leaves"]]
     return {"segments": segments, "leaves": leaves,
             "heights": [float(v) / max_h for v in link[:, 2]]}
