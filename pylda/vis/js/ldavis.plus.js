@@ -824,10 +824,13 @@
   };
 
   // 图例画在画布底部，这样导出 PNG 时图例跟着一起出去，不会只导出一张没有图例的散点
+  // 色点半径、文字起点、块宽、行高全部按同一个 s 缩放，否则导出抬档后圆点先撑出块宽，
+  // 占比数字就骑到下一个主题的色点上
   Viewer.prototype.legendLayout = function () {
-    var pad = 14, gap = 8;
-    var rowH = 27 * this.fontScale;
-    var maxRows = 3;
+    var s = Math.min(this.fontScale, 1.6);
+    var pad = 14, gap = 8 * s;
+    var rowH = 27 * s;
+    var maxRows = this.exportMode ? 5 : 4;
     var order = this.world.map(function (p, i) { return i; });
     var self = this;
     order.sort(function (a, b) { return self.freq[b] - self.freq[a]; });
@@ -840,20 +843,21 @@
     for (var n = 0; n < order.length; n++) {
       var i = order[n];
       var text = this.topics[i] + '  ' + this.shareOf(i).toFixed(1) + '%';
-      var cw = 16 + this.ctx.measureText(text).width + 12;
-      // 字号放大后一行装不下就换行，最多三行，超出才舍弃，避免大字号只剩两三个主题
+      var cw = 26 * s + this.ctx.measureText(text).width;
+      // 字号放大后一行装不下就换行，最多几行，超出才舍弃，避免大字号只剩两三个主题
       while (x + cw > maxX && row < maxRows - 1) { row += 1; x = pad + labelW; }
       if (x + cw > maxX) { break; }
-      chips.push({ i: i, x: x, y: row * rowH, w: cw, h: rowH - 5, text: text });
+      chips.push({ i: i, x: x, y: row * rowH, w: cw, h: rowH - 5 * s, text: text });
       x += cw + gap;
     }
-    return { chips: chips, height: (row + 1) * rowH + 12 * this.fontScale, labelW: labelW };
+    return { chips: chips, height: (row + 1) * rowH + 10 * s, labelW: labelW };
   };
 
   Viewer.prototype.drawLegend = function () {
     var L = this.L;
     if (!L) return;
     var ctx = this.ctx;
+    var s = Math.min(this.fontScale, 1.6);
     var top = this.h - L.height;
     ctx.fillStyle = this.S.legendBg;
     ctx.fillRect(0, top, this.w, L.height);
@@ -866,7 +870,7 @@
 
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    var padTop = 10 * this.fontScale * 0.85;
+    var padTop = 8 * s;
     // 图例左端先写一行口径，说明色块是主题号加占比
     ctx.fillStyle = this.S.muted;
     ctx.font = this.fnt('400', 11);
@@ -878,13 +882,13 @@
       var on = this.selected === c.i;
       if (on || this.hoverLegend === c.i) {
         ctx.fillStyle = on ? this.S.hl : this.S.hl2;
-        this.roundRect(c.x - 5, y, c.w + 4, c.h, 6);
+        this.roundRect(c.x - 5 * s, y, c.w + 6 * s, c.h, 6 * s);
         ctx.fill();
       }
       // 图例色块跟气泡画法保持一致，空心风格在缩略图上也是空心圈
-      var cr = 5 * this.fontScale;
+      var cr = 5 * s;
       ctx.beginPath();
-      ctx.arc(c.x + 5, y + c.h / 2, cr, 0, Math.PI * 2);
+      ctx.arc(c.x + 6 * s, y + c.h / 2, cr, 0, Math.PI * 2);
       if (this.S.bubble === 'hollow') {
         ctx.fillStyle = this.mix(this.palette[c.i], 0.86);
         ctx.fill();
@@ -896,7 +900,7 @@
         ctx.fill();
       }
       ctx.fillStyle = this.S.legendInk;
-      ctx.fillText(c.text, c.x + 14 * this.fontScale, y + c.h / 2 + 0.5);
+      ctx.fillText(c.text, c.x + 14 * s, y + c.h / 2 + 0.5);
     }
   };
 
@@ -915,7 +919,8 @@
     var L = this.L;
     if (!L) return -1;
     var top = this.h - L.height;
-    var padTop = 10 * this.fontScale * 0.85;
+    var s = Math.min(this.fontScale, 1.6);
+    var padTop = 8 * s;
     if (sy < top) return -1;
     for (var n = 0; n < L.chips.length; n++) {
       var c = L.chips[n];
@@ -1555,6 +1560,8 @@
     // 侧栏文字回流漂移，同一档位导出的图大小会不一样
     var keep = this.fontScale;
     this.fontScale = keep * this.EXPORT_FONT_BOOST;
+    // 导出不出图注：置位后补充视图不再画页脚、也不再为页脚留白，图面用满整张画布
+    this.exportMode = true;
     this.L = this.legendLayout();
     this.legendH = this.L.height;
     if (!this.userMoved) { this.fitView(); }
@@ -1572,7 +1579,8 @@
     var headH = Math.round(ySub + fsSub * 0.85 + 18);
 
     var W = pad * 2 + mapW + (sideW ? gap + sideW : 0);
-    var H = headH + mapH + 96;
+    // 图注与数据来源只留在页面上，不进导出图：出图只保留标题、副标题和图形本身
+    var H = headH + mapH + 26;
     var cv = document.createElement('canvas');
     cv.width = Math.round(W * dpr);
     cv.height = Math.round(H * dpr);
@@ -1583,7 +1591,6 @@
 
     var titleEl = this.root.querySelector('[data-key="title"]');
     var subEl = this.root.querySelector('[data-key="subtitle"]');
-    var capEl = this.root.querySelector('[data-key="caption"]');
 
     c.textAlign = 'center';
     c.textBaseline = 'middle';
@@ -1615,27 +1622,6 @@
       this.drawTermsPanel(c, sx, headH + 10, sideW, mapH - 24);
     }
 
-    c.textAlign = 'left';
-    c.textBaseline = 'middle';
-    c.fillStyle = this.S.muted;
-    var capPx = 10 * this.fontScale;
-    c.font = this.fntPx('400', capPx);
-    var lineH = capPx * 1.75;
-    var cap = capEl.textContent.trim();
-    var line = '';
-    var y = headH + mapH + 26;
-    for (var i = 0; i < cap.length; i++) {
-      var test = line + cap[i];
-      if (c.measureText(test).width > W - pad * 2) {
-        c.fillText(line, pad, y);
-        y += lineH;
-        line = cap[i];
-      } else {
-        line = test;
-      }
-    }
-    c.fillText(line, pad, y);
-
     var url = cv.toDataURL('image/png');
     var a = document.createElement('a');
     a.href = url;
@@ -1645,6 +1631,7 @@
 
     // 导完立刻回到屏幕上的档位，别让页面停在被放大的状态
     this.fontScale = keep;
+    this.exportMode = false;
     this.L = this.legendLayout();
     this.legendH = this.L.height;
     if (!this.userMoved) { this.fitView(); }

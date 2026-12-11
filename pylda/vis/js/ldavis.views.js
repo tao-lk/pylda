@@ -66,7 +66,9 @@
   }
 
   // 页脚占位：lineH 是行距，h 是整块高度，视图把它算进底部留白
+  // 导出图不带图注，这里直接返回零高度，各视图的底部留白随之收紧
   function capBox(v, text, x) {
+    if (v.exportMode) { return { lines: [], lineH: 0, h: 0 }; }
     var lines = capLines(v, text, x);
     var lineH = CAP_GAP * (v.fontScale || 1);
     return { lines: lines, lineH: lineH, h: lines.length * lineH };
@@ -75,6 +77,7 @@
   // 从上往下画，第一行落在 y，逐行加行距，不会往图上顶
   // 兜底：万一某个视图的底部留白算少了，这里把整块页脚上提，绝不让它越出画布
   function drawCap(v, cap, x, y) {
+    if (v.exportMode || !cap || !cap.lines.length) { return; }
     var ctx = v.ctx;
     var over = y + cap.h - (v.h - 2);
     if (over > 0) { y -= over; }
@@ -796,7 +799,6 @@
     var W = 1400, H = 980, dpr = 2;
     var title = (v.dirty && v.dirty.title) || (v.labels && v.labels.title) || '';
     var lang = v.lang === 'en' ? 'en' : 'zh';
-    var shapeName = (V.shapeLabel[lang] || {})[v.shapeName] || v.shapeName || '';
     for (var i = 0; i < topics.length; i++) {
       (function (idx) {
         setTimeout(function () {
@@ -819,15 +821,11 @@
                      + v.shareOf(idx).toFixed(1) + '%', W / 2, 78);
           // 单主题出图，方格比整张画布更配形状：宽高取同一个边长，否则圆、心、星
           // 这些形状只能缩在中间一小块，两侧留大片空白
-          var side = Math.min(W - 88, H - 168);
-          V.drawCloudCell(v, c, idx, { x: (W - side) / 2, y: 104 + (H - 168 - side) / 2,
+          // 导出不带页脚说明，方格往下多吃一段，透明度与形状靠图形本身表达
+          var side = Math.min(W - 88, H - 136);
+          V.drawCloudCell(v, c, idx, { x: (W - side) / 2, y: 104 + (H - 136 - side) / 2,
                                        w: side, h: side },
                           v.shapeName, { maxScale: 0.30 });
-          c.fillStyle = v.S.muted;
-          c.font = v.fnt('400', 11);
-          c.textAlign = 'center';
-          c.fillText((lang === 'en' ? 'Size follows term probability, shape ' : '字号按主题内词概率换算，形状 ')
-                     + shapeName, W / 2, H - 34);
           var a = document.createElement('a');
           a.href = cv.toDataURL('image/png');
           a.download = 'topic_' + v.topics[idx] + '_wordcloud.png';
