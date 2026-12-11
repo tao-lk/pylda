@@ -1,10 +1,12 @@
-# pylda
+<h1 align="center">pylda</h1>
 
-从gensim 4.4.0原样提取的LDA包，外加一套不依赖pyLDAvis和d3的可视化。
+<p align="center">从gensim 4.4.0原样提取的LDA包，外加一套不依赖pyLDAvis和d3的可视化。</p>
 
-[![Python](https://img.shields.io/badge/python-3.8%20%7C%203.9%20%7C%203.10%20%7C%203.11%20%7C%203.12-3776ab)](https://github.com/tao-lk/pylda)
-[![License](https://img.shields.io/badge/license-LGPL--2.1--only-4c1)](https://github.com/tao-lk/pylda/blob/main/LICENSE)
-[![PyPI](https://img.shields.io/badge/pypi-0.0.1-0073b7)](https://pypi.org/project/pylda/)
+<p align="center">
+  <a href="https://github.com/tao-lk/pylda"><img src="https://img.shields.io/badge/python-3.8%20%7C%203.9%20%7C%203.10%20%7C%203.11%20%7C%203.12-3776ab" alt="Python"></a>
+  <a href="https://github.com/tao-lk/pylda/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-LGPL--2.1--only-4c1" alt="License"></a>
+  <a href="https://pypi.org/project/pylda/"><img src="https://img.shields.io/badge/pypi-0.0.1-0073b7" alt="PyPI"></a>
+</p>
 
 除包名不同外，模块路径、类名、方法签名、参数默认值、属性、数值行为都与gensim一致，代码里把`gensim`换成`pylda`就能继续用。可视化部分单独成模块`pylda.vis`，`import pylda.vis`不会再去加载pyLDAvis。
 
