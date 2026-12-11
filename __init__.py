@@ -17,7 +17,7 @@ The exceptions to that rule, and the modules left behind, are listed in README.m
 
 """
 
-__version__ = '0.0.1'
+__version__ = '0.0.3'
 
 import logging
 
