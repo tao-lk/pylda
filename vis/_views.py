@@ -137,7 +137,7 @@ def _stage_share(model, corpus, k):
 
 
 def topic_flow(stage_models, stage_corpora=None, stage_shares=None, labels=None,
-               threshold=0.35, min_band=0.002):
+               threshold=0.30, min_band=0.002):
     """Alias topics across stages and build the payload of the evolution canvas.
 
     Each stage owns its own model, so topic ids mean nothing across stages.
@@ -168,27 +168,34 @@ def topic_flow(stage_models, stage_corpora=None, stage_shares=None, labels=None,
             s = _stage_share(stage_models[t], corpus, k)
         shares.append(s / (s.sum() or 1.0))
 
-    links = []
+    # 先把够格的候选对收齐，再按源节点归一分配带宽。
+    # 相对下限只取最佳匹配的四成，允许一个主题分裂或合并到多个主题；
+    # 卡到八成五时每个节点只剩一条边，图上看不出主题之间的迁移
+    raw = []
     for t in range(n - 1):
         sim = _topic_similarity(tables[t][0], tables[t][1], tables[t + 1][0], tables[t + 1][1])
         row_best = sim.max(axis=1)
         col_best = sim.max(axis=0)
         for i in range(sim.shape[0]):
-            row = sim[i]
-            row_total = float(row.sum())
             for j in range(sim.shape[1]):
-                s = float(row[j])
-                # 绝对下限之外再加一条相对线：离两侧最好匹配太远的边是顺手连上的噪声
-                if s < threshold or s < 0.85 * max(row_best[i], col_best[j]):
+                s = float(sim[i, j])
+                if s < threshold or s < 0.3 * max(row_best[i], col_best[j]):
                     continue
-                # 两侧各自按相似度分走自己的占比，取较小的一份，保证带子不撑出节点
-                out_w = shares[t][i] * s / row_total if row_total > 0 else 0.0
-                col_total = float(sim[:, j].sum())
-                in_w = shares[t + 1][j] * s / col_total if col_total > 0 else 0.0
-                w = min(out_w, in_w)
-                if w < min_band:
-                    continue
-                links.append([t, int(i), int(j), round(float(w), 5), round(s, 3)])
+                raw.append([t, int(i), int(j), s])
+
+    # 带宽按源节点归一：一个源的出边合计正好等于它的占比，柱子被流带占满。
+    # 用 min(源份额, 目标份额) 会两头缩水，柱子永远留一截空白
+    links = []
+    for t in range(n - 1):
+        part = [a for a in raw if a[0] == t]
+        tot = {}
+        for a in part:
+            tot[a[1]] = tot.get(a[1], 0.0) + a[3]
+        for a in part:
+            w = shares[t][a[1]] * a[3] / (tot[a[1]] or 1.0)
+            if w < min_band:
+                continue
+            links.append([a[0], a[1], a[2], round(float(w), 5), round(a[3], 3)])
 
     # 位置：首列按占比降序，后续列按父节点位置的加权重心排序，减少交叉
     order = [list(np.argsort(-shares[0]))]
@@ -228,9 +235,19 @@ def topic_flow(stage_models, stage_corpora=None, stage_shares=None, labels=None,
 
     nodes = []
     for t in range(n):
-        nodes.append([{"t": int(tp), "s": round(float(shares[t][tp]), 4),
-                       "c": int(color[(t, tp)]), "p": int(pos_of[(t, tp)])}
-                      for tp in order[t]])
+        words, tt = tables[t]
+        rows = []
+        for tp in order[t]:
+            # 短标签取该主题概率最高的两个词，超过七字只留第一个，
+            # 桑基图柱子很窄，标签画在柱外，太长的字会压到相邻柱
+            top = [words[i] for i in np.argsort(-tt[tp])[:2]]
+            short = "·".join(top)
+            if len(short) > 7:
+                short = top[0]
+            rows.append({"t": int(tp), "s": round(float(shares[t][tp]), 4),
+                         "c": int(color[(t, tp)]), "p": int(pos_of[(t, tp)]),
+                         "w": short})
+        nodes.append(rows)
     out_links = [[a[0], pos_of[(a[0], a[1])], pos_of[(a[0] + 1, a[2])], a[3], a[4]]
                  for a in links]
     born = [[t, pos_of[(t, tp)]] for t in range(1, n) for tp in order[t]
@@ -642,7 +659,7 @@ def prepare_views(topic_term_dists, doc_topic_dists, vocab, term_frequency=None,
                   corpus=None, max_docs=4000, top_terms=40,
                   min_cooccur=6, random_state=42, id2word=None,
                   cloud_terms=60, stage_models=None, stage_corpora=None,
-                  stage_shares=None, stage_labels=None, match_threshold=0.35,
+                  stage_shares=None, stage_labels=None, match_threshold=0.30,
                   flow_mode=None, time_slices=None, n_slices=4,
                   topic_terms=15, npmi_min=0.05):
     """Build the payload for the extra canvases.

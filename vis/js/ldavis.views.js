@@ -521,7 +521,9 @@
     }
 
     // 占比不再写进色带：窄带上会缺项，宽带上又随色带漂移，
-    // 统一挪到轴下图例，色块加主题号与末段占比
+    // 统一挪到轴下图例，色块加主题号与末段占比。
+    // 每条色带都要在图例里有对应项，省略任何一条都会让读者对不上号；
+    // 占比不足一成的给一位小数，否则一堆主题都显示 0%
     var ly = bot + 10 + 15 * v.fontScale + 16 + rowH * 0.5;
     var lx = x0;
     ctx.font = v.fnt('500', 10);
@@ -530,8 +532,9 @@
     for (var jl = 0; jl < k; jl++) {
       var lastN = nodes[n - 1][jl] || {};
       var code = 'T' + (lastN.p === undefined ? jl : lastN.p);
-      var share = Math.round((lastN.s || 0) * 100);
-      var txt3 = code + ' ' + share + '%';
+      var pct = (lastN.s || 0) * 100;
+      var shown = pct >= 10 ? String(Math.round(pct)) : String(Math.round(pct * 10) / 10);
+      var txt3 = code + ' ' + shown + '%';
       var tw3 = ctx.measureText(txt3).width + 24;
       if (lx + tw3 > x1 && lx > x0) {
         lx = x0;
@@ -594,12 +597,13 @@
     var th = (fl.threshold || 0).toFixed(2);
     // 柱下两行标签：片段名与篇数；页脚接在标签之后，先把两块高度算出来再定柱高
     var capText = L(v, '分阶段各训一个模型，按主题高频词余弦对齐，相似度≥' + th + '才连线；'
-                       + '只有出边为消亡，只有入边为新生，虚线框标出',
+                       + '柱内是占比，柱外是主题前两词；只有出边为消亡，只有入边为新生，虚线框标出',
                       'Stages trained separately, topics aligned by cosine over top terms; '
                       + 'links below ' + th + ' are deaths or births, dashed boxes mark them');
     var cap = capBox(v, capText, 66);
     var labH = 15 * v.fontScale + 16;
-    var area = box(v, 40, 40, 40, labH + 12 + cap.h + 10);
+    // 右边界留出短标签的位置，最后一列的标签也挂右侧，五列口径一致
+    var area = box(v, 34, 40, 116, labH + 12 + cap.h + 10);
     // 分阶段对齐的列比等分切片多，占满可用高度，只在上下留一点呼吸
     var b = { x: area.x, y: area.y + area.h * 0.06, w: area.w, h: area.h * 0.84 };
     var colW = Math.max(14, Math.min(42, b.w / (n * 2.6)));
@@ -612,11 +616,15 @@
       for (var j = 0; j < nodes[i].length; j++) {
         var nd = nodes[i][j];
         var slot = nd.s * b.h;
-        list.push({ y: y, h: Math.max(slot - 1, 0.6), s: nd.s, c: nd.c, outUse: 0, inUse: 0 });
+        list.push({ y: y, h: Math.max(slot - 1, 0.6), s: nd.s, c: nd.c,
+                    w: nd.w || '', outUse: 0, inUse: 0 });
         y += slot;
       }
       cols.push(list);
     }
+    // 每列已经放过的标签纵坐标，用来避让，柱窄的时候标签比柱多
+    var lane = [];
+    for (var lz = 0; lz < n; lz++) { lane.push([]); }
     // 没有匹配到相邻段落的主题没有带子，用虚线框标出来
     var marks = {};
     var mark = function (arr) {
@@ -631,10 +639,13 @@
       var A = cols[lk[0]] && cols[lk[0]][lk[1]];
       var B = cols[lk[0] + 1] && cols[lk[0] + 1][lk[2]];
       if (!A || !B) { continue; }
-      var w = Math.min(lk[3] * b.h, A.h - A.outUse, B.h - B.inUse);
+      // 宽度只受源柱剩余高度约束：带宽合计等于源占比，柱子必须被流带占满。
+      // 目标柱装不下时让带子挤在柱底，宁可末端重叠也不让源柱留空
+      var w = Math.min(lk[3] * b.h, A.h - A.outUse);
       if (w <= 0.3) { continue; }
       var x0 = xi(lk[0]) + colW, x1 = xi(lk[0] + 1);
-      var ya = A.y + A.outUse, yb = B.y + B.inUse;
+      var ya = A.y + A.outUse;
+      var yb = B.y + Math.min(B.inUse, Math.max(B.h - 1, 0));
       A.outUse += w; B.inUse += w;
       var mx = (x0 + x1) / 2;
       ctx.beginPath();
@@ -643,9 +654,14 @@
       ctx.lineTo(x1, yb + w);
       ctx.bezierCurveTo(mx, yb + w, mx, ya + w, x0, ya + w);
       ctx.closePath();
-      ctx.globalAlpha = 0.32;
+      // 带宽合计等于源柱高度，透明度过低时整根柱子像空的，看不出流向
+      ctx.globalAlpha = 0.46;
       ctx.fillStyle = v.palette[A.c % v.palette.length];
       ctx.fill();
+      ctx.globalAlpha = 0.55;
+      ctx.lineWidth = 0.8;
+      ctx.strokeStyle = v.palette[A.c % v.palette.length];
+      ctx.stroke();
       ctx.globalAlpha = 1;
     }
     for (var c = 0; c < n; c++) {
@@ -675,6 +691,28 @@
           ctx.globalAlpha = 1;
           ctx.fillStyle = '#ffffff';
           ctx.fillText(pct, x + colW / 2, seg.y + seg.h / 2);
+        }
+        // 短标签挂在柱子外侧：柱宽只有十几像素，字放不进去；
+        // 最右列改挂左侧，否则会顶到画布边缘
+        if (seg.w && seg.h >= 9 * v.fontScale) {
+          var cy2 = seg.y + Math.max(seg.h / 2, 6);
+          var free2 = true;
+          for (var q3 = 0; q3 < lane[c].length; q3++) {
+            if (Math.abs(lane[c][q3] - cy2) < 13 * v.fontScale) { free2 = false; break; }
+          }
+          if (free2) {
+            lane[c].push(cy2);
+            var tx2 = x + colW + 6;
+            ctx.font = v.fnt('500', 10);
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.lineJoin = 'round';
+            ctx.lineWidth = 3;
+            ctx.strokeStyle = v.S.pageBg;
+            ctx.strokeText(seg.w, tx2, cy2);
+            ctx.fillStyle = v.S.labelInk;
+            ctx.fillText(seg.w, tx2, cy2);
+          }
         }
       }
       ctx.fillStyle = v.S.labelInk;
@@ -789,54 +827,60 @@
     ctx.globalAlpha = 1;
 
     // 词标签按频次从大到小摆放，先右后左再上下，与已有标签或节点相撞就换位置，
-    // 四个方向都放不下就留白，宁可少标几个也不叠成一团
+    // 四个方向都放不下就留白，宁可少标几个也不叠成一团。
+    // 标签一律晚于节点绘制，圆不会切掉半截笔画；用白色描边代替白底矩形，
+    // 相邻标签靠得近时不会互相切边
     ctx.font = v.fnt('500', 11);
     ctx.textBaseline = 'middle';
     var placed = [];
     var fontH = 12 * v.fontScale;
     function hits(rect) {
+      // 外扩几像素再判碰撞，两个标签不重叠但贴边，读起来也是一团
+      var f = { x: rect.x - 3, y: rect.y - 2, w: rect.w + 6, h: rect.h + 4 };
       for (var q = 0; q < placed.length; q++) {
         var o = placed[q];
-        if (!(rect.x + rect.w < o.x || o.x + o.w < rect.x ||
-              rect.y + rect.h < o.y || o.y + o.h < rect.y)) { return true; }
+        if (!(f.x + f.w < o.x || o.x + o.w < f.x ||
+              f.y + f.h < o.y || o.y + o.h < f.y)) { return true; }
       }
       for (var q2 = 0; q2 < nodes.length; q2++) {
         var nn = nodes[q2];
         var nX = px(nn.x), nY = py(nn.y);
-        var dx = nX - Math.max(rect.x, Math.min(nX, rect.x + rect.w));
-        var dy = nY - Math.max(rect.y, Math.min(nY, rect.y + rect.h));
-        if (dx * dx + dy * dy < (rad(nn) + 2) * (rad(nn) + 2)) { return true; }
+        var dx = nX - Math.max(f.x, Math.min(nX, f.x + f.w));
+        var dy = nY - Math.max(f.y, Math.min(nY, f.y + f.h));
+        if (dx * dx + dy * dy < (rad(nn) + 3) * (rad(nn) + 3)) { return true; }
       }
       return false;
     }
-    var seq = nodes.map(function (n, i) { return i; });
-    seq.sort(function (a, b) { return nodes[b].f - nodes[a].f; });
-    for (var s = 0; s < seq.length; s++) {
-      var node = nodes[seq[s]];
-      var nx = px(node.x), ny = py(node.y), rr = rad(node);
-      var tw = ctx.measureText(node.t).width;
-      var cand = [
-        { x: nx + rr + 4, y: ny - fontH / 2, w: tw, h: fontH },
-        { x: nx - rr - 4 - tw, y: ny - fontH / 2, w: tw, h: fontH },
-        { x: nx - tw / 2, y: ny - rr - 2 - fontH, w: tw, h: fontH },
-        { x: nx - tw / 2, y: ny + rr + 2, w: tw, h: fontH }
-      ];
-      for (var c2 = 0; c2 < cand.length; c2++) {
-        var r = cand[c2];
-        if (r.x < b.x || r.x + r.w > b.x + b.w) { continue; }
-        if (r.y < b.y || r.y + r.h > b.y + b.h) { continue; }
-        if (hits(r)) { continue; }
-        placed.push(r);
-        ctx.globalAlpha = 0.86;
-        ctx.fillStyle = v.S.pageBg;
-        ctx.fillRect(r.x - 2, r.y, r.w + 4, r.h);
-        ctx.globalAlpha = 1;
-        ctx.textAlign = 'left';
-        ctx.fillStyle = v.S.labelInk;
-        ctx.fillText(node.t, r.x, r.y + r.h / 2);
-        break;
+    var drawLabels = function () {
+      var seq = nodes.map(function (n, i) { return i; });
+      seq.sort(function (a, b) { return nodes[b].f - nodes[a].f; });
+      for (var s = 0; s < seq.length; s++) {
+        var node = nodes[seq[s]];
+        var nx = px(node.x), ny = py(node.y), rr = rad(node);
+        var tw = ctx.measureText(node.t).width;
+        var cand = [
+          { x: nx + rr + 6, y: ny - fontH / 2, w: tw, h: fontH },
+          { x: nx - rr - 6 - tw, y: ny - fontH / 2, w: tw, h: fontH },
+          { x: nx - tw / 2, y: ny - rr - 3 - fontH, w: tw, h: fontH },
+          { x: nx - tw / 2, y: ny + rr + 3, w: tw, h: fontH }
+        ];
+        for (var c2 = 0; c2 < cand.length; c2++) {
+          var r = cand[c2];
+          if (r.x < b.x || r.x + r.w > b.x + b.w) { continue; }
+          if (r.y < b.y || r.y + r.h > b.y + b.h) { continue; }
+          if (hits(r)) { continue; }
+          placed.push(r);
+          ctx.textAlign = 'left';
+          ctx.lineJoin = 'round';
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = v.S.pageBg;
+          ctx.strokeText(node.t, r.x, r.y + r.h / 2);
+          ctx.fillStyle = v.S.labelInk;
+          ctx.fillText(node.t, r.x, r.y + r.h / 2);
+          break;
+        }
       }
-    }
+    };
     for (var n3 = 0; n3 < nodes.length; n3++) {
       // 主题视图整张网就属于一个主题，统一用该主题色；全局视图按词的最强主题上色
       var nd3 = nodes[n3];
@@ -850,6 +894,7 @@
       ctx.fill();
       ctx.globalAlpha = 1;
     }
+    drawLabels();
     drawCap(v, cap, b.x, b.y + b.h + 12);
   };
 

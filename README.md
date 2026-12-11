@@ -253,7 +253,7 @@ html = pylda.vis.prepared_data_to_html(data, lang="zh", views=views,
 | `stage_corpora` | None | 与`stage_models`对应，用于估计各段主题占比 |
 | `stage_shares` | None | 直接给出各段占比，与`stage_corpora`二选一 |
 | `stage_labels` | None | 各段名称，默认`第 1 段` |
-| `match_threshold` | 0.35 | 余弦相似度低于此值不连边，记为消亡或新生 |
+| `match_threshold` | 0.30 | 余弦相似度低于此值不连边，记为消亡或新生；同时要求不低于两侧最佳匹配的三成，滤掉顺手连上的噪声 |
 | `time_slices` | None | `single`模式下每篇文档的时间标签，缺省时按顺序等分 |
 | `n_slices` | 4 | `single`模式的等分段数 |
 | `max_docs` | 4000 | 文档分布的最大绘制篇数，固定种子抽样 |
@@ -344,7 +344,7 @@ PNG按2倍像素合成，导出的图形仅保留标题、副标题与图形本�
 
 ![主题聚类](https://raw.githubusercontent.com/tao-lk/pylda/main/images/cluster.png)
 
-图2　主题聚类页。纵轴为归一化合并高度，横轴为聚类后的主题次序，叶子按主题配色。
+图2　主题聚类页。每个主题一行，标签为主题号加该主题前两词；横轴为归一化合并高度，轴起点按可见下界截断并在图注写明，越靠右并合越晚。
 
 演变图存在两套口径，回答的问题不同，画的图型也不同，均予保留。`flow_mode`缺省时自动判定：提供`stage_models`走`aligned`，未提供走`single`；显式指定`aligned`而未提供分段模型时抛出`ValueError`。
 
@@ -362,7 +362,7 @@ views = prepare_views(ttd, dtd, vocab, tf, corpus=texts,
 
 ![分阶段对齐](https://raw.githubusercontent.com/tao-lk/pylda/main/images/flow_aligned.png)
 
-图4　分阶段对齐的桑基图。每段各训练一个模型，主题号跨段不具备对应关系，按主题高频词的余弦相似度重新配对。节点是阶段与主题的组合，边是匹配关系，带宽取该主题在相邻两段占比的较小值。仅有出边的主题在下段消亡，仅有入边的为新生，两类以虚线框标出；一个主题连出两条为分裂，两条并入一条为合并。
+图4　分阶段对齐的桑基图。每段各训练一个模型，主题号跨段不具备对应关系，按主题高频词的余弦相似度重新配对。节点是阶段与主题的组合，柱内标占比，柱外标该主题前两词；边是匹配关系，带宽按源节点归一，一个主题的出边合计等于它的占比，柱子由此被流带占满。仅有出边的主题在下段消亡，仅有入边的为新生，两类以虚线框标出；一个主题连出两条为分裂，两条并入一条为合并。
 
 ```python
 from pylda.models import LdaModel
@@ -373,7 +373,7 @@ models = [LdaModel(corpus=seg, num_topics=8, id2word=dct, random_state=42)
           for seg in stage_bows]
 views = prepare_views(ttd, dtd, vocab, tf, corpus=texts,
                       stage_models=models, stage_corpora=stage_bows,
-                      match_threshold=0.35)
+                      match_threshold=0.30)
 
 # 仅需对齐结果时直接调用，返回节点、匹配边与生灭清单
 flow = topic_flow(models, stage_corpora=stage_bows)
@@ -611,3 +611,4 @@ LGPL-2.1-only，继承自gensim 4.4.0。各派生文件保留上游版权声明�
 - 以静态链接或整体打包方式并入自有程序时，须保证用户仍可替换本包部分的实现
 
 派生的pyLDAvis、umap-learn、d3采用BSD-3-Clause，与LGPL兼容，合并后整体按LGPL-2.1分发。`vis`下的页面骨架与查看器改写自pyLDAvis 3.4.x，`umap`目录改写自umap-learn 0.5.x并作裁剪，`vis/js/d3.v5.min.js`为d3 v5的未修改副本。
+
