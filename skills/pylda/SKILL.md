@@ -102,7 +102,10 @@ print(flow["born"], flow["died"])
 
 ## 坑
 
-- `pylda.vis.gensim_models.prepare`是薄封装，内部依赖gensim；纯pylda环境用上面的显式写法
+- `LdaMulticore`在Windows上用spawn起worker，会把主模块重新import一遍。自己写脚本时必须把入口放进`if __name__ == '__main__':`，否则每个worker都重跑整套流程并再拉起新worker，进程数指数增长，几秒内打满所有核，前台程序跟着卡死
+- 多核worker在父进程退出后不一定被回收，Windows上常见成孤儿挂着，占内存与句柄。跑完多核任务先看进程表，确认父进程已退出再结束残留下来的worker
+- 自测用`workers`压到2并只跑单个测试类，全量套件的`TestLdaMulticore`每建一个模型都跑`passes=100`，一次全量等于上千轮多核训练
+- `pylda.vis.gensim_models.prepare`是薄封装，从模型、语料、词典直接抽出五份分布，内部用包内`matutils`，不依赖gensim，语料给词袋列表或CSC矩阵都行
 - `prepare`的`R`是主题排序的邻域数，默认30，语料少于200篇时可以调小
 - 文档分布默认最多画4000篇，超出随机抽样，抽样数写在图注里
 - 主题相似度用Jensen-Shannon距离，值越小越相似；不要把距离当成相似度用

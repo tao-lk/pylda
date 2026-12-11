@@ -7,18 +7,17 @@ Helper functions to visualize LDA models trained by Gensim
 import funcy as fp
 import numpy as np
 from scipy.sparse import issparse
+from .. import matutils
 from . import _prepare
 
 
 def _extract_data(topic_model, corpus, dictionary, doc_topic_dists=None):
-    import gensim
-
-    if not gensim.matutils.ismatrix(corpus):
-        corpus_csc = gensim.matutils.corpus2csc(corpus, num_terms=len(dictionary))
+    if not matutils.ismatrix(corpus):
+        corpus_csc = matutils.corpus2csc(corpus, num_terms=len(dictionary))
     else:
         corpus_csc = corpus
-        # Need corpus to be a streaming gensim list corpus for len and inference functions below:
-        corpus = gensim.matutils.Sparse2Corpus(corpus_csc)
+        # Need corpus to be a streaming list corpus for len and inference functions below:
+        corpus = matutils.Sparse2Corpus(corpus_csc)
 
     vocab = list(dictionary.token2id.keys())
     # TODO: add the hyperparam to smooth it out? no beta in online LDA impl.. hmm..
@@ -50,16 +49,16 @@ def _extract_data(topic_model, corpus, dictionary, doc_topic_dists=None):
         doc_topic_dists = gamma / gamma.sum(axis=1)[:, None]
     else:
         if isinstance(doc_topic_dists, list):
-            doc_topic_dists = gensim.matutils.corpus2dense(doc_topic_dists, num_topics).T
+            doc_topic_dists = matutils.corpus2dense(doc_topic_dists, num_topics).T
         elif issparse(doc_topic_dists):
             doc_topic_dists = doc_topic_dists.T.todense()
-        doc_topic_dists = doc_topic_dists / doc_topic_dists.sum(axis=1)
+        doc_topic_dists = doc_topic_dists / doc_topic_dists.sum(axis=1, keepdims=True)
 
     assert doc_topic_dists.shape[1] == num_topics,\
         'Document topics and number of topics do not match {} != {}'.format(
         doc_topic_dists.shape[1], num_topics)
 
-    # get the topic-term distribution straight from gensim without
+    # get the topic-term distribution straight from the model state without
     # iterating over tuples
     if hasattr(topic_model, 'lda_beta'):
         topic = topic_model.lda_beta

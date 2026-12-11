@@ -208,7 +208,7 @@ html = pylda.vis.prepared_data_to_html(data, viewer="plus", lang="zh",
 open("主题气泡图.html", "w", encoding="utf-8").write(html)
 ```
 
-`pylda.vis.gensim_models.prepare(model, corpus, dictionary)`为等价的薄封装，从模型与语料直接抽取上述五份分布后调用`prepare`。其内部经`gensim.matutils`完成语料向CSC的转换，因此仅在同时安装gensim的环境中可用；纯pylda环境应使用上文的显式写法。
+`pylda.vis.gensim_models.prepare(model, corpus, dictionary)`为等价的薄封装，从模型与语料直接抽取上述五份分布后调用`prepare`。语料转CSC由包内`pylda.matutils`完成，不依赖gensim；`corpus`给词袋列表或CSC矩阵均可，`doc_topic_dist`给列表或稀疏矩阵时按行归一化后使用。
 
 如需生成补充视图，将同一批分布交由`prepare_views`，语料与`id2word`供共现网络使用，分段模型供演变图使用：
 
