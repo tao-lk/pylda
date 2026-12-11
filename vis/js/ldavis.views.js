@@ -111,16 +111,13 @@
     }
     // 页签叫相似度，格子就读相似度：对角线是同一主题，恒为 1，越大越像。
     // 距离只在数据里留着排序用，画到图上会和「越大越像」的直觉打架
-    var maxd = 1e-9;
-    for (var mi = 0; mi < n; mi++) {
-      for (var mj = 0; mj < n; mj++) { maxd = Math.max(maxd, d[mi][mj]); }
-    }
     var simOf = function (i, j) {
       if (s.length && s[i] && typeof s[i][j] === 'number') { return s[i][j]; }
-      return i === j ? 1 : 1 - d[i][j] / maxd;
+      // 距离是 JS 散度的平方根，补成相似度要把散度还原，开方会把近距离的差异放大
+      return i === j ? 1 : 1 - d[i][j] * d[i][j];
     };
-    var cap = capBox(v, L(v, 'Jensen-Shannon 相似度，对角线为 1，格子越深越接近',
-                          'Jensen-Shannon similarity; diagonal reads 1, darker means closer'), 78);
+    var cap = capBox(v, L(v, '格值为 1 减 JS 散度，对角线为 1，格子越深越接近',
+                          'Cell is 1 minus JS divergence; diagonal reads 1, darker means closer'), 78);
     var b = box(v, 78, 46, 34, 40 + cap.h + 14);
     var size = Math.min(b.w, b.h);
     var cw = size / n;
@@ -1193,10 +1190,10 @@
     var zh = lang !== 'en';
     if (kind === 'sim') {
       return zh
-        ? { title: '主题相似度', subtitle: '格子数值是两个主题词分布的 Jensen-Shannon 相似度，对角线为 1',
-            caption: '注：行列都是主题，数值越大表示两个主题用词越接近，1 为同一主题' }
-        : { title: 'Topic Similarity', subtitle: 'Cell value is Jensen-Shannon similarity; the diagonal reads 1',
-            caption: 'Note: rows and columns are topics; larger values mean closer wording' };
+        ? { title: '主题相似度', subtitle: '格值为 1 减主题词分布的 JS 散度，对角线为 1',
+            caption: '注：行列都是主题，1 表示同一分布，0 表示两主题用词完全不重叠' }
+        : { title: 'Topic Similarity', subtitle: 'Cell is 1 minus the JS divergence of the two topic-term distributions',
+            caption: 'Note: rows and columns are topics; 1 means the same distribution, 0 means disjoint wording' };
     }
     if (kind === 'cluster') {
       return zh
@@ -1249,11 +1246,12 @@
     var zh = lang !== 'en';
     var meta = (views && views.meta) || {};
     if (kind === 'sim') {
-      return zh ? '格子数值是两主题词分布的 Jensen-Shannon 相似度，对角线是同一主题，恒为 1。'
-                + '数值越大两个主题越同义，越接近 0 越互斥。相似度由 JS 距离除以本图最大距离换算，'
-                + '只看相对远近，不是概率意义上的相似。'
-                : 'Cell value is Jensen-Shannon similarity between topic-term distributions; '
-                + 'the diagonal is 1 by construction.';
+      return zh ? '格子数值是 1 减去两主题词分布的 JS 散度，对角线是同一主题，恒为 1。'
+                + 'JS 散度取 0 到 1，0 表示两个分布完全不重叠，1 表示完全一致，'
+                + '所以格子值越大两个主题越同义。散度对概率分布定义，只看方向不看配比的余弦不适合这里。'
+                : 'Cell value is 1 minus the Jensen-Shannon divergence of two topic-term distributions; '
+                + 'the diagonal is 1 by construction. JS divergence runs 0 to 1, so larger cells mean '
+                + 'closer wording on the whole probability vector, not just its direction.';
     }
     if (kind === 'cluster') {
       return zh ? '平均连接层次聚类，横轴是归一化合并高度。并合点越靠右，说明两类主题'

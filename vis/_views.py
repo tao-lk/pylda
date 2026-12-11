@@ -702,10 +702,14 @@ def prepare_views(topic_term_dists, doc_topic_dists, vocab, term_frequency=None,
         flow = topic_flow(stage_models, stage_corpora=stage_corpora,
                           stage_shares=stage_shares, labels=stage_labels,
                           threshold=match_threshold)
+    # jensenshannon 返回的距离是 JS 散度开方，这里还原成散度再取补，相似度落回 0 到 1：
+    # 0 为两分布完全不重叠，1 为同一分布。按本图最大值归一化会让极差很小的多主题
+    # 全部挤到 0 附近，刻度随数据变，跨图不可比，所以不做相对化。
+    sim = np.clip(1.0 - dist ** 2, 0.0, 1.0)
     out = {
         "similarity": {
             "dist": dist.round(4).tolist(),
-            "sim": (1.0 - dist / (dist.max() or 1.0)).round(4).tolist()
+            "sim": sim.round(4).tolist()
         },
         "cluster": _cluster(dist),
         "docmap": _doc_map(doc_topic_dists, max_docs, random_state),

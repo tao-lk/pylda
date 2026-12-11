@@ -116,5 +116,6 @@ print(flow["born"], flow["died"])
 - `pylda.vis.gensim_models.prepare`是薄封装，从模型、语料、词典直接抽出五份分布，内部用包内`matutils`，不依赖gensim，语料给词袋列表或CSC矩阵都行
 - `prepare`的`R`是主题排序的邻域数，默认30，语料少于200篇时可以调小
 - 文档分布默认最多画4000篇，超出随机抽样，抽样数写在图注里
-- 主题相似度用Jensen-Shannon距离，值越小越相似；不要把距离当成相似度用
+- 相似度矩阵同时给两套数：`similarity.dist`是JS距离，越小越近，聚类与气泡图降维用它；`similarity.sim`是`1`减JS散度，越大越像，对角恒为`1`，热力图读它。别把两者混用，也别再按本图最大距离做归一化，那会让极差很小的多主题全部挤到`0`附近
+- 导出PNG的文件名取当前页签标题，主题聚类就存成`主题聚类.png`；词云单独按主题出图，命名`topic_<N>_wordcloud.png`
 - import时会把本skill同步到`~/.agents/skills/pylda`，设环境变量`PYLDA_NO_SKILL=1`可关闭

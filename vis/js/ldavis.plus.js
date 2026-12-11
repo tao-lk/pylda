@@ -1696,7 +1696,9 @@
     var url = cv.toDataURL('image/png');
     var a = document.createElement('a');
     a.href = url;
-    a.download = (this.dirty.title || t.title) + '.png';
+    // 文件名取页面上当前这张图的标题，切到哪张图就导出哪张的名字，重名时系统自己加序号
+    var exportName = (titleEl.textContent || '').trim() || t.title;
+    a.download = exportName.replace(/[\\/:*?"<>|]/g, '_') + '.png';
     a.click();
     this.lastExport = { W: W, H: H, mapW: mapW, mapH: mapH, fontScale: this.fontScale };
 
