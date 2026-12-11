@@ -234,7 +234,7 @@ html = pylda.vis.prepared_data_to_html(data, lang="zh", views=views,
 | `term_frequency` | None | 不给就不画共现网络 |
 | `corpus` | None | 分词后的词列表，或gensim的BoW |
 | `id2word` | None | `corpus`是BoW时必填 |
-| `flow_mode` | aligned | `aligned`按段独立模型对齐，`single`单模型分片统计 |
+| `flow_mode` | None | 不给就按`stage_models`自动选：有分段模型走`aligned`，否则走`single` |
 | `stage_models` | None | 按时间顺序排好的各段模型，`aligned`模式必填 |
 | `stage_corpora` | None | 与`stage_models`对应，用各段语料估主题占比 |
 | `stage_shares` | None | 直接给各段占比，与`stage_corpora`二选一 |
@@ -332,7 +332,7 @@ PNG按2倍像素合成，出图只保留标题、副标题和图形本身。图�
 
 主题聚类页，纵轴是归一化合并高度，横轴是聚类后的主题次序，叶子按主题配色。
 
-演变图有两套口径，回答的问题不一样，都保留。
+演变图有两套口径，回答的问题不一样，都保留。`flow_mode`不传时自动判定：给了`stage_models`走`aligned`，没给走`single`，显式写`aligned`却没给分段模型会直接抛`ValueError`。
 
 ![主题演变](https://raw.githubusercontent.com/tao-lk/pylda/main/images/flow.png)
 
@@ -382,7 +382,7 @@ print(flow["born"], flow["died"])
 
 - UMAP是包内的`pylda.umap`，邻域数按`max(2, min(15, 文档数 - 1))`收，`min_dist=0.12`，固定种子。文档很少时邻域上限跟着收，不会取到空邻居
 - 文档分布默认最多画4000篇，随机抽样，抽样数与总数在图注里写明
-- 演化图的带状宽度取相邻两片同主题占比的较小值，只表示同主题的延续量，不做跨主题的流量分配，所以不带会交叉的斜带；每片的占比先归一化到和为1，空段不会把高度压扁
+- 演化图两种口径的带宽算法不同。`single`的带子固定连同一主题，宽度取相邻两片该主题占比的较小值，只有平行带，没有交叉；`aligned`先按相似度在两侧分配占比，再取较小的一份，一个主题能分叉到多个、多个也能汇入一个，所以会出现交叉斜带。两种都是每片占比先归一化到和为1，空段不会把高度压扁
 - 共现网络在同一篇文档内每对词记一次，单篇最多取400个命中词，边权按最大权重归一化后作为线宽，噪声太多就调高`min_cooccur`
 - 布局从圆周起步而不是随机撒点，纯随机初值在节点少、边稀疏时会有一半节点叠在中心；收尾按2%与98%分位裁剪再线性映射，避免个别飞点把其余节点压成一小坨
 - 这些图与气泡共用工具栏里的风格、配色、字号档位与中英切换

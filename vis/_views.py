@@ -141,10 +141,11 @@ def topic_flow(stage_models, stage_corpora=None, stage_shares=None, labels=None,
     """Alias topics across stages and build the payload of the evolution canvas.
 
     Each stage owns its own model, so topic ids mean nothing across stages.
-    Topics are matched on their term distributions with the Bhattacharyya
-    coefficient; a pair at or above ``threshold`` gets a ribbon, the rest
-    become deaths and births. One topic may link to several topics in the next
-    stage, which is how splits and merges show up.
+    Topics are matched by the cosine similarity of their top 60 terms; on the
+    full vocabulary the long tail flattens every pair towards the same value
+    and the match tells nothing. A pair at or above ``threshold`` gets a
+    ribbon, the rest become deaths and births. One topic may link to several
+    topics in the next stage, which is how splits and merges show up.
 
     ``stage_corpora`` gives each stage's corpus for the share estimate;
     ``stage_shares`` overrides it with an explicit per-stage share vector.
@@ -408,7 +409,7 @@ def prepare_views(topic_term_dists, doc_topic_dists, vocab, term_frequency=None,
                   min_cooccur=6, random_state=42, id2word=None,
                   cloud_terms=60, stage_models=None, stage_corpora=None,
                   stage_shares=None, stage_labels=None, match_threshold=0.35,
-                  flow_mode="aligned", time_slices=None, n_slices=4):
+                  flow_mode=None, time_slices=None, n_slices=4):
     """Build the payload for the extra canvases.
 
     Arguments follow :func:`prepare`. ``corpus`` is only needed by the
@@ -422,11 +423,23 @@ def prepare_views(topic_term_dists, doc_topic_dists, vocab, term_frequency=None,
     model and only tracks how their shares move across slices given by
     ``time_slices`` or ``n_slices`` equal blocks; it is steadier but cannot
     show structural change.
+
+    ``flow_mode=None`` derives the mode from the arguments: ``aligned`` when
+    ``stage_models`` is given, ``single`` otherwise. Asking for ``aligned``
+    without stage models raises ``ValueError`` instead of failing deeper in
+    the alignment step.
     """
     vocab = [str(v) for v in vocab]
     dist = _topic_distance(topic_term_dists)
+    if flow_mode is None:
+        flow_mode = "aligned" if stage_models else "single"
+    elif flow_mode not in ("aligned", "single"):
+        raise ValueError("flow_mode 只接受 'aligned' 或 'single'，收到 %r" % (flow_mode,))
     if flow_mode == "single":
         flow = _topic_flow_single(doc_topic_dists, time_slices, n_slices)
+    elif not stage_models:
+        raise ValueError("flow_mode='aligned' 需要 stage_models，每段一个已训练的模型；"
+                         "只有单个模型时用 flow_mode='single'")
     else:
         flow = topic_flow(stage_models, stage_corpora=stage_corpora,
                           stage_shares=stage_shares, labels=stage_labels,
