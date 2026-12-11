@@ -13,7 +13,7 @@ jobs:
     name: sdist 与元数据检查
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: actions/setup-python@v5
         with:
@@ -38,7 +38,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-13]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: pypa/cibuildwheel@v2.22
         env:
@@ -61,7 +61,7 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-13, macos-14]
         python: ["3.9", "3.10", "3.11", "3.12"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: pypa/cibuildwheel@v2.22
         env:
