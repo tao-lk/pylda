@@ -266,10 +266,16 @@ def _doc_tokens(doc, id2word=None):
     return list(doc)
 
 
-def _cooccurrence(corpus, keep_terms, min_count=4, max_docs=None, id2word=None):
-    """Count co-occurrence of the selected terms inside documents."""
+def _cooccurrence(corpus, keep_terms, max_docs=None, id2word=None):
+    """文档频次与同文档共现频次，一次扫描同时统计。
+
+    共现按文档算：同一篇里出现即记一次。词内重复出现不再叠加，否则一篇长文档
+    就能把一对词的强度顶上去，和「这类词总一起出现」不是一回事。
+    """
     pos = {t: i for i, t in enumerate(keep_terms)}
-    counts = np.zeros((len(keep_terms), len(keep_terms)), dtype="int32")
+    m = len(keep_terms)
+    df = np.zeros(m, dtype="int32")
+    co = np.zeros((m, m), dtype="int32")
     seen = 0
     for doc in corpus:
         if max_docs and seen >= max_docs:
@@ -279,29 +285,46 @@ def _cooccurrence(corpus, keep_terms, min_count=4, max_docs=None, id2word=None):
         if not toks:
             continue
         hits = sorted({pos[t] for t in toks if t in pos})
+        if not hits:
+            continue
+        for i in hits:
+            df[i] += 1
         if len(hits) < 2:
             continue
         hits = hits[:MAX_PAIR_DOC_LEN]
         for a in range(len(hits)):
-            ia = hits[a]
-            counts[ia, ia] += 1
             for b in range(a + 1, len(hits)):
-                counts[ia, hits[b]] += 1
-                counts[hits[b], ia] += 1
-    edges = []
-    for a in range(len(keep_terms)):
-        for b in range(a + 1, len(keep_terms)):
-            w = int(counts[a, b])
-            if w >= min_count:
-                edges.append([a, b, w])
-    return edges
+                co[hits[a], hits[b]] += 1
+                co[hits[b], hits[a]] += 1
+    return df, co, seen
 
 
-def _layout(n_nodes, edges, random_state=42, iters=420):
+def _npmi(df, co, n_docs):
+    """文档级 NPMI，值域 [-1, 1]，与词频高低无关。
+
+    独立假设下两词同现的概率是 p(a)p(b)，实际同现比它高多少取对数，再除以
+    -log p(a,b) 归一，使「总是成对出现」收敛到 1，便于跨词对比较。
+    """
+    m = df.shape[0]
+    if n_docs <= 0 or m == 0:
+        return np.zeros((m, m), dtype="float64")
+    p = df.astype("float64") / float(n_docs)
+    pab = co.astype("float64") / float(n_docs)
+    denom = -np.log(np.where(pab > 0, pab, 1.0))
+    ratio = pab / np.maximum(p[:, None] * p[None, :], 1e-12)
+    num = np.log(np.where(pab > 0, ratio, 1.0))
+    out = np.where(denom > 1e-9, num / np.maximum(denom, 1e-9), 0.0)
+    out[~np.isfinite(out)] = 0.0
+    return np.clip(out, -1.0, 1.0)
+
+
+def _layout(n_nodes, edges, random_state=42, iters=420, min_gap=0.28):
     """Fruchterman-Reingold on a circle seed, deterministic, for up to ~60 nodes.
 
     从圆周起步而不是随机撒点：纯随机初值在节点少、边稀疏时会有一半节点叠在中心。
-    收尾按 2% 与 98% 分位裁剪再用一次线性映射，避免个别飞点把其余节点压成一小坨。
+    收尾先把过近的点推开再按分位重新铺满画布，最后再推一轮：主题子网常是一个
+    全连接小簇加几个孤立词，只做一次裁剪的话簇会压成一个墨点，标签全糊在一起。
+    min_gap 是归一化坐标里的最小间距，按节点半径换算，缺省值对应半径十几个像素。
     """
     rng = np.random.RandomState(random_state)
     if n_nodes == 0:
@@ -312,7 +335,9 @@ def _layout(n_nodes, edges, random_state=42, iters=420):
     pos = np.stack([np.cos(ang), np.sin(ang)], axis=1)
     pos += rng.uniform(-0.02, 0.02, size=pos.shape)
     adj = np.zeros((n_nodes, n_nodes))
-    for a, b, w in edges:
+    # 边是 [a, b, 权重, 原次数]，布局只吃权重这一列
+    for e in edges:
+        a, b, w = e[0], e[1], e[2]
         adj[a, b] = adj[b, a] = w
     k = 2.4
     for it in range(iters):
@@ -330,25 +355,114 @@ def _layout(n_nodes, edges, random_state=42, iters=420):
     hi = np.percentile(pos, 98, axis=0)
     span = np.where((hi - lo) > 1e-9, hi - lo, 1.0)
     pos = np.clip((pos - lo) / span, 0.0, 1.0) * 2 - 1
+
+    def separate(p, rounds):
+        for _ in range(rounds):
+            delta = p[:, None, :] - p[None, :, :]
+            dist = np.sqrt((delta ** 2).sum(axis=2))
+            np.fill_diagonal(dist, np.inf)
+            close = dist < min_gap
+            if not close.any():
+                break
+            unit = delta / np.maximum(dist, 1e-9)[:, :, None]
+            push = np.where(close, min_gap - np.minimum(dist, min_gap), 0.0) * 0.5
+            p = np.clip(p + (unit * push[:, :, None]).sum(axis=1), -1.0, 1.0)
+        return p
+
+    pos = separate(pos, 80)
+    # 推开后簇内间距变宽，整幅图反而缩在中心；按新的分位重铺一次再收边
+    lo2 = np.percentile(pos, 1, axis=0)
+    hi2 = np.percentile(pos, 99, axis=0)
+    span2 = np.where((hi2 - lo2) > 1e-9, hi2 - lo2, 1.0)
+    pos = np.clip((pos - lo2) / span2, 0.0, 1.0) * 1.88 - 0.94
+    pos = separate(pos, 30)
     return pos.round(4).tolist()
 
 
 def _network(topic_term_dists, vocab, term_frequency, corpus, top_terms, min_cooccur,
-             random_state, id2word=None):
+             random_state, id2word=None, topic_terms=15, global_terms=None,
+             min_doc_freq=2, npmi_min=0.05):
+    """两档共现：每主题一张子网，另加一档跨主题的桥接网。
+
+    主题子网回答「这个主题里哪些词是一伙的」，节点就是该主题的高概率词，权重大小
+    按主题内概率给。桥接网回答「哪些词把两个主题连起来」，节点按排他度选，只留
+    跨主题的边。两档的边权都是 NPMI，不用原始共现次数，否则高频词天然连成星形，
+    图只反映谁常见，不反映谁绑定紧。
+    """
     freq = np.asarray(term_frequency, dtype="float64")
-    order = np.argsort(-freq)[:top_terms]
-    keep = [str(vocab[i]) for i in order]
-    edges = _cooccurrence(corpus, keep, min_count=min_cooccur, id2word=id2word)
-    pos = _layout(len(keep), edges, random_state=random_state)
     tt = np.asarray(topic_term_dists, dtype="float64")
-    nodes = []
-    for i, term in enumerate(keep):
-        col = int(tt[:, order[i]].argmax())
-        nodes.append({"t": term, "f": int(freq[order[i]]), "k": col,
-                      "x": pos[i][0] if pos else 0.0, "y": pos[i][1] if pos else 0.0})
-    max_w = max([e[2] for e in edges], default=1)
-    edges = [[a, b, round(w / float(max_w), 3)] for a, b, w in edges]
-    return {"nodes": nodes, "edges": edges, "docs": int(len(corpus))}
+    k, v = tt.shape
+    global_terms = int(global_terms or top_terms)
+    topic_terms = max(3, min(int(topic_terms), v))
+    arg = tt.argmax(axis=0)
+    mass = np.maximum(tt.sum(axis=0), 1e-12)
+    # 排他度：这个词在它最强主题里占掉的比例，越接近 1 越专属于该主题
+    excl = tt.max(axis=0) / mass
+
+    picks = []
+    for t in range(k):
+        idx = [int(i) for i in np.argsort(-tt[t])[:topic_terms] if freq[i] > 0]
+        picks.append(idx)
+    pool = [i for i in range(v) if freq[i] > 0]
+    pool.sort(key=lambda i: (-excl[i], -freq[i]))
+    gidx = pool[:global_terms]
+
+    cand = sorted({i for lst in picks for i in lst} | set(gidx))
+    if not cand:
+        empty = {"nodes": [], "edges": []}
+        return {"docs": 0, "metric": "npmi", "topics": [], "global": empty,
+                "nodes": [], "edges": []}
+    keep = [vocab[i] for i in cand]
+    if corpus:
+        df, co, seen = _cooccurrence(corpus, keep, id2word=id2word)
+    else:
+        df = np.zeros(len(cand), dtype="int32")
+        co = np.zeros((len(cand), len(cand)), dtype="int32")
+        seen = 0
+    slot = {i: n for n, i in enumerate(cand)}
+    # 只出现过一两次的词 NPMI 极不稳定，单独出现一次就能算出满分边
+    ok = df >= int(min_doc_freq)
+    npmi = _npmi(np.where(ok, df, 0), np.where(ok[:, None] & ok[None, :], co, 0), seen)
+    max_f = max([freq[i] for i in cand] + [1.0])
+
+    def make(idx, weight_of, cross_only=False):
+        idx = list(idx)
+        if not idx:
+            return {"nodes": [], "edges": []}
+        edges = []
+        for a in range(len(idx)):
+            for b in range(a + 1, len(idx)):
+                ia, ib = idx[a], idx[b]
+                if cross_only and arg[ia] == arg[ib]:
+                    continue
+                c = int(co[slot[ia], slot[ib]])
+                w = float(npmi[slot[ia], slot[ib]])
+                # 只画正相关的边：负 NPMI 是互斥，画成连线读者会理解成一起出现
+                if c >= int(min_cooccur) and w >= float(npmi_min) and w > 0:
+                    edges.append([a, b, round(w, 3), c])
+        # 桥接视图只看桥梁，没连边的词留着就是一堆散点，还会把真正有边的词挤小
+        if cross_only and edges:
+            used = sorted({e[0] for e in edges} | {e[1] for e in edges})
+            remap = {old: n for n, old in enumerate(used)}
+            idx = [idx[i] for i in used]
+            edges = [[remap[e[0]], remap[e[1]], e[2], e[3]] for e in edges]
+        xy = _layout(len(idx), edges, random_state=random_state)
+        nodes = [{"t": vocab[i], "f": int(freq[i]), "k": int(arg[i]),
+                  "w": round(float(weight_of(i)), 4),
+                  "x": xy[n][0] if xy else 0.0,
+                  "y": xy[n][1] if xy else 0.0}
+                 for n, i in enumerate(idx)]
+        return {"nodes": nodes, "edges": edges}
+
+    topics = []
+    for t in range(k):
+        top = max(float(tt[t].max()), 1e-12)
+        sub = make(picks[t], lambda i, t=t, top=top: tt[t][i] / top)
+        sub["k"] = t
+        topics.append(sub)
+    glob = make(gidx, lambda i: freq[i] / max_f, cross_only=k > 1)
+    return {"docs": int(seen), "metric": "npmi", "topics": topics, "global": glob,
+            "nodes": glob["nodes"], "edges": glob["edges"]}
 
 
 def _cloud(topic_term_dists, vocab, terms=60):
@@ -410,12 +524,19 @@ def prepare_views(topic_term_dists, doc_topic_dists, vocab, term_frequency=None,
                   min_cooccur=6, random_state=42, id2word=None,
                   cloud_terms=60, stage_models=None, stage_corpora=None,
                   stage_shares=None, stage_labels=None, match_threshold=0.35,
-                  flow_mode=None, time_slices=None, n_slices=4):
+                  flow_mode=None, time_slices=None, n_slices=4,
+                  topic_terms=15, npmi_min=0.05):
     """Build the payload for the extra canvases.
 
     Arguments follow :func:`prepare`. ``corpus`` is only needed by the
     co-occurrence network and accepts either token lists or gensim BoW vectors,
     the latter together with ``id2word``.
+
+    The co-occurrence canvas ships one subnet per topic plus a global bridge
+    view. ``topic_terms`` sets how many terms each subnet keeps, ``min_cooccur``
+    how many documents a pair must share, and ``npmi_min`` the NPMI floor; edge
+    weight is document-level NPMI, so a pair of mid-frequency terms that always
+    travel together outranks a frequent pair that merely meets often.
 
     The evolution canvas has two modes. ``flow_mode="aligned"`` needs
     ``stage_models``, one fitted model per stage in time order, and realigns
@@ -462,7 +583,8 @@ def prepare_views(topic_term_dists, doc_topic_dists, vocab, term_frequency=None,
     }
     if corpus is not None and term_frequency is not None:
         out["network"] = _network(topic_term_dists, vocab, term_frequency, corpus,
-                                  top_terms, min_cooccur, random_state, id2word)
+                                  top_terms, min_cooccur, random_state, id2word,
+                                  topic_terms=topic_terms, npmi_min=npmi_min)
     return out
 
 

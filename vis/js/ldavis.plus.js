@@ -18,6 +18,9 @@
       legendColor: '颜色区分主题',
       legendHint: '滚轮缩放，拖空白平移，拖气泡移动单点，Shift 拖动或点框选拉框放大',
       legendHintPlot: '滚轮缩放，拖空白平移，Shift 拖动或点框选拉框放大',
+      netLabel: '视角',
+      netAll: '全局桥接',
+      netTopic: '主题 ',
       box: '框选',
       boxTip: '在图上拖出矩形，松开后整块按同一比例放大并居中，气泡与文字一起放大；一次放大后自动退出',
       termsDefault: '全部主题的高频词',
@@ -57,6 +60,9 @@
       legendColor: 'colour = topic',
       legendHint: 'wheel to zoom, drag canvas to pan, drag a bubble to move it, Shift+drag to box zoom',
       legendHintPlot: 'wheel to zoom, drag canvas to pan, Shift+drag to box zoom',
+      netLabel: 'View',
+      netAll: 'Global bridge',
+      netTopic: 'Topic ',
       box: 'Box',
       boxTip: 'drag a rectangle to magnify that region by a single scale, bubbles and labels grow together; exits after one zoom',
       termsDefault: 'Top terms across all topics',
@@ -335,6 +341,8 @@
         }, this).join('') + '</select></label>',
       '    <label class="ldv-pick ldv-shapepick">' + t.shapeLabel + '<select id="ldv-shape">' +
         this.shapeOptions() + '</select></label>',
+      '    <label class="ldv-pick ldv-netpick">' + t.netLabel + '<select id="ldv-net">' +
+        this.netOptions() + '</select></label>',
       '    <input class="ldv-search" id="ldv-search" placeholder="' + t.search + '">',
       '    <button data-act="lang" class="ldv-lang">' + t.lang + '</button>',
       '  </div>',
@@ -425,12 +433,28 @@
     }, this).join('');
   };
 
+  // 共现视角的选项：每个主题一条子网，末尾一条全局桥接
+  Viewer.prototype.netOptions = function () {
+    var t = I18N[this.lang];
+    var nw = this.views && this.views.network;
+    var n = nw && nw.topics ? nw.topics.length : 0;
+    var cur = this.netSel == null ? '0' : String(this.netSel);
+    var out = [];
+    for (var i = 0; i < n; i++) {
+      out.push('<option value="' + i + '"' + (cur === String(i) ? ' selected' : '') + '>' +
+               t.netTopic + (i + 1) + '</option>');
+    }
+    out.push('<option value="g"' + (cur === 'g' ? ' selected' : '') + '>' + t.netAll + '</option>');
+    return out.join('');
+  };
+
   Viewer.prototype.switchTab = function (kind) {
     this.tab = kind;
     var box = this.root.querySelector('.ldv');
     if (box) {
       box.classList.toggle('v-other', kind !== 'bubble');
       box.classList.toggle('v-cloud', kind === 'cloud');
+      box.classList.toggle('v-network', kind === 'network');
     }
     this.root.querySelectorAll('.ldv-tabs button').forEach(function (b) {
       b.classList.toggle('on', b.getAttribute('data-tab') === kind);
@@ -475,6 +499,9 @@
       var drag = this.tab === 'bubble' || this.tab === 'docmap';
       hint.textContent = drag ? t.legendHint : t.legendHintPlot;
     }
+    // 切语言后视角选项要换文字，选中态沿用当前视角
+    var nSel = self.root.querySelector('#ldv-net');
+    if (nSel) { nSel.innerHTML = this.netOptions(); }
   };
 
   // 补充视图共用一套缩放平移：世界坐标就是画布坐标，k=1、t=0 时与原图重合
@@ -594,6 +621,14 @@
     if (shapeSel) {
       shapeSel.addEventListener('change', function (e) {
         self.shapeName = e.target.value;
+        self.draw();
+      });
+    }
+    // 共现视角只在共现页签出现，切主题不必重算，绘制时换一份子网即可
+    var netSel = this.root.querySelector('#ldv-net');
+    if (netSel) {
+      netSel.addEventListener('change', function (e) {
+        self.netSel = e.target.value;
         self.draw();
       });
     }

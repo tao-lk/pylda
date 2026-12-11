@@ -371,6 +371,15 @@
   display: inline-flex;
 }
 
+/* 共现视角只在共现页签下出现，主题子网与全局桥接二选一 */
+.ldv-netpick {
+  display: none;
+}
+
+.ldv.v-network .ldv-netpick {
+  display: inline-flex;
+}
+
 /* 页签栏：气泡图与四个补充视图共用同一块画布，切换只换内容不换布局 */
 .ldv-tabs {
   display: flex;

@@ -642,37 +642,75 @@
     drawCap(v, cap, b.x, b.y + b.h + labH + 10);
   };
 
-  // 关键词共现网络：节点是高频词，连线宽度是同一文档内的共现次数，颜色取该词最偏的主题
+  // 关键词共现网络：边权是文档级 NPMI，不是共现次数。
+  // 主题视图只画该主题的高概率词，桥接视图按排他度选词、只留跨主题的边
   V.network = function (v) {
     var ctx = v.ctx;
     var nw = v.views.network;
-    if (!nw || !nw.nodes || !nw.nodes.length) {
+    var hasSub = nw && nw.topics && nw.topics.length;
+    if (!nw || (!hasSub && !(nw.nodes && nw.nodes.length))) {
       caption(v, L(v, '没有提供语料，无法统计共现',
                      'No corpus supplied, co-occurrence cannot be counted'), 20, 24);
       return;
     }
-    var nodes = nw.nodes;
-    var cap = capBox(v, L(v, '取语料频次前 ' + nodes.length + ' 词，共 ' + nw.edges.length
-                          + ' 条共现边，节点颜色为最偏向的主题',
-                          'Top ' + nodes.length + ' terms, ' + nw.edges.length
-                          + ' co-occurrence edges; node colour is the most tilted topic'), 40);
+    var sel = v.netSel == null ? (hasSub ? '0' : 'g') : v.netSel;
+    if (sel !== 'g' && !hasSub) { sel = 'g'; }
+    var sub, tint;
+    if (sel === 'g') {
+      sub = nw.global || { nodes: nw.nodes, edges: nw.edges };
+      tint = -1;
+    } else {
+      sub = nw.topics[Math.max(0, Math.min(parseInt(sel, 10) || 0, nw.topics.length - 1))];
+      tint = parseInt(sel, 10) || 0;
+    }
+    var nodes = sub.nodes || [];
+    var edges = sub.edges || [];
+    if (!nodes.length) {
+      caption(v, L(v, '这一档筛完没有词剩下，调低最小共现次数或换一档',
+                     'Nothing left after filtering; lower the minimum count or switch the view'), 20, 24);
+      return;
+    }
+    var cap = sel === 'g'
+      ? capBox(v, L(v, '按主题排他度取 ' + nodes.length + ' 词，只画跨主题的 ' + edges.length
+                     + ' 条边，线宽是 NPMI，连线两端分属不同主题',
+                     'Top ' + nodes.length + ' terms by exclusivity, ' + edges.length
+                     + ' cross-topic edges; width is NPMI'), 40)
+      : capBox(v, L(v, '主题 ' + (tint + 1) + ' 的 ' + nodes.length + ' 个高概率词，'
+                     + edges.length + ' 条边，线宽是 NPMI，与词频高低无关',
+                     'Top ' + nodes.length + ' terms of topic ' + (tint + 1) + ', '
+                     + edges.length + ' edges; width is NPMI, independent of term frequency'), 40);
     var b = box(v, 40, 36, 40, 14 + cap.h + 10);
     var k = Math.min(b.w, b.h) / 2 - 6;
     var cx = b.x + b.w / 2, cy = b.y + b.h / 2;
     var px = function (x) { return cx + x * k; };
     var py = function (y) { return cy + y * k; };
-    var maxF = 1;
-    for (var i = 0; i < nodes.length; i++) { maxF = Math.max(maxF, nodes[i].f); }
-    var rad = function (n) { return 4 + 13 * Math.sqrt(n.f / maxF); };
+    // 节点大小按当前口径的权重给：主题视图是主题内概率，桥接视图是语料词频
+    var wMax = 1;
+    for (var i = 0; i < nodes.length; i++) {
+      var wi = nodes[i].w != null ? nodes[i].w : nodes[i].f;
+      wMax = Math.max(wMax, wi);
+    }
+    var rad = function (n) {
+      var q = (n.w != null ? n.w : n.f) / wMax;
+      return 4 + 13 * Math.sqrt(Math.max(q, 0));
+    };
+    var edgeColor = function (a) {
+      return tint >= 0 ? v.palette[tint % v.palette.length]
+                       : v.palette[a.k % v.palette.length];
+    };
 
     ctx.lineCap = 'round';
-    for (var e = 0; e < nw.edges.length; e++) {
-      var ed = nw.edges[e];
+    for (var e = 0; e < edges.length; e++) {
+      var ed = edges[e];
       var A = nodes[ed[0]], B = nodes[ed[1]];
       if (!A || !B) { continue; }
-      ctx.strokeStyle = v.palette[A.k % v.palette.length];
-      ctx.globalAlpha = 0.08 + 0.34 * ed[2];
-      ctx.lineWidth = 0.6 + 4.2 * ed[2];
+      // NPMI 落在 0 到 1，线宽与透明度直接读它，不再做最大值归一，
+      // 否则一堆弱边里只要有一条满分边，其余全被压成几乎看不见；
+      // 开方是为了拉开中段强度，0.3 在视觉上不能和 0.05 一样淡
+      var wgt = Math.sqrt(Math.max(0, Math.min(1, ed[2])));
+      ctx.strokeStyle = edgeColor(A);
+      ctx.globalAlpha = 0.12 + 0.50 * wgt;
+      ctx.lineWidth = 0.6 + 5.0 * wgt;
       ctx.beginPath();
       ctx.moveTo(px(A.x), py(A.y));
       ctx.lineTo(px(B.x), py(B.y));
@@ -730,7 +768,9 @@
       }
     }
     for (var n3 = 0; n3 < nodes.length; n3++) {
-      ctx.fillStyle = v.palette[nodes[n3].k % v.palette.length];
+      // 主题视图整张网就属于一个主题，统一用该主题色；桥接视图按词的最强主题上色
+      ctx.fillStyle = tint >= 0 ? v.palette[tint % v.palette.length]
+                                : v.palette[nodes[n3].k % v.palette.length];
       ctx.globalAlpha = 0.9;
       ctx.beginPath();
       ctx.arc(px(nodes[n3].x), py(nodes[n3].y), rad(nodes[n3]), 0, Math.PI * 2);
@@ -1071,10 +1111,10 @@
     }
     if (kind === 'network') {
       return zh
-        ? { title: '关键词共现', subtitle: '节点是高频词，连线是同一文档内的共现，线宽是共现次数',
-            caption: '注：只画共现次数达到阈值的词对，阈值调高会留下更紧密的词群' }
-        : { title: 'Term Co-occurrence', subtitle: 'Nodes are frequent terms; edges are within-document co-occurrence',
-            caption: 'Note: only pairs above the co-occurrence threshold are drawn' };
+        ? { title: '关键词共现', subtitle: '边权是文档级 NPMI，正值为绑定紧，与词频高低无关',
+            caption: '注：默认看单个主题内部的词网，可切到全局桥接；线宽读 NPMI，不读出现次数' }
+        : { title: 'Term Co-occurrence', subtitle: 'Edge weight is document-level NPMI, independent of term frequency',
+            caption: 'Note: default is one topic network; switch to the global bridge view; width reads NPMI' };
     }
     if (kind === 'cloud') {
       return zh
@@ -1124,10 +1164,14 @@
     }
     if (kind === 'network') {
       var nw = views && views.network;
-      return zh ? '取语料频次前 ' + (nw ? nw.nodes.length : 0) + ' 词做节点，'
-                + '两个词出现在同一文档里就记一条边，线宽是共现次数的相对大小，'
-                + '颜色是这个词最偏向的主题。'
-                : 'Top terms as nodes; an edge means co-occurrence in the same document.';
+      var nT = nw && nw.topics ? nw.topics.length : 0;
+      var nG = nw && nw.global ? nw.global.nodes.length : 0;
+      return zh ? '共 ' + nT + ' 个主题子网，每网取该主题的高概率词；桥接档取排他度最高的 '
+                + nG + ' 词，只留跨主题的边。边权是文档级 NPMI：实际同现比独立假设多多少取对数，'
+                + '再除以 -log p(a,b) 归一，1 表示总一起出现，0 表示与随机无异。'
+                + '这样中频但强绑定的词也能显出来，不会被高频词淹没。'
+                : nT + ' topic subnets plus one bridge view. Edge weight is document-level NPMI, '
+                + 'independent of how often a term appears.';
     }
     if (kind === 'cloud') {
       var terms = (views && views.cloud && views.cloud.terms) || 0;
