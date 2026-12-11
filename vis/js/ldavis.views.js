@@ -15,9 +15,9 @@
   V.kinds = ['sim', 'cluster', 'docmap', 'flow', 'network', 'cloud'];
 
   V.label = {
-    zh: { bubble: '气泡图', sim: '主题相似度', cluster: '主题聚类', docmap: '文档分布',
+    zh: { bubble: '气泡图', sim: '主题相似度', cluster: '层次聚类图', docmap: '文档分布',
           flow: '主题演变', network: '关键词共现', cloud: '主题词云' },
-    en: { bubble: 'Bubbles', sim: 'Similarity', cluster: 'Cluster', docmap: 'Documents',
+    en: { bubble: 'Bubbles', sim: 'Similarity', cluster: 'Dendrogram', docmap: 'Documents',
           flow: 'Evolution', network: 'Co-occurrence', cloud: 'Word cloud' }
   };
 

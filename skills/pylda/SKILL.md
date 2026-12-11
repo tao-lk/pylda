@@ -117,5 +117,5 @@ print(flow["born"], flow["died"])
 - `prepare`的`R`是主题排序的邻域数，默认30，语料少于200篇时可以调小
 - 文档分布默认最多画4000篇，超出随机抽样，抽样数写在图注里
 - 相似度矩阵同时给两套数：`similarity.dist`是JS距离，越小越近，聚类与气泡图降维用它；`similarity.sim`是`1`减JS散度，越大越像，对角恒为`1`，热力图读它。别把两者混用，也别再按本图最大距离做归一化，那会让极差很小的多主题全部挤到`0`附近
-- 导出PNG的文件名取当前页签标题，主题聚类就存成`主题聚类.png`；词云单独按主题出图，命名`topic_<N>_wordcloud.png`
+- 导出PNG的文件名取当前页签标题，层次聚类图就存成`层次聚类图.png`；词云单独按主题出图，命名`topic_<N>_wordcloud.png`
 - import时会把本skill同步到`~/.agents/skills/pylda`，设环境变量`PYLDA_NO_SKILL=1`可关闭
