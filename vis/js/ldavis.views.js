@@ -188,8 +188,8 @@
       ctx.fillText(hh.toFixed(2), b.x - 10, py(hh));
     }
 
-    ctx.strokeStyle = ink(v, 0.55);
-    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = ink(v, 0.78);
+    ctx.lineWidth = 3.2;
     ctx.lineJoin = 'round';
     for (var s = 0; s < segs.length; s++) {
       var q = segs[s];
@@ -204,15 +204,15 @@
     for (var i = 0; i < n; i++) {
       var cx = px((i + 0.5) / n);
       var top = py(0);
-      ctx.strokeStyle = ink(v, 0.45);
-      ctx.lineWidth = 1.2;
+      ctx.strokeStyle = ink(v, 0.6);
+      ctx.lineWidth = 2.3;
       ctx.beginPath();
       ctx.moveTo(cx, top);
       ctx.lineTo(cx, top + 8);
       ctx.stroke();
       ctx.fillStyle = v.palette[leaves[i] % v.palette.length];
       ctx.beginPath();
-      ctx.arc(cx, top + 13, 4.5, 0, Math.PI * 2);
+      ctx.arc(cx, top + 13, 5.8, 0, Math.PI * 2);
       ctx.fill();
       ctx.font = v.fnt('600', 11);
       ctx.fillStyle = v.S.labelInk;
