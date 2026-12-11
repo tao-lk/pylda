@@ -10,6 +10,7 @@
 
 - [能做什么](#能做什么)
 - [安装](#安装)
+  - [两代numpy的wheel分工](#两代numpy的wheel分工)
 - [快速开始](#快速开始)
 - [携带范围](#携带范围)
 - [与gensim的差异](#与gensim的差异)
@@ -37,6 +38,7 @@
 - [已知限制](#已知限制)
 - [不包含](#不包含)
 - [许可](#许可)
+- [发布](#发布)
 
 ## 能做什么
 
@@ -52,14 +54,47 @@
 
 支持Python 3.8到3.12，`python_requires`声明`>=3.8`，classifiers逐个小版本标了。
 
-两个Cython扩展必须编译，否则`matutils`在导入时按上游逻辑抛`NO_CYTHON`。
+预编译包直接装：
 
 ```bash
-python setup_pylda.py build_ext --inplace
-python setup_pylda.py install
+pip install pylda
+pip install "pylda[vis]"                                  # 出图另需 pandas、scikit-learn、numba 等
+uv add pylda                                              # uv 读同一个 index
+conda install -c conda-forge pylda                        # 走 conda-forge 频道
 ```
 
-`setup_pylda.py`按本机numpy主版本挑源文件，一个源码树同时兼容两代numpy：
+国内网络换源，腾讯云实测最快，阿里云备用：
+
+```bash
+pip install "pylda[vis]" -i https://mirrors.cloud.tencent.com/pypi/simple
+pip install "pylda[vis]" -i https://mirrors.aliyun.com/pypi/simple
+pip config set global.index-url https://mirrors.cloud.tencent.com/pypi/simple   # 长期换源
+```
+
+两个Cython扩展必须编译，否则`matutils`在导入时按上游逻辑抛`NO_CYTHON`。源码安装：
+
+```bash
+pip install --no-build-isolation .
+```
+
+Windows上这条命令要MSVC Build Tools，并且先把`cl.exe`所在环境注入当前进程，`scripts/build_wheel.ps1`里有可直接复用的写法。
+
+### 两代numpy的wheel分工
+
+扩展与numpy的ABI单向硬绑定，numpy 1.x编出来的扩展在numpy 2.x下导入直接报`numpy.core.multiarray failed to import`，反过来同样不行，所以一个wheel只能服务一代numpy。
+
+| Python | 预编译wheel用 | 运行期要求 | 原因 |
+| --- | --- | --- | --- |
+| 3.8 | numpy 1.24 | numpy 1.x | numpy 2不支持3.8，天然只有1.x |
+| 3.9到3.12 | numpy 2.x | numpy 2.x | numpy 2编译的扩展只能在2.x上跑 |
+
+`install_requires`按解释器打了环境标记，3.9以上装包时numpy会被抬到2.x。必须留在numpy 1.x的，绕开依赖解析从源码现编：
+
+```bash
+pip install pylda --no-deps --no-build-isolation
+```
+
+`--no-deps`连scipy与smart_open的检查一起跳过，装前自己确认这两项在。源码树本身兼容两代numpy：
 
 | 本机numpy | 编译源 | 要不要Cython |
 | --- | --- | --- |
@@ -70,20 +105,14 @@ python setup_pylda.py install
 
 这份`_np1.c`由Cython 3.1.6生成，文件头限定`Python 3.8+`，所以3.8也能编。Cython 3.3起生成物的下限抬到3.9，拿新Cython重生成会把3.8挡住，要重生成就挑3.1.x。
 
-Windows上编译要MSVC Build Tools，`python setup_pylda.py build_ext --inplace`前先在Developer Command Prompt里跑，或者让`cl.exe`进PATH。`setuptools`自己认不出新版本VS时会报`Microsoft Visual C++ 14.0 or greater is required`，此时设`DISTUTILS_USE_SDK=1`与`MSSdk=1`让它直接用已配好的环境。MinGW也能编，但`--compiler=mingw32`在3.9上会因MSVC版本号识别失败抛`Unknown MS Compiler version 1929`，要编就绕开setuptools直接调gcc。
+Windows上编译要MSVC Build Tools，并且`cl.exe`要在PATH最前，`scripts/build_wheel.ps1`把这一步写成了脚本：调`vcvarsall.bat x64`后把`set`的输出注入当前进程，再把`VCToolsInstallDir\bin\Hostx64\x64`提到PATH前，设`DISTUTILS_USE_SDK=1`与`MSSdk=1`。`setuptools`自己认不出新版本VS时会报`Microsoft Visual C++ 14.0 or greater is required`，缺的正是这套环境。MinGW也能编，但`--compiler=mingw32`在3.9上会因MSVC版本号识别失败抛`Unknown MS Compiler version 1929`，要编就绕开setuptools直接调gcc。
 
-依赖分两层。核心只要`numpy>=1.18.5`、`scipy>=1.7.0`、`smart_open>=1.8.1`，分布式模式另需`Pyro4`。`smart_open`是硬依赖，`pylda/utils.py`在模块顶层就`from smart_open import open`，缺它连`import pylda`都过不去。
+依赖分两层。核心是`numpy`、`scipy>=1.7.0`、`smart_open>=1.8.1`，numpy的版本下界按解释器分：3.8用`>=1.18.5,<2`，3.9以上用`>=2.0`，与wheel的编译方式对应。分布式模式另需`Pyro4`。`smart_open`是硬依赖，`pylda/utils.py`在模块顶层就`from smart_open import open`，缺它连`import pylda`都过不去。
 
-出七页签另需`pandas`、`scikit-learn`、`jinja2`、`numba`、`pynndescent`，走`pylda.vis.gensim_models`还要`funcy`。补充视图用包内自带的`pylda.umap`，不额外装umap-learn，但它底下仍然要`numba`与`pynndescent`：
-
-```bash
-pip install "pylda[vis]" -i https://pypi.tuna.tsinghua.edu.cn/simple
-```
-
-国内网络下装核心依赖：
+出七页签另需`pandas`、`scikit-learn`、`jinja2`、`numba`、`pynndescent`、`tqdm`、`threadpoolctl`，走`pylda.vis.gensim_models`还要`funcy`。补充视图用包内自带的`pylda.umap`，不额外装umap-learn，但它底下仍然要`numba`与`pynndescent`：
 
 ```bash
-pip install numpy scipy smart_open -i https://pypi.tuna.tsinghua.edu.cn/simple
+pip install "pylda[vis]" -i https://mirrors.cloud.tencent.com/pypi/simple
 ```
 
 实测矩阵，同一份400篇语料、K=5、passes=2、`random_state=42`，五套解释器各编一次扩展：
@@ -463,6 +492,10 @@ pyLDAvis的`_find_relevance`用joblib给每个lambda分片起进程，101个分�
 python -m pytest pylda/test -q
 ```
 
+本机3.12加numpy 1.26的实测结果是60 passed、14 skipped。跳过分两类：一类是上游带的多核与平台条件用例，另一类是9个加载gensim历史模型的对照用例，`test_data`里的`.state`与`ensemblelda`参考模型是gensim序列化的，pickle里带gensim命名空间，本包没有gensim时反序列化不了。装一份可用的gensim后再跑，这批会自动恢复执行。
+
+`pyproject.toml`里的`testpaths`只收`pylda/test`，`pylda/umap/tests`原样来自umap-learn，写的是`import umap`，默认不进入收集范围。
+
 可视化的版式回归靠三组脚本：`check_caps.py`证明图注不越界不压图，`check_export_no_caption.py`证明导出图底部干净，`check_views.py`留下七个页签的截图供人眼复核。多K回归用`make_vis_ks.py 3 5 8 12 20`，一份5942篇的语料现场训练五档模型，再跑上面三组脚本，七页签乘五档全部通过。
 
 ## 踩过的坑
@@ -494,4 +527,16 @@ word2vec、fasttext、doc2vec、hdp、lsi、nmf、tfidf、bm25、atmodel、phras
 
 ## 许可
 
-LGPL-2.1-only，继承自gensim。各文件保留上游版权声明与许可证头。
+LGPL-2.1-only，继承自gensim。各派生文件保留上游版权声明与许可证头，并按LGPL-2.1第5条加了修改说明。全文见仓库根的`COPYING`与`LICENSE`。
+
+对使用者的实际含义：
+
+- 作为库调用没有限制，闭源商用、SaaS、内部系统都可以直接用，不必公开自己的代码
+- 分发本包本身或修改过的本包，需要以LGPL-2.1继续分发并提供对应源码
+- 以静态链接或整体打包方式并入自己的程序时，要保证用户仍能替换本包部分的实现
+
+派生的pyLDAvis、umap-learn、d3为BSD-3-Clause，与LGPL兼容，合并后整体按LGPL-2.1分发。各组件来源、许可证与改动范围的完整清单见仓库根的`THIRD_PARTY_NOTICES.md`。
+
+## 发布
+
+构建与自检、TestPyPI、PyPI正式发布、国内镜像同步、uv与conda两种分发、GitHub Actions三份workflow、两代wheel的分工与常见上传报错，见仓库根的`docs/PUBLISHING.md`。构建脚本在`scripts/build_wheel.ps1`。

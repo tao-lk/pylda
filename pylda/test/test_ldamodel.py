@@ -3,6 +3,8 @@
 #
 # Copyright (C) 2010 Radim Rehurek <radimrehurek@seznam.cz>
 # Licensed under the GNU LGPL v2.1 - https://www.gnu.org/licenses/old-licenses/lgpl-2.1.en.html
+# Modified by the pylda project, 2026-12: package renamed from gensim to pylda,
+# LDA-only subset kept, behaviour changes listed in pylda/README.md.
 
 """
 Automated tests for checking transformation algorithms (the models package).
@@ -13,6 +15,22 @@ import logging
 import numbers
 import os
 import unittest
+
+def _legacy_pickle_ok():
+    """历史 .state 与 ensemblelda 参考模型是 gensim 序列化的，pickle 里带 gensim 命名空间。
+
+    本包没有 gensim 时反序列化直接失败，仓库里留着一份未编译的 gensim 源码副本时
+    又会抛 NO_CYTHON，两种情况都只能跳过这些对照用例。
+    """
+    try:
+        from gensim.corpora import _mmreader  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+LEGACY_PICKLE_OK = _legacy_pickle_ok()
+LEGACY_PICKLE_SKIP_REASON = "需要可用的 gensim 才能反序列化上游历史模型"
 import copy
 
 import numpy as np
@@ -416,6 +434,7 @@ class TestLdaModel(unittest.TestCase, basetmtests.TestBaseTopicModel):
         tstvec = []
         self.assertTrue(np.allclose(model[tstvec], model2[tstvec]))  # try projecting an empty vector
 
+    @unittest.skipUnless(LEGACY_PICKLE_OK, LEGACY_PICKLE_SKIP_REASON)
     def test_model_compatibility_with_python_versions(self):
         fname_model_2_7 = datapath('ldamodel_python_2_7')
         model_2_7 = self.class_.load(fname_model_2_7)
@@ -475,6 +494,7 @@ class TestLdaModel(unittest.TestCase, basetmtests.TestBaseTopicModel):
         # test loading the large model arrays with mmap
         self.assertRaises(IOError, self.class_.load, fname, mmap='r')
 
+    @unittest.skipUnless(LEGACY_PICKLE_OK, LEGACY_PICKLE_SKIP_REASON)
     def test_random_state_backward_compatibility(self):
         # load a model saved using a pre-0.13.2 version of Gensim
         pre_0_13_2_fname = datapath('pre_0_13_2_model')
@@ -499,6 +519,7 @@ class TestLdaModel(unittest.TestCase, basetmtests.TestBaseTopicModel):
             self.assertTrue(isinstance(i[0], int))
             self.assertTrue(isinstance(i[1], str))
 
+    @unittest.skipUnless(LEGACY_PICKLE_OK, LEGACY_PICKLE_SKIP_REASON)
     def test_dtype_backward_compatibility(self):
         lda_3_0_1_fname = datapath('lda_3_0_1_model')
         test_doc = [(0, 1), (1, 1), (2, 1)]

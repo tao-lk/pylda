@@ -1,36 +1,26 @@
-recursive-include gensim/test/test_data *
-include README.md
-include CHANGELOG.md
 include COPYING
+include LICENSE
+include THIRD_PARTY_NOTICES.md
+include CHANGELOG.md
+include pylda/README.md
 
-include gensim/models/voidptr.h
-include gensim/models/stdint_wrapper.h
-include gensim/models/fast_line_sentence.h
+# 发布手册与构建脚本，从 PyPI 下 sdist 的人也能看到完整发布流程
+include docs/PUBLISHING.md
+include scripts/build_wheel.ps1
 
-include gensim/models/word2vec_inner.c
-include gensim/models/word2vec_inner.pyx
-include gensim/models/word2vec_inner.pxd
-include gensim/models/word2vec_corpusfile.cpp
-include gensim/models/word2vec_corpusfile.pyx
-include gensim/models/word2vec_corpusfile.pxd
+# 两代 numpy 各一份预生成的 C，sdist 必须带上，否则没装 Cython 的机器构建不了
+include pylda/_matutils_np1.c
+include pylda/corpora/_mmreader_np1.c
 
-include gensim/models/doc2vec_inner.cpp
-include gensim/models/doc2vec_inner.pyx
-include gensim/models/doc2vec_inner.pxd
-include gensim/models/doc2vec_corpusfile.cpp
-include gensim/models/doc2vec_corpusfile.pyx
+# Cython 源，numpy 2 环境从这些现场生成 C
+recursive-include pylda *.pyx *.pxd
 
-include gensim/models/fasttext_inner.c
-include gensim/models/fasttext_inner.pyx
-include gensim/models/fasttext_inner.pxd
-include gensim/models/fasttext_corpusfile.cpp
-include gensim/models/fasttext_corpusfile.pyx
+# 查看器前端源码，urls.py 按 __path__/js 读，缺了页面就是空白
+recursive-include pylda/vis/js *.js *.css
 
-include gensim/corpora/_mmreader.c
-include gensim/corpora/_mmreader.pyx
-include gensim/_matutils.c
-include gensim/_matutils.pyx
+# 测试数据
+recursive-include pylda/test/test_data *
 
-include gensim/models/nmf_pgd.c
-include gensim/models/nmf_pgd.pyx
-
+exclude pylda/_matutils.c
+exclude pylda/corpora/_mmreader.c
+global-exclude *.py[cod] *.so *.pyd

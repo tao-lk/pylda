@@ -75,25 +75,48 @@ setup(
         'pylda.test': ['test_data/*', 'test_data/DTM/*', 'test_data/ensemblelda/*'],
     },
 
+    # TODO 换成实际仓库地址与维护者邮箱，PyPI 详情页会显示这两项
+    url='https://github.com/your-name/pylda',
+    project_urls={
+        'Source': 'https://github.com/your-name/pylda',
+        'Issues': 'https://github.com/your-name/pylda/issues',
+        'Changelog': 'https://github.com/your-name/pylda/blob/master/CHANGELOG.md',
+    },
+    author='pylda contributors',
+    keywords='lda topic model gensim pyLDAvis visualization',
+
     license='LGPL-2.1-only',
+    license_files=['COPYING', 'THIRD_PARTY_NOTICES.md'],
     zip_safe=False,
     python_requires='>=3.8',
-    install_requires=['numpy>=1.18.5', 'scipy>=1.7.0', 'smart_open>=1.8.1'],
+    # 扩展与 numpy 的 ABI 单向绑定，预编译 wheel 只能服务一代 numpy：
+    # 3.8 永远只有 numpy 1.x，3.9 起的 wheel 一律用 numpy 2 编译，因此运行期也要求 2.x。
+    # 3.9 以上坚持 numpy 1.x 的用户需从源码装并加 --no-build-isolation，见 docs/PUBLISHING.md
+    install_requires=[
+        'numpy>=1.18.5,<2; python_version<"3.9"',
+        'numpy>=2.0; python_version>="3.9"',
+        'scipy>=1.7.0',
+        'smart_open>=1.8.1',
+    ],
     extras_require={
         'distributed': ['Pyro4>=4.27'],
-        'vis': ['pandas>=1.0.0', 'scikit-learn>=0.24.0', 'jinja2>=2.11.0', 'numba>=0.51.2', 'pynndescent>=0.5.0', 'funcy>=1.5'],
+        'vis': ['pandas>=1.0.0', 'scikit-learn>=0.24.0', 'jinja2>=2.11.0', 'numba>=0.51.2', 'pynndescent>=0.5.0', 'funcy>=1.5', 'tqdm>=4.30', 'threadpoolctl>=3.1'],
     },
     classifiers=[
         'Development Status :: 3 - Alpha',
         'Intended Audience :: Science/Research',
-        'License :: OSI Approved :: GNU Lesser General Public License v2 or later (LGPLv2+)',
+        'License :: OSI Approved :: GNU Lesser General Public License v2 (LGPLv2)',
+        'Operating System :: OS Independent',
         'Programming Language :: Python :: 3',
         'Programming Language :: Python :: 3.8',
         'Programming Language :: Python :: 3.9',
         'Programming Language :: Python :: 3.10',
         'Programming Language :: Python :: 3.11',
         'Programming Language :: Python :: 3.12',
-        'Topic :: Scientific/Engineering',
+        'Programming Language :: Python :: Implementation :: CPython',
+        'Topic :: Scientific/Engineering :: Artificial Intelligence',
+        'Topic :: Scientific/Engineering :: Information Analysis',
+        'Topic :: Scientific/Engineering :: Visualization',
     ],
 )
 

@@ -6,7 +6,12 @@ from numba import types
 from numba.core import cgutils
 from numba.extending import intrinsic
 from threadpoolctl import ThreadpoolController
-from tqdm.auto import tqdm
+
+try:
+    from tqdm.auto import tqdm
+except ImportError:  # tqdm 只用来画进度条，缺了不该挡住布局计算
+    def tqdm(iterable=None, *args, **kwargs):
+        return iterable
 
 from . import distances as dist
 from .utils import (

@@ -1,3 +1,10 @@
+# -*- coding: utf-8 -*-
+#
+# Copyright (C) 2009-now Radim Rehurek <radimrehurek@seznam.cz>
+# Licensed under the GNU LGPL v2.1 - https://www.gnu.org/licenses/old-licenses/lgpl-2.1.en.html
+# Modified by the pylda project, 2026-12: package renamed from gensim to pylda,
+# LDA-only subset kept, behaviour changes listed in pylda/README.md.
+
 """
 检查 pylda 的公开接口与 gensim 完全一致，并且 pylda 自身不依赖 gensim。
 
@@ -40,7 +47,9 @@ MODULES = [
 try:
     import gensim  # noqa:F401
     HAVE_GENSIM = True
-except ImportError:
+except Exception:
+    # 不止 ImportError：仓库里若留着一份未编译的 gensim 源码副本，
+    # 导入会抛 RuntimeError(NO_CYTHON)，同样视为上游不可用
     HAVE_GENSIM = False
 
 # 名字里带包名的别名是唯一需要映射的差异，属于包名本身

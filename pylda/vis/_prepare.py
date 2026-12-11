@@ -88,6 +88,9 @@ def _pcoa(pair_dists, n_components=2):
     H = np.eye(n) - np.ones((n, n)) / n
     B = - H.dot(pair_dists ** 2).dot(H) / 2
     eigvals, eigvecs = np.linalg.eig(B)
+    # B 由对称矩阵构成，理论特征值全是实数；numpy 只要碰到微小虚部就整块返回 complex，
+    # 一路传到 JSON 编码时抛 complex128 not serializable，这里直接取实部，数值与上游一致
+    eigvals, eigvecs = eigvals.real, eigvecs.real
 
     # Take first n_components of eigenvalues and eigenvectors
     # sorted in decreasing order
