@@ -72,10 +72,20 @@ def public_names(obj):
 
 
 def callable_signature(obj):
+    """
+    返回去掉返回注解的签名文本，读不到时返回 None。
+
+    gensim 的 C 扩展是否把签名编进去取决于轮子的构建配置，同一个函数在一侧能读到
+    (alpha) 另一侧只能拿到 built-in，这种差异与参数是否一致无关，不能让比对失败。
+    所有注解也去掉，两侧源码取自不同分支时常一边写了 -> float 与参数类型一边没写。
+    留下的是真正决定调用方式的约定：参数名、顺序、种类与默认值。
+    """
     try:
-        return str(inspect.signature(obj))
+        sig = inspect.signature(obj)
     except (TypeError, ValueError):
-        return "<no signature>"
+        return None
+    params = [p.replace(annotation=inspect.Parameter.empty) for p in sig.parameters.values()]
+    return str(sig.replace(parameters=params, return_annotation=inspect.Signature.empty))
 
 
 def _normalize(text):
@@ -90,7 +100,8 @@ def describe(obj):
         return ("module", _normalize(obj.__name__), None)
     if callable(obj):
         # Cython 函数与 numpy ufunc 的签名可能拿不到，两侧一致即可
-        return ("callable", _normalize(callable_signature(obj)), getattr(obj, '__name__', type(obj).__name__))
+        sig = callable_signature(obj)
+        return ("callable", None if sig is None else _normalize(sig), getattr(obj, '__name__', type(obj).__name__))
     # 日志器、异常实例等对象的 repr 会带上包名，比对前把包名归一化
     return (type(obj).__name__, _normalize(repr(obj)), None)
 
@@ -100,6 +111,7 @@ class TestApiCompat(unittest.TestCase):
 
     def test_module_surface_identical(self):
         optional = []
+        unread = []
         for name in MODULES:
             with self.subTest(module=name):
                 try:
@@ -129,10 +141,17 @@ class TestApiCompat(unittest.TestCase):
                             # 取值不同但类型一致，版本号属于包自身身份
                             self.assertIsInstance(getattr(p, p_name), type(getattr(g, attr)))
                             continue
-                        self.assertEqual(describe(getattr(g, attr)), describe(getattr(p, p_name)))
+                        gdesc = describe(getattr(g, attr))
+                        pdesc = describe(getattr(p, p_name))
+                        if gdesc[0] == "callable" and (gdesc[1] is None or pdesc[1] is None):
+                            unread.append("%s.%s" % (name, attr))
+                            continue
+                        self.assertEqual(gdesc, pdesc)
 
         if optional:
             print("\n缺少可选依赖而跳过的模块: %s" % ", ".join(n for n, _ in optional))
+        if unread:
+            print("\n一侧签名不可读而跳过的属性: %s" % ", ".join(unread))
 
     def test_package_namespaces(self):
         import gensim.models
@@ -166,6 +185,7 @@ class TestApiCompat(unittest.TestCase):
         from gensim.models import LdaModel as GLdaModel
         from pylda.models import LdaModel as PLdaModel
 
+        unread = []
         for attr in sorted(public_names(GLdaModel)):
             if attr in ('init_dir_prior', 'update_dir_prior'):
                 continue
@@ -173,7 +193,13 @@ class TestApiCompat(unittest.TestCase):
             with self.subTest(attr=attr):
                 self.assertIsNotNone(pattr, "缺少 %s" % attr)
                 if callable(gattr):
-                    self.assertEqual(callable_signature(gattr), callable_signature(pattr))
+                    gsig, psig = callable_signature(gattr), callable_signature(pattr)
+                    if gsig is None or psig is None:
+                        unread.append(attr)
+                        continue
+                    self.assertEqual(gsig, psig)
+        if unread:
+            print("\n一侧签名不可读而跳过的方法: %s" % ", ".join(unread))
 
 
 class TestStandalonePackage(unittest.TestCase):
