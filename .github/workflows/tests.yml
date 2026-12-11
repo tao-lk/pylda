@@ -38,7 +38,7 @@ jobs:
 
       - name: 准备依赖
         run: |
-          python -m pip install --upgrade pip
+          python -m pip install --upgrade pip setuptools wheel
           python -m pip install "numpy==${{ matrix.numpy }}" "scipy>=1.7.0" "smart_open>=1.8.1" pytest
 
       - name: 装 Cython，只有 numpy 2 分支需要现场生成 C
