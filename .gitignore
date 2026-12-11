@@ -104,3 +104,8 @@ pylda/corpora/_mmreader.c
 
 bench_out/
 bench_scan.log
+
+# Python 缓存
+__pycache__/
+*.nb[ci]
+*.egg-info/

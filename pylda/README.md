@@ -50,6 +50,8 @@
 
 ## 安装
 
+支持Python 3.8到3.12，`python_requires`声明`>=3.8`，classifiers逐个小版本标了。
+
 两个Cython扩展必须编译，否则`matutils`在导入时按上游逻辑抛`NO_CYTHON`。
 
 ```bash
@@ -57,13 +59,42 @@ python setup_pylda.py build_ext --inplace
 python setup_pylda.py install
 ```
 
-依赖`numpy>=1.18.5`、`scipy>=1.7.0`、`smart_open>=1.8.1`，分布式模式另需`Pyro4`。元数据声明`python_requires >= 3.9`。可视化的补充视图用包内自带的`pylda.umap`，不额外装umap-learn。
+`setup_pylda.py`按本机numpy主版本挑源文件，一个源码树同时兼容两代numpy：
 
-国内网络下装依赖：
+| 本机numpy | 编译源 | 要不要Cython |
+| --- | --- | --- |
+| 2.x | `pylda/_matutils.pyx`、`pylda/corpora/_mmreader.pyx` | 要，构建时现场生成C |
+| 1.x | `pylda/_matutils_np1.c`、`pylda/corpora/_mmreader_np1.c` | 不要，随包的分支直接编 |
+
+原因是Cython在numpy 2下生成的C会直接调`PyDataType_ELSIZE`这类numpy 2才有的接口，numpy 1.x的头文件里没有，硬编会报一串隐式声明。包里另备一份按numpy 1.x生成的C，3.8、3.10、3.12这类装不到numpy 2的环境走这条分支，不必再装Cython。
+
+Windows上编译要MSVC Build Tools，`python setup_pylda.py build_ext --inplace`前先在Developer Command Prompt里跑，或者让`cl.exe`进PATH。`setuptools`自己认不出新版本VS时会报`Microsoft Visual C++ 14.0 or greater is required`，此时设`DISTUTILS_USE_SDK=1`与`MSSdk=1`让它直接用已配好的环境。MinGW也能编，但`--compiler=mingw32`在3.9上会因MSVC版本号识别失败抛`Unknown MS Compiler version 1929`，要编就绕开setuptools直接调gcc。
+
+依赖分两层。核心只要`numpy>=1.18.5`、`scipy>=1.7.0`、`smart_open>=1.8.1`，分布式模式另需`Pyro4`。`smart_open`是硬依赖，`pylda/utils.py`在模块顶层就`from smart_open import open`，缺它连`import pylda`都过不去。
+
+出七页签另需`pandas`、`scikit-learn`、`jinja2`、`numba`、`pynndescent`，走`pylda.vis.gensim_models`还要`funcy`。补充视图用包内自带的`pylda.umap`，不额外装umap-learn，但它底下仍然要`numba`与`pynndescent`：
+
+```bash
+pip install "pylda[vis]" -i https://pypi.tuna.tsinghua.edu.cn/simple
+```
+
+国内网络下装核心依赖：
 
 ```bash
 pip install numpy scipy smart_open -i https://pypi.tuna.tsinghua.edu.cn/simple
 ```
+
+实测矩阵，同一份400篇语料、K=5、passes=2、`random_state=42`，五套解释器各编一次扩展：
+
+| 解释器 | numpy | 训练 | c_v | 多核 | 七页签 |
+| --- | --- | --- | --- | --- | --- |
+| 3.8.10 | 1.24.4 | 通过 | 0.353996 | 通过 | 通过 |
+| 3.9.13 | 2.0.2 | 通过 | 0.353996 | 通过 | 通过 |
+| 3.10.11 | 1.26.4 | 通过 | 0.353996 | 通过 | 通过 |
+| 3.11.9 | 2.2.6 | 通过 | 0.353996 | 通过 | 通过 |
+| 3.12.3 | 1.26.0 | 通过 | 0.353996 | 通过 | 通过 |
+
+c_v在numpy 1.24、1.26、2.0、2.2四代下逐位一致，跨版本没有数值漂移。七页签首次调用要等numba编译，约80到100秒，之后同一进程内不再等。
 
 ## 快速开始
 
