@@ -2,13 +2,13 @@
 
 从本地构建到 GitHub、PyPI、国内镜像与 conda 的完整流程。命令按 Windows 写，Linux 与 macOS 只差激活虚拟环境那句。
 
-## 一、发布前必须改的三处
+## 一、发布前必须确认的三处
 
-1. `setup_pylda.py` 里的 `url`、`project_urls` 现在还是 `your-name` 占位，换成真实仓库地址
-2. 同一处的 `author` 与 `author_email` 换成维护者信息，PyPI 详情页会显示
+1. `setup_pylda.py` 里的 `url`、`project_urls` 指向 `https://github.com/tao-lk/pylda`，换仓库时同步改这里
+2. 同一处的 `author` 是 `tao-lk`，`author_email` 是 `15682528829@163.com`，这两项会公开显示在 PyPI 详情页
 3. `version` 每次发版必须递增，PyPI 不允许覆盖已发布的同一个版本号，只能造新版本
 
-版本号建议先走 `0.0.x` 一段，接口稳定后再进 `0.1.0`。
+版本号建议先走 `0.0.x` 一段，接口稳定后再进 `0.1.0`。`CHANGELOG.md` 的分支链接写的是 `main`，本地分支也要用 `main`，否则详情页的 Changelog 链接会 404。
 
 ## 二、本地构建与自检
 
@@ -162,15 +162,15 @@ test:
 ```powershell
 conda install -n base conda-build anaconda-client
 conda build conda-recipe
-anaconda upload -u your-name D:\conda-bld\win-64\pylda-0.0.1-*.tar.bz2
+anaconda upload -u tao-lk D:\conda-bld\win-64\pylda-0.0.1-*.tar.bz2
 ```
 
-用户侧 `conda install -c your-name pylda`。Anaconda.org 免费账号就能建 channel。
+用户侧 `conda install -c tao-lk pylda`。Anaconda.org 免费账号就能建 channel。
 
 ## 八、GitHub 建仓与首推
 
 ```powershell
-git remote add origin https://github.com/your-name/pylda.git
+git remote add origin https://github.com/tao-lk/pylda.git
 git branch -M main
 git push -u origin main
 ```
