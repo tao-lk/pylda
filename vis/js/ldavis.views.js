@@ -670,33 +670,38 @@
                      'Nothing left after filtering; lower the minimum count or switch the view'), 20, 24);
       return;
     }
+    var dens = sub.density != null ? sub.density.toFixed(2) : '0.00';
+    var crossN = 0;
+    for (var ci = 0; ci < edges.length; ci++) {
+      if (edges[ci][4]) { crossN += 1; }
+    }
     var cap = sel === 'g'
-      ? capBox(v, L(v, '按主题排他度取 ' + nodes.length + ' 词，只画跨主题的 ' + edges.length
-                     + ' 条边，线宽是 NPMI，连线两端分属不同主题',
+      ? capBox(v, L(v, '按主题排他度取 ' + nodes.length + ' 词，' + edges.length
+                     + ' 条边，其中跨主题 ' + crossN + ' 条，密度 ' + dens + '，线宽是 NPMI',
                      'Top ' + nodes.length + ' terms by exclusivity, ' + edges.length
-                     + ' cross-topic edges; width is NPMI'), 40)
+                     + ' edges, ' + crossN + ' cross-topic, density ' + dens + '; width is NPMI'), 40)
       : capBox(v, L(v, '主题 ' + (tint + 1) + ' 的 ' + nodes.length + ' 个高概率词，'
-                     + edges.length + ' 条边，线宽是 NPMI，与词频高低无关',
+                     + edges.length + ' 条边，密度 ' + dens + '，线宽是 NPMI',
                      'Top ' + nodes.length + ' terms of topic ' + (tint + 1) + ', '
-                     + edges.length + ' edges; width is NPMI, independent of term frequency'), 40);
+                     + edges.length + ' edges, density ' + dens + '; width is NPMI'), 40);
     var b = box(v, 40, 36, 40, 14 + cap.h + 10);
     var k = Math.min(b.w, b.h) / 2 - 6;
     var cx = b.x + b.w / 2, cy = b.y + b.h / 2;
     var px = function (x) { return cx + x * k; };
     var py = function (y) { return cy + y * k; };
-    // 节点大小按当前口径的权重给：主题视图是主题内概率，桥接视图是语料词频
-    var wMax = 1;
+    // 节点大小读语料频次，和文献计量的共现图谱同一口径：越大越是热点词。
+    // 主题内概率只用于决定谁进这张网，不再改半径，否则同一批词换个视角就变大小
+    var maxF = 1;
     for (var i = 0; i < nodes.length; i++) {
-      var wi = nodes[i].w != null ? nodes[i].w : nodes[i].f;
-      wMax = Math.max(wMax, wi);
+      maxF = Math.max(maxF, nodes[i].f);
     }
     var rad = function (n) {
-      var q = (n.w != null ? n.w : n.f) / wMax;
-      return 4 + 13 * Math.sqrt(Math.max(q, 0));
+      return 5 + 16 * Math.sqrt(Math.max(n.f, 0) / maxF);
     };
-    var edgeColor = function (a) {
-      return tint >= 0 ? v.palette[tint % v.palette.length]
-                       : v.palette[a.k % v.palette.length];
+    // 主题档整网同色；全局档跨主题的边用深墨色，同主题的边压淡，桥接关系才跳出来
+    var edgeColor = function (a, cross) {
+      if (tint >= 0) { return v.palette[tint % v.palette.length]; }
+      return cross ? v.S.labelInk : v.palette[a.k % v.palette.length];
     };
 
     ctx.lineCap = 'round';
@@ -708,9 +713,19 @@
       // 否则一堆弱边里只要有一条满分边，其余全被压成几乎看不见；
       // 开方是为了拉开中段强度，0.3 在视觉上不能和 0.05 一样淡
       var wgt = Math.sqrt(Math.max(0, Math.min(1, ed[2])));
-      ctx.strokeStyle = edgeColor(A);
-      ctx.globalAlpha = 0.12 + 0.50 * wgt;
-      ctx.lineWidth = 0.6 + 5.0 * wgt;
+      var cross = ed[4] ? 1 : 0;
+      ctx.strokeStyle = edgeColor(A, cross);
+      if (tint >= 0) {
+        ctx.globalAlpha = 0.15 + 0.52 * wgt;
+        ctx.lineWidth = 0.7 + 5.0 * wgt;
+      } else if (cross) {
+        ctx.globalAlpha = 0.22 + 0.55 * wgt;
+        ctx.lineWidth = 0.8 + 5.5 * wgt;
+      } else {
+        // 全局档的同主题边只作背景，压淡以免盖住跨主题的桥
+        ctx.globalAlpha = 0.05 + 0.26 * wgt;
+        ctx.lineWidth = 0.5 + 3.5 * wgt;
+      }
       ctx.beginPath();
       ctx.moveTo(px(A.x), py(A.y));
       ctx.lineTo(px(B.x), py(B.y));
@@ -768,12 +783,15 @@
       }
     }
     for (var n3 = 0; n3 < nodes.length; n3++) {
-      // 主题视图整张网就属于一个主题，统一用该主题色；桥接视图按词的最强主题上色
+      // 主题视图整张网就属于一个主题，统一用该主题色；全局视图按词的最强主题上色
+      var nd3 = nodes[n3];
+      var lone3 = nd3.d === 0;
       ctx.fillStyle = tint >= 0 ? v.palette[tint % v.palette.length]
-                                : v.palette[nodes[n3].k % v.palette.length];
-      ctx.globalAlpha = 0.9;
+                                : v.palette[nd3.k % v.palette.length];
+      // 没连边的词淡一些、小一圈，读者先看网，再看边缘的散点
+      ctx.globalAlpha = lone3 ? 0.42 : 0.9;
       ctx.beginPath();
-      ctx.arc(px(nodes[n3].x), py(nodes[n3].y), rad(nodes[n3]), 0, Math.PI * 2);
+      ctx.arc(px(nd3.x), py(nd3.y), rad(nd3) * (lone3 ? 0.78 : 1), 0, Math.PI * 2);
       ctx.fill();
       ctx.globalAlpha = 1;
     }
@@ -1166,12 +1184,13 @@
       var nw = views && views.network;
       var nT = nw && nw.topics ? nw.topics.length : 0;
       var nG = nw && nw.global ? nw.global.nodes.length : 0;
-      return zh ? '共 ' + nT + ' 个主题子网，每网取该主题的高概率词；桥接档取排他度最高的 '
-                + nG + ' 词，只留跨主题的边。边权是文档级 NPMI：实际同现比独立假设多多少取对数，'
-                + '再除以 -log p(a,b) 归一，1 表示总一起出现，0 表示与随机无异。'
-                + '这样中频但强绑定的词也能显出来，不会被高频词淹没。'
-                : nT + ' topic subnets plus one bridge view. Edge weight is document-level NPMI, '
-                + 'independent of how often a term appears.';
+      return zh ? '共 ' + nT + ' 个主题子网，每网取该主题的高概率词；全局档取排他度最高的 '
+                + nG + ' 词，画出全部边，跨主题的加深，用来找桥接词。节点大小按语料频次，'
+                + '图注里的密度是实际边数除以可能边数，越低说明这个词网越松。'
+                + '边权是文档级 NPMI：实际同现比独立假设多多少取对数，再除以 -log p(a,b) 归一，'
+                + '1 表示总一起出现，0 表示与随机无异。中频但强绑定的词也能显出来，不会被高频词淹没。'
+                : nT + ' topic subnets plus one global view with cross-topic edges highlighted. '
+                + 'Node size follows corpus frequency; density is edges over possible edges.';
     }
     if (kind === 'cloud') {
       var terms = (views && views.cloud && views.cloud.terms) || 0;

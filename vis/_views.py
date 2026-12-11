@@ -424,35 +424,76 @@ def _network(topic_term_dists, vocab, term_frequency, corpus, top_terms, min_coo
     ok = df >= int(min_doc_freq)
     npmi = _npmi(np.where(ok, df, 0), np.where(ok[:, None] & ok[None, :], co, 0), seen)
     max_f = max([freq[i] for i in cand] + [1.0])
+    # 小语料里固定要 6 篇同现，边会全被砍光，图就散成一堆孤点。
+    # 这里按语料规模收紧门槛，大语料仍按调用方给的次数
+    eff_min = max(1, min(int(min_cooccur), int(round(seen * 0.05))))
 
-    def make(idx, weight_of, cross_only=False):
+    def make(idx, weight_of, cross_only=False, mark_cross=False, prune=False):
         idx = list(idx)
         if not idx:
-            return {"nodes": [], "edges": []}
+            return {"nodes": [], "edges": [], "density": 0.0}
         edges = []
         for a in range(len(idx)):
             for b in range(a + 1, len(idx)):
                 ia, ib = idx[a], idx[b]
-                if cross_only and arg[ia] == arg[ib]:
+                cross = int(arg[ia] != arg[ib])
+                if cross_only and not cross:
                     continue
                 c = int(co[slot[ia], slot[ib]])
                 w = float(npmi[slot[ia], slot[ib]])
                 # 只画正相关的边：负 NPMI 是互斥，画成连线读者会理解成一起出现
-                if c >= int(min_cooccur) and w >= float(npmi_min) and w > 0:
-                    edges.append([a, b, round(w, 3), c])
-        # 桥接视图只看桥梁，没连边的词留着就是一堆散点，还会把真正有边的词挤小
-        if cross_only and edges:
-            used = sorted({e[0] for e in edges} | {e[1] for e in edges})
-            remap = {old: n for n, old in enumerate(used)}
-            idx = [idx[i] for i in used]
-            edges = [[remap[e[0]], remap[e[1]], e[2], e[3]] for e in edges]
+                if c >= eff_min and w >= float(npmi_min) and w > 0:
+                    edges.append([a, b, round(w, 3), c, cross if mark_cross else 0])
+        # 全局档在短语料里常常是几十个孤点加几条边，散点把网挤到一隅。
+        # 有边词够多时只画它们，网才立得住；不够就保留全量，宁可散也不空
+        if prune and edges:
+            keep = sorted({e[0] for e in edges} | {e[1] for e in edges})
+            if len(keep) >= 5:
+                remap = {old: n for n, old in enumerate(keep)}
+                idx = [idx[i] for i in keep]
+                edges = [[remap[e[0]], remap[e[1]], e[2], e[3], e[4]] for e in edges]
+                # 只剩五六个词时整张图太单薄，按排他度补几个没边的词当背景，淡色画
+                if len(idx) < 12:
+                    have = set(idx)
+                    for alt in gidx:
+                        if len(idx) >= 12:
+                            break
+                        if alt not in have:
+                            idx.append(alt)
+                            have.add(alt)
         xy = _layout(len(idx), edges, random_state=random_state)
+        # 剩下没有边的词会被布局推到外围，留一大片空白把网挤到一角。
+        # 把孤点向有边部分的质心收 55%，仍在簇外，但不至于把画布撑散
+        deg = [0] * len(idx)
+        for e in edges:
+            deg[e[0]] += 1
+            deg[e[1]] += 1
+        linked = [n for n in range(len(idx)) if deg[n] > 0]
+        if xy and linked and len(linked) < len(idx):
+            mx = float(np.mean([xy[n][0] for n in linked]))
+            my = float(np.mean([xy[n][1] for n in linked]))
+            for n in range(len(idx)):
+                if deg[n] == 0:
+                    xy[n][0] = xy[n][0] * 0.45 + mx * 0.55
+                    xy[n][1] = xy[n][1] * 0.45 + my * 0.55
+        # 收拢后整幅图缩在中间，再铺一次把可用画布用满，节点才不会挤成一小撮
+        if xy:
+            arr = np.asarray(xy, dtype="float64")
+            lo = np.percentile(arr, 1, axis=0)
+            hi = np.percentile(arr, 99, axis=0)
+            span = np.where((hi - lo) > 1e-9, hi - lo, 1.0)
+            arr = np.clip((arr - lo) / span, 0.0, 1.0) * 1.9 - 0.95
+            xy = arr.tolist()
         nodes = [{"t": vocab[i], "f": int(freq[i]), "k": int(arg[i]),
                   "w": round(float(weight_of(i)), 4),
+                  "d": deg[n],
                   "x": xy[n][0] if xy else 0.0,
                   "y": xy[n][1] if xy else 0.0}
                  for n, i in enumerate(idx)]
-        return {"nodes": nodes, "edges": edges}
+        # 密度按无向图算，实际边数除以可能边数，和文献计量的 density 一个口径
+        possible = len(idx) * (len(idx) - 1) / 2.0
+        dens = round(len(edges) / possible, 3) if possible else 0.0
+        return {"nodes": nodes, "edges": edges, "density": dens}
 
     topics = []
     for t in range(k):
@@ -460,7 +501,8 @@ def _network(topic_term_dists, vocab, term_frequency, corpus, top_terms, min_coo
         sub = make(picks[t], lambda i, t=t, top=top: tt[t][i] / top)
         sub["k"] = t
         topics.append(sub)
-    glob = make(gidx, lambda i: freq[i] / max_f, cross_only=k > 1)
+    glob = make(gidx, lambda i: freq[i] / max_f, cross_only=False, mark_cross=True,
+                prune=True)
     return {"docs": int(seen), "metric": "npmi", "topics": topics, "global": glob,
             "nodes": glob["nodes"], "edges": glob["edges"]}
 
