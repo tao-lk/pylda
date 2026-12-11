@@ -58,8 +58,8 @@ class FlatBuildPy(build_py):
 
 
 setup(
-    name='pylda',
-    version='0.0.1',
+    name='pylda-topic',
+    version='0.0.2',
     description='Latent Dirichlet Allocation extracted from Gensim, drop-in for gensim.models.ldamodel',
     long_description=long_description,
     long_description_content_type='text/markdown',

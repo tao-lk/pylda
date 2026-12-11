@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/tao-lk/pylda"><img src="https://img.shields.io/badge/python-3.8%20%7C%203.9%20%7C%203.10%20%7C%203.11%20%7C%203.12-3776ab" alt="Python"></a>
   <a href="https://github.com/tao-lk/pylda/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-LGPL--2.1--only-4c1" alt="License"></a>
-  <a href="https://pypi.org/project/pylda/"><img src="https://img.shields.io/badge/pypi-0.0.1-0073b7" alt="PyPI"></a>
+  <a href="https://pypi.org/project/pylda-topic/"><img src="https://img.shields.io/pypi/v/pylda-topic?color=0073b7" alt="PyPI"></a>
 </p>
 
 除包名不同外，模块路径、类名、方法签名、参数默认值、属性、数值行为都与gensim一致，代码里把`gensim`换成`pylda`就能继续用。可视化部分单独成模块`pylda.vis`，`import pylda.vis`不会再去加载pyLDAvis。
@@ -71,20 +71,21 @@
 
 支持Python 3.8到3.12，`python_requires`声明`>=3.8`，classifiers逐个小版本标了。装完用`python -c "import pylda; print(pylda.__version__)"`确认版本，下面几种装法按环境挑一种。
 
+PyPI上的项目名是`pylda-topic`，导入名仍是`pylda`。`pylda`这个键名在PyPI被判与已有项目过于相似，注册不下来，包内代码与`import`语句不受影响。
+
 预编译包直接装：
 
 ```bash
-pip install pylda
-pip install "pylda[vis]"                                  # 出图另需 pandas、scikit-learn、numba 等
-uv add pylda                                              # uv 读同一个 index
-conda install -c conda-forge pylda                        # 走 conda-forge 频道
+pip install pylda-topic
+pip install "pylda-topic[vis]"                             # 出图另需 pandas、scikit-learn、numba 等
+uv add pylda-topic                                        # uv 读同一个 index
 ```
 
 国内网络换源，腾讯云实测最快，阿里云备用：
 
 ```bash
-pip install "pylda[vis]" -i https://mirrors.cloud.tencent.com/pypi/simple
-pip install "pylda[vis]" -i https://mirrors.aliyun.com/pypi/simple
+pip install "pylda-topic[vis]" -i https://mirrors.cloud.tencent.com/pypi/simple
+pip install "pylda-topic[vis]" -i https://mirrors.aliyun.com/pypi/simple
 pip config set global.index-url https://mirrors.cloud.tencent.com/pypi/simple   # 长期换源
 ```
 
@@ -108,7 +109,7 @@ Windows上这条命令要MSVC Build Tools，并且先把`cl.exe`所在环境注�
 `install_requires`按解释器打了环境标记，3.9以上装包时numpy会被抬到2.x。必须留在numpy 1.x的，绕开依赖解析从源码现编：
 
 ```bash
-pip install pylda --no-deps --no-build-isolation
+pip install pylda-topic --no-deps --no-build-isolation
 ```
 
 `--no-deps`连scipy与smart_open的检查一起跳过，装前自己确认这两项在。源码树本身兼容两代numpy：
@@ -129,7 +130,7 @@ Windows上编译要MSVC Build Tools，并且`cl.exe`要在PATH最前：调`vcvar
 出七页签另需`pandas`、`scikit-learn`、`jinja2`、`numba`、`pynndescent`、`tqdm`、`threadpoolctl`，走`pylda.vis.gensim_models`还要`funcy`。补充视图用包内自带的`pylda.umap`，不额外装umap-learn，但它底下仍然要`numba`与`pynndescent`：
 
 ```bash
-pip install "pylda[vis]" -i https://mirrors.cloud.tencent.com/pypi/simple
+pip install "pylda-topic[vis]" -i https://mirrors.cloud.tencent.com/pypi/simple
 ```
 
 实测矩阵，同一份400篇语料、K=5、passes=2、`random_state=42`，五套解释器各编一次扩展：
