@@ -1,0 +1,98 @@
+name: publish
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sdist:
+    name: sdist 与元数据检查
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 构建并检查
+        run: |
+          python -m pip install --upgrade pip build twine
+          python -m build --sdist
+          python -m twine check dist/*
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-sdist
+          path: dist/*
+
+  wheels-numpy1:
+    name: cp38 numpy 1.x
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-13]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pypa/cibuildwheel@v2.22
+        env:
+          CIBW_BUILD: "cp38-*"
+          CIBW_ARCHS_MACOS: "x86_64"
+          CIBW_BEFORE_BUILD: "pip install numpy==1.24.4"
+          CIBW_BUILD_FRONTEND: "build; args: --no-isolation"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-wheels-cp38-${{ matrix.os }}
+          path: ./wheelhouse/*.whl
+
+  wheels-numpy2:
+    name: ${{ matrix.python }} numpy 2.x
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-13, macos-14]
+        python: ["3.9", "3.10", "3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pypa/cibuildwheel@v2.22
+        env:
+          CIBW_BUILD: "cp${{ matrix.python }}-*"
+          CIBW_BEFORE_BUILD: "pip install numpy>=2.0 Cython>=3.1"
+          CIBW_BUILD_FRONTEND: "build; args: --no-isolation"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-wheels-${{ matrix.python }}-${{ matrix.os }}
+          path: ./wheelhouse/*.whl
+
+  publish:
+    name: 上传 PyPI
+    needs: [sdist, wheels-numpy1, wheels-numpy2]
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/pylda
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+
+      - name: 列一遍待上传文件
+        run: ls -l dist
+
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        # Trusted Publishing，仓库里不存 token：
+        # PyPI 项目的 Publishing 页面填仓库、workflow 文件名与 environment 名

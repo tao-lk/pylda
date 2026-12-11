@@ -1,0 +1,64 @@
+name: tests
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.8", "3.9", "3.10", "3.11", "3.12"]
+        include:
+          # 两代 numpy 的扩展互不通用，矩阵里按 Python 版本固定编译用的 numpy，
+          # 与发布 wheel 时的分工保持一致，见 docs/PUBLISHING.md
+          - python: "3.8"
+            numpy: "1.24.4"
+          - python: "3.9"
+            numpy: "2.0.2"
+            need_cython: true
+          - python: "3.10"
+            numpy: "1.26.4"
+          - python: "3.11"
+            numpy: "2.2.6"
+            need_cython: true
+          - python: "3.12"
+            numpy: "1.26.0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: 准备依赖
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "numpy==${{ matrix.numpy }}" "scipy>=1.7.0" "smart_open>=1.8.1" pytest
+
+      - name: 装 Cython，只有 numpy 2 分支需要现场生成 C
+        if: matrix.need_cython
+        run: python -m pip install "Cython>=3.1"
+
+      - name: 就地编译并安装
+        run: python -m pip install --no-build-isolation -e .
+
+      - name: 跑移植过来的 LDA 测试
+        run: python -m pytest pylda/test -q
+
+      - name: 冒烟测试，训练加一致性加语料往返
+        run: >
+          python -c "from pylda.corpora import Dictionary, MmCorpus;
+          from pylda.models import LdaModel, CoherenceModel;
+          import tempfile, os;
+          t=[['a','b','c'],['b','c','d'],['c','d','e'],['a','d','e']];
+          d=Dictionary(t); c=[d.doc2bow(x) for x in t];
+          m=LdaModel(c, num_topics=2, id2word=d, passes=3, random_state=42);
+          p=os.path.join(tempfile.mkdtemp(),'c.mm'); MmCorpus.serialize(p,c);
+          assert list(MmCorpus(p))==c;
+          print('c_v', CoherenceModel(model=m, texts=t, dictionary=d, coherence='c_v').get_coherence())"

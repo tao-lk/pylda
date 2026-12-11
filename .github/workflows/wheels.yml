@@ -1,0 +1,58 @@
+name: wheels
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  build-numpy1:
+    name: cp38 / numpy 1.x
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-13]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pypa/cibuildwheel@v2.22
+        env:
+          # 3.8 装不到 numpy 2，扩展改用随包的 np1 C，运行期也只会遇到 numpy 1.x
+          CIBW_BUILD: "cp38-*"
+          CIBW_ARCHS_MACOS: "x86_64"
+          CIBW_BEFORE_BUILD: "pip install numpy==1.24.4"
+          CIBW_BUILD_FRONTEND: "build; args: --no-isolation"
+          CIBW_TEST_REQUIRES: "pytest scipy smart_open"
+          CIBW_TEST_COMMAND: "python -c \"import pylda, pylda.models, pylda.corpora; print(pylda.__version__)\""
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-np1-${{ matrix.os }}
+          path: ./wheelhouse/*.whl
+
+  build-numpy2:
+    name: ${{ matrix.python }} / numpy 2.x
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-13, macos-14]
+        python: ["3.9", "3.10", "3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pypa/cibuildwheel@v2.22
+        env:
+          # 同一版本号下，cp39 起的 wheel 一律用 numpy 2 编译，元数据要求 numpy>=2；
+          # 想在 numpy 1.x 上跑只能从源码装，见 docs/PUBLISHING.md
+          CIBW_BUILD: "cp${{ matrix.python }}-*"
+          CIBW_BEFORE_BUILD: "pip install numpy>=2.0 Cython>=3.1"
+          CIBW_BUILD_FRONTEND: "build; args: --no-isolation"
+          CIBW_TEST_REQUIRES: "pytest scipy smart_open"
+          CIBW_TEST_COMMAND: "python -c \"import pylda, pylda.models; print(pylda.__version__)\""
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-np2-${{ matrix.python }}-${{ matrix.os }}
+          path: ./wheelhouse/*.whl
