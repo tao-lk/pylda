@@ -159,76 +159,108 @@
     drawCap(v, cap, ox, oy + size + 14);
   };
 
-  // 层次聚类树：叶子是主题，纵向是平均连接距离，越高说明两类主题越晚才并到一起
+  // 层次聚类树：叶子是主题，横向是平均连接距离，越靠右说明两类主题越晚才并到一起。
+  // 横排让每个主题独占一行，标签有整行宽度可用，不会像竖排那样把字挤在叶子上
   V.cluster = function (v) {
     var ctx = v.ctx;
     var cl = v.views.cluster || {};
     var segs = cl.segments || [];
     var leaves = cl.leaves || [];
     var n = leaves.length;
-    // 叶子标签落在图下方约 32 像素，页脚接在标签之后，两块都算进底部留白
-    var cap = capBox(v, L(v, '平均连接层次聚类，纵轴为归一化合并高度，横轴为聚类后的主题次序',
-                          'Average-linkage tree; vertical axis is normalised merge height'), 84);
-    var area = box(v, 84, 44, 40, 34 + 24 + cap.h + 10);
-    // 树铺满整块可用高度会拉得又细又长，取一半高度并居中
-    var b = { x: area.x, y: area.y + area.h * 0.25, w: area.w, h: area.h * 0.5 };
     if (!segs.length) {
       caption(v, L(v, '主题数不足两个，无法聚类', 'Need at least two topics to cluster'), 20, 24);
       return;
     }
 
-    var px = function (x) { return b.x + b.w * x; };
-    var py = function (h) { return b.y + b.h * (1 - h); };
+    // 主题之间的 JS 距离普遍在 0.9 上下，轴若从 0 起，全部并合点会挤在最右一寸，
+    // 起点改成向下取整到 0.05 的可见下界，并在页脚写明轴没从 0 起。
+    // 每段取两端较高者才是这次并合的高度，叶子竖线的下端恒为 0，不能用它定下界
+    var hmin = 1;
+    for (var s1 = 0; s1 < segs.length; s1++) {
+      hmin = Math.min(hmin, Math.max(segs[s1][1], segs[s1][3]));
+    }
+    var x0v = hmin > 0.4 ? Math.floor(hmin * 20) / 20 : 0;
+    // 页头副标已经写了聚类方法，图内这行只在轴被截断时补一句，不重复口径
+    var cap = capBox(v, x0v > 0
+        ? L(v, '横轴自 ' + x0v.toFixed(2) + ' 起，越靠右越晚并合，更早的区间省略',
+            'Horizontal axis starts at ' + x0v.toFixed(2) + '; earlier merges are not plotted')
+        : L(v, '平均连接层次聚类，横轴为归一化合并高度，纵轴为主题',
+            'Average-linkage tree; horizontal axis is normalised merge height'), 30);
+    var area = box(v, 30, 40, 30, 24 + cap.h + 10);
+
+    // 标签取主题号加前两词，量最长一条决定左侧留白，上限占三成宽
+    ctx.font = v.fnt('600', 11);
+    var rows = [], maxw = 0;
+    for (var i0 = 0; i0 < n; i0++) {
+      var ti = leaves[i0];
+      var ws = (v.topTerms && v.topTerms[ti]) ? v.topTerms[ti].slice(0, 2) : [];
+      var row = {
+        num: 'T' + v.topics[ti],
+        color: v.palette[ti % v.palette.length]
+      };
+      row.label = row.num + (ws.length ? ' ' + ws.join(' ') : '');
+      row.w = ctx.measureText(row.label).width;
+      maxw = Math.max(maxw, row.w);
+      rows.push(row);
+    }
+    var labelW = Math.min(maxw + 24, area.w * 0.36);
+    var b = { x: area.x + labelW, y: area.y + 4, w: area.w - labelW - 16, h: area.h - 4 };
+    // 行距封顶，主题少的时候不把四条枝拉到满屏，整块垂直居中
+    var rowH = Math.min(52 * (v.fontScale || 1), b.h / n);
+    var th = rowH * n;
+    var ty = b.y + (b.h - th) / 2;
+    // 行距撑不住 11 号字时收小字号，宁可字小也不让上下行叠在一起
+    var fs = rowH < 15 ? Math.max(8, Math.floor(rowH * 0.72)) : 11;
+    // 低于起点的坐标一律压到左基线，叶子的长横线不会越出绘图区盖住标签
+    var pxH = function (h) { return b.x + b.w * Math.max(0, h - x0v) / (1 - x0v); };
+    var pyL = function (x) { return ty + th * x; };
 
     ctx.strokeStyle = ink(v, 0.10);
     ctx.lineWidth = 1;
     ctx.font = v.fnt('400', 10);
     ctx.fillStyle = v.S.muted;
-    ctx.textAlign = 'right';
-    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
     for (var g = 0; g <= 4; g++) {
-      var hh = g / 4;
+      var hh = x0v + (1 - x0v) * g / 4;
       ctx.beginPath();
-      ctx.moveTo(b.x, py(hh));
-      ctx.lineTo(b.x + b.w, py(hh));
+      ctx.moveTo(pxH(hh), ty);
+      ctx.lineTo(pxH(hh), ty + th);
       ctx.stroke();
-      ctx.fillText(hh.toFixed(2), b.x - 10, py(hh));
+      // 截断后跨度往往只有 0.05，两位小数会标出重复刻度，统一给三位
+      ctx.fillText(hh.toFixed(3), pxH(hh), ty + th + 6);
     }
 
-    ctx.lineWidth = 4.6;
+    ctx.lineWidth = 4.2;
     ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
     for (var s = 0; s < segs.length; s++) {
       var q = segs[s];
       // 第五个字段是该簇最左叶子的序号，用它取主题配色，分支之间才有颜色区分
       var li = q.length > 4 ? q[4] : 0;
       ctx.strokeStyle = v.palette[leaves[li] % v.palette.length];
       ctx.beginPath();
-      ctx.moveTo(px(q[0]), py(q[1]));
-      ctx.lineTo(px(q[2]), py(q[3]));
+      ctx.moveTo(pxH(q[1]), pyL(q[0]));
+      ctx.lineTo(pxH(q[3]), pyL(q[2]));
       ctx.stroke();
     }
 
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'top';
     for (var i = 0; i < n; i++) {
-      var cx = px((i + 0.5) / n);
-      var top = py(0);
-      ctx.strokeStyle = v.palette[leaves[i] % v.palette.length];
-      ctx.lineWidth = 3.2;
+      var r = rows[i];
+      var cy = pyL((i + 0.5) / n);
+      ctx.fillStyle = r.color;
       ctx.beginPath();
-      ctx.moveTo(cx, top);
-      ctx.lineTo(cx, top + 9);
-      ctx.stroke();
-      ctx.fillStyle = v.palette[leaves[i] % v.palette.length];
-      ctx.beginPath();
-      ctx.arc(cx, top + 12, 4.6, 0, Math.PI * 2);
+      ctx.arc(b.x - 10, cy, 3.4, 0, Math.PI * 2);
       ctx.fill();
-      // 标签与圆点之间留出空档，连枝的竖线不要顶到字上，否则读起来像连笔
-      ctx.font = v.fnt('600', 11);
+      ctx.font = v.fnt('600', fs);
       ctx.fillStyle = v.S.labelInk;
-      ctx.fillText(String(v.topics[leaves[i]]), cx, top + 24);
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      // 超宽退回主题号，宁可短也不压到枝上
+      var shown = r.w > labelW - 24 ? r.num : r.label;
+      ctx.fillText(shown, b.x - 18, cy);
     }
-    drawCap(v, cap, b.x, b.y + b.h + 44);
+    drawCap(v, cap, area.x, ty + th + 26);
   };
 
   // 文档分布：文档主题向量灌进 UMAP 降到二维，颜色取该文档最可能的主题
@@ -1118,10 +1150,10 @@
     }
     if (kind === 'cluster') {
       return zh
-        ? { title: '主题聚类', subtitle: '平均连接层次聚类，纵轴是归一化合并高度',
-            caption: '注：叶子是主题，两条主题越晚合并，说明用词越不像' }
+        ? { title: '主题聚类', subtitle: '平均连接层次聚类，横轴是归一化合并高度',
+            caption: '注：每行是一个主题，越靠右才并到一起，说明两者用词越不像' }
         : { title: 'Topic Clustering', subtitle: 'Average-linkage dendrogram over topic-term distributions',
-            caption: 'Note: leaves are topics; later merges mean less similar wording' };
+            caption: 'Note: one row per topic; a merge further right means less similar wording' };
     }
     if (kind === 'docmap') {
       return zh
@@ -1174,9 +1206,9 @@
                 + 'the diagonal is 1 by construction.';
     }
     if (kind === 'cluster') {
-      return zh ? '平均连接层次聚类，纵轴是归一化合并高度。并合得越高，说明两类主题'
+      return zh ? '平均连接层次聚类，横轴是归一化合并高度。并合点越靠右，说明两类主题'
                 + '要到很晚才归为一支，彼此越不像。'
-                : 'Average-linkage dendrogram; higher merges mean the branches stayed apart longer.';
+                : 'Average-linkage dendrogram; a merge further right means the branches stayed apart longer.';
     }
     if (kind === 'docmap') {
       var n = (views && views.docmap && views.docmap.total) || meta.docs || 0;
