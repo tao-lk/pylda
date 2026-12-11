@@ -103,21 +103,27 @@
     var ctx = v.ctx;
     var data = v.views.similarity || {};
     var d = data.dist || [];
+    var s = data.sim || [];
     var n = d.length;
     if (!n) {
       caption(v, L(v, '没有可用的相似度矩阵', 'No similarity matrix available'), 20, 24);
       return;
     }
-    // 页脚高度先量出来再定绘图区，否则长句子折到第二行就会压住格子
-    var cap = capBox(v, L(v, 'Jensen-Shannon 距离，格子越深越相似，对角线为 0',
-                          'Jensen-Shannon distance; darker cells are closer, diagonal reads 0'), 78);
+    // 页签叫相似度，格子就读相似度：对角线是同一主题，恒为 1，越大越像。
+    // 距离只在数据里留着排序用，画到图上会和「越大越像」的直觉打架
+    var maxd = 1e-9;
+    for (var mi = 0; mi < n; mi++) {
+      for (var mj = 0; mj < n; mj++) { maxd = Math.max(maxd, d[mi][mj]); }
+    }
+    var simOf = function (i, j) {
+      if (s.length && s[i] && typeof s[i][j] === 'number') { return s[i][j]; }
+      return i === j ? 1 : 1 - d[i][j] / maxd;
+    };
+    var cap = capBox(v, L(v, 'Jensen-Shannon 相似度，对角线为 1，格子越深越接近',
+                          'Jensen-Shannon similarity; diagonal reads 1, darker means closer'), 78);
     var b = box(v, 78, 46, 34, 40 + cap.h + 14);
     var size = Math.min(b.w, b.h);
     var cw = size / n;
-    var maxd = 1e-9;
-    for (var i = 0; i < n; i++) {
-      for (var j = 0; j < n; j++) { maxd = Math.max(maxd, d[i][j]); }
-    }
     var ox = b.x + (b.w - size) / 2;
     var oy = b.y;
 
@@ -134,10 +140,9 @@
       ctx.textAlign = 'right';
       ctx.fillText(L(v, '主题 ', 'Topic ') + v.topics[r], ox - 10, oy + cw * (r + 0.5));
       for (var k = 0; k < n; k++) {
-        var dist = d[r][k];
-        // 距离越近越实，对角线永远是自己，画成整格深色但读数是 0
-        var t = 1 - dist / maxd;
-        ctx.globalAlpha = r === k ? 0.92 : (0.08 + 0.72 * t);
+        var sim = Math.max(0, Math.min(1, simOf(r, k)));
+        // 相似度越高越实，对角线永远是自己，画成整格深色并读 1
+        ctx.globalAlpha = r === k ? 0.92 : (0.08 + 0.72 * sim);
         ctx.fillStyle = v.palette[r % v.palette.length];
         ctx.fillRect(ox + cw * k + 1, oy + cw * r + 1, cw - 2, cw - 2);
         ctx.globalAlpha = 1;
@@ -145,7 +150,7 @@
           ctx.fillStyle = r === k ? '#ffffff' : v.S.labelInk;
           ctx.font = v.fnt('500', 10);
           ctx.textAlign = 'center';
-          ctx.fillText(num(dist, 2), ox + cw * (k + 0.5), oy + cw * (r + 0.5));
+          ctx.fillText(num(sim, 2), ox + cw * (k + 0.5), oy + cw * (r + 0.5));
         }
       }
       ctx.textAlign = 'right';
@@ -1093,10 +1098,10 @@
     var zh = lang !== 'en';
     if (kind === 'sim') {
       return zh
-        ? { title: '主题相似度', subtitle: '格子深浅是两个主题词分布之间的Jensen-Shannon相似度，对角线为自己',
-            caption: '注：行列都是主题，格值越小表示两个主题用词越接近' }
-        : { title: 'Topic Similarity', subtitle: 'Cell shade is Jensen-Shannon similarity between topic-term distributions',
-            caption: 'Note: rows and columns are topics; smaller values mean closer wording' };
+        ? { title: '主题相似度', subtitle: '格子数值是两个主题词分布的 Jensen-Shannon 相似度，对角线为 1',
+            caption: '注：行列都是主题，数值越大表示两个主题用词越接近，1 为同一主题' }
+        : { title: 'Topic Similarity', subtitle: 'Cell value is Jensen-Shannon similarity; the diagonal reads 1',
+            caption: 'Note: rows and columns are topics; larger values mean closer wording' };
     }
     if (kind === 'cluster') {
       return zh
@@ -1149,9 +1154,11 @@
     var zh = lang !== 'en';
     var meta = (views && views.meta) || {};
     if (kind === 'sim') {
-      return zh ? '格子颜色是两主题词分布之间的 Jensen-Shannon 距离换来的相似度，'
-                + '对角线是自己，读数为 0。距离越小越同义，越大越互斥。'
-                : 'Cell shade is similarity from Jensen-Shannon distance between topic-term distributions.';
+      return zh ? '格子数值是两主题词分布的 Jensen-Shannon 相似度，对角线是同一主题，恒为 1。'
+                + '数值越大两个主题越同义，越接近 0 越互斥。相似度由 JS 距离除以本图最大距离换算，'
+                + '只看相对远近，不是概率意义上的相似。'
+                : 'Cell value is Jensen-Shannon similarity between topic-term distributions; '
+                + 'the diagonal is 1 by construction.';
     }
     if (kind === 'cluster') {
       return zh ? '平均连接层次聚类，纵轴是归一化合并高度。并合得越高，说明两类主题'
