@@ -1,0 +1,15 @@
+# 编译产物
+__pycache__/
+*.py[cod]
+*.pyd
+*.so
+build/
+dist/
+*.egg-info/
+
+# Cython 对 .pyx 生成的 C，np1 那两份是手写保留的源码，不能忽略
+/_matutils.c
+/corpora/_mmreader.c
+
+# 本地看的可视化页面
+*.html

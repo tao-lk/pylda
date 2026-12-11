@@ -1,0 +1,841 @@
+/* 主题模型的四个补充视图：相似度矩阵、层次聚类树、文档分布散点、主题演变带状图、关键词共现网络
+ *
+ * 全部画在同一张 canvas 上，由主查看器按页签调用。只读主查看器暴露的公开成员
+ * （ctx / w / h / S / palette / topics / fnt / mix / fontScale / views），
+ * 不碰气泡图的缩放与平移状态，两边互不干扰。
+ */
+(function (global) {
+  'use strict';
+
+  var V = {};
+
+  // 视图里的固定文案都过这一道，中英切换只改页面语言，不改数据
+  function L(v, zh, en) { return v.lang === 'en' ? en : zh; }
+
+  V.kinds = ['sim', 'cluster', 'docmap', 'flow', 'network', 'cloud'];
+
+  V.label = {
+    zh: { bubble: '气泡图', sim: '主题相似度', cluster: '主题聚类', docmap: '文档分布',
+          flow: '主题演变', network: '关键词共现', cloud: '主题词云' },
+    en: { bubble: 'Bubbles', sim: 'Similarity', cluster: 'Cluster', docmap: 'Documents',
+          flow: 'Evolution', network: 'Co-occurrence', cloud: 'Word cloud' }
+  };
+
+  function num(v, d) {
+    var s = Number(v);
+    return isFinite(s) ? s.toFixed(d) : '-';
+  }
+
+  function box(v, l, t, r, b) {
+    var o = { x: l, y: t, w: Math.max(v.w - l - r, 40), h: Math.max(v.h - t - b, 40) };
+    v.boxRect = o;
+    return o;
+  }
+
+  // 画布内的说明文字统一走这里，字号跟随主查看器的字号档位
+  // 空态提示只有一行，直接写在左上角，不参与页脚排版
+  function caption(v, text, x, y) {
+    var ctx = v.ctx;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = v.S.muted;
+    ctx.font = v.fnt('400', 11);
+    ctx.fillText(text, x, y);
+  }
+
+  var CAP_GAP = 15;  // 页脚行距
+
+  // 页脚折行：先按字号量出要占几行，视图据此在底部留够高度，文字才不会压到图上
+  function capLines(v, text, x) {
+    var ctx = v.ctx;
+    ctx.font = v.fnt('400', 11);
+    var maxW = Math.max(80, v.w - x - 24);
+    var lines = [];
+    var cur = '';
+    for (var i = 0; i < text.length; i++) {
+      var ch = text.charAt(i);
+      if (cur && ctx.measureText(cur + ch).width > maxW) {
+        lines.push(cur.replace(/\s+$/, ''));
+        cur = ch === ' ' ? '' : ch;
+      } else {
+        cur += ch;
+      }
+    }
+    if (cur) { lines.push(cur); }
+    return lines;
+  }
+
+  // 页脚占位：lineH 是行距，h 是整块高度，视图把它算进底部留白
+  // 导出图不带图注，这里直接返回零高度，各视图的底部留白随之收紧
+  function capBox(v, text, x) {
+    if (v.exportMode) { return { lines: [], lineH: 0, h: 0 }; }
+    var lines = capLines(v, text, x);
+    var lineH = CAP_GAP * (v.fontScale || 1);
+    return { lines: lines, lineH: lineH, h: lines.length * lineH };
+  }
+
+  // 从上往下画，第一行落在 y，逐行加行距，不会往图上顶
+  // 兜底：万一某个视图的底部留白算少了，这里把整块页脚上提，绝不让它越出画布
+  function drawCap(v, cap, x, y) {
+    if (v.exportMode || !cap || !cap.lines.length) { return; }
+    var ctx = v.ctx;
+    var over = y + cap.h - (v.h - 2);
+    if (over > 0) { y -= over; }
+    v.capRect = { x: x, y: y, w: v.w - x - 8, h: cap.h, lines: cap.lines.length };
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = v.S.muted;
+    ctx.font = v.fnt('400', 11);
+    for (var k = 0; k < cap.lines.length; k++) {
+      ctx.fillText(cap.lines[k], x, y + cap.lineH / 2 + k * cap.lineH);
+    }
+  }
+
+  function ink(v, a) {
+    var m = /^#([0-9a-f]{6})$/i.exec(v.S.labelInk || '#33455e');
+    if (!m) { return v.S.labelInk; }
+    var n = parseInt(m[1], 16);
+    return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')';
+  }
+
+  // 相似度矩阵：行是主题、列是主题，格子的颜色深浅表示 JS 距离换算出的相似度
+  V.sim = function (v) {
+    var ctx = v.ctx;
+    var data = v.views.similarity || {};
+    var d = data.dist || [];
+    var n = d.length;
+    if (!n) {
+      caption(v, L(v, '没有可用的相似度矩阵', 'No similarity matrix available'), 20, 24);
+      return;
+    }
+    // 页脚高度先量出来再定绘图区，否则长句子折到第二行就会压住格子
+    var cap = capBox(v, L(v, 'Jensen-Shannon 距离，格子越深越相似，对角线为 0',
+                          'Jensen-Shannon distance; darker cells are closer, diagonal reads 0'), 78);
+    var b = box(v, 78, 46, 34, 40 + cap.h + 14);
+    var size = Math.min(b.w, b.h);
+    var cw = size / n;
+    var maxd = 1e-9;
+    for (var i = 0; i < n; i++) {
+      for (var j = 0; j < n; j++) { maxd = Math.max(maxd, d[i][j]); }
+    }
+    var ox = b.x + (b.w - size) / 2;
+    var oy = b.y;
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = v.fnt('600', 11);
+    // 列标题
+    for (var c = 0; c < n; c++) {
+      ctx.fillStyle = v.palette[c % v.palette.length];
+      ctx.fillText(String(v.topics[c]), ox + cw * (c + 0.5), oy - 12);
+    }
+    for (var r = 0; r < n; r++) {
+      ctx.fillStyle = v.palette[r % v.palette.length];
+      ctx.textAlign = 'right';
+      ctx.fillText(L(v, '主题 ', 'Topic ') + v.topics[r], ox - 10, oy + cw * (r + 0.5));
+      for (var k = 0; k < n; k++) {
+        var dist = d[r][k];
+        // 距离越近越实，对角线永远是自己，画成整格深色但读数是 0
+        var t = 1 - dist / maxd;
+        ctx.globalAlpha = r === k ? 0.92 : (0.08 + 0.72 * t);
+        ctx.fillStyle = v.palette[r % v.palette.length];
+        ctx.fillRect(ox + cw * k + 1, oy + cw * r + 1, cw - 2, cw - 2);
+        ctx.globalAlpha = 1;
+        if (cw >= 46) {
+          ctx.fillStyle = r === k ? '#ffffff' : v.S.labelInk;
+          ctx.font = v.fnt('500', 10);
+          ctx.textAlign = 'center';
+          ctx.fillText(num(dist, 2), ox + cw * (k + 0.5), oy + cw * (r + 0.5));
+        }
+      }
+      ctx.textAlign = 'right';
+      ctx.font = v.fnt('600', 11);
+    }
+    drawCap(v, cap, ox, oy + size + 14);
+  };
+
+  // 层次聚类树：叶子是主题，纵向是平均连接距离，越高说明两类主题越晚才并到一起
+  V.cluster = function (v) {
+    var ctx = v.ctx;
+    var cl = v.views.cluster || {};
+    var segs = cl.segments || [];
+    var leaves = cl.leaves || [];
+    var n = leaves.length;
+    // 叶子标签落在图下方约 32 像素，页脚接在标签之后，两块都算进底部留白
+    var cap = capBox(v, L(v, '平均连接层次聚类，纵轴为归一化合并高度，横轴为聚类后的主题次序',
+                          'Average-linkage tree; vertical axis is normalised merge height'), 84);
+    var b = box(v, 84, 44, 40, 34 + 24 + cap.h + 10);
+    if (!segs.length) {
+      caption(v, L(v, '主题数不足两个，无法聚类', 'Need at least two topics to cluster'), 20, 24);
+      return;
+    }
+
+    var px = function (x) { return b.x + b.w * x; };
+    var py = function (h) { return b.y + b.h * (1 - h); };
+
+    ctx.strokeStyle = ink(v, 0.10);
+    ctx.lineWidth = 1;
+    ctx.font = v.fnt('400', 10);
+    ctx.fillStyle = v.S.muted;
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    for (var g = 0; g <= 4; g++) {
+      var hh = g / 4;
+      ctx.beginPath();
+      ctx.moveTo(b.x, py(hh));
+      ctx.lineTo(b.x + b.w, py(hh));
+      ctx.stroke();
+      ctx.fillText(hh.toFixed(2), b.x - 10, py(hh));
+    }
+
+    ctx.strokeStyle = ink(v, 0.55);
+    ctx.lineWidth = 1.6;
+    ctx.lineJoin = 'round';
+    for (var s = 0; s < segs.length; s++) {
+      var q = segs[s];
+      ctx.beginPath();
+      ctx.moveTo(px(q[0]), py(q[1]));
+      ctx.lineTo(px(q[2]), py(q[3]));
+      ctx.stroke();
+    }
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    for (var i = 0; i < n; i++) {
+      var cx = px((i + 0.5) / n);
+      var top = py(0);
+      ctx.strokeStyle = ink(v, 0.45);
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(cx, top);
+      ctx.lineTo(cx, top + 8);
+      ctx.stroke();
+      ctx.fillStyle = v.palette[leaves[i] % v.palette.length];
+      ctx.beginPath();
+      ctx.arc(cx, top + 13, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.font = v.fnt('600', 11);
+      ctx.fillStyle = v.S.labelInk;
+      ctx.fillText(String(v.topics[leaves[i]]), cx, top + 21);
+    }
+    drawCap(v, cap, b.x, b.y + b.h + 44);
+  };
+
+  // 文档分布：文档主题向量灌进 UMAP 降到二维，颜色取该文档最可能的主题
+  V.docmap = function (v) {
+    var ctx = v.ctx;
+    var dm = v.views.docmap || {};
+    var xs = dm.x || [];
+    var n = xs.length;
+    if (!n) {
+      caption(v, L(v, '没有可用的文档向量，或文档数太少',
+                     'No document vectors, or too few documents'), 20, 24);
+      return;
+    }
+    var b, minx = 1e9, maxx = -1e9, miny = 1e9, maxy = -1e9;
+    for (var i = 0; i < n; i++) {
+      minx = Math.min(minx, xs[i]); maxx = Math.max(maxx, xs[i]);
+      miny = Math.min(miny, dm.y[i]); maxy = Math.max(maxy, dm.y[i]);
+    }
+    // 图例按可用宽度先排一遍，量出占几行；行数加口径行数决定底部留白，
+    // 主题一多图例会折行，固定 76 像素的底边会让第二行图例压到画布外
+    var counts = {};
+    for (var q0 = 0; q0 < n; q0++) { counts[dm.topic[q0]] = (counts[dm.topic[q0]] || 0) + 1; }
+    ctx.font = v.fnt('500', 11);
+    var legendW = Math.max(v.w - 34 - 34, 80);
+    var chips = [], chipX = 0, legendRow = 0;
+    for (var ci0 = 0; ci0 < v.topics.length; ci0++) {
+      var label0 = L(v, '主题 ' + v.topics[ci0] + '  ' + (counts[ci0] || 0) + ' 篇',
+                        'Topic ' + v.topics[ci0] + '  ' + (counts[ci0] || 0) + ' docs');
+      var wlab0 = ctx.measureText(label0).width + 26;
+      if (chipX + wlab0 > legendW && chipX > 0) { chipX = 0; legendRow++; }
+      chips.push({ label: label0, x: chipX, row: legendRow, i: ci0 });
+      chipX += wlab0;
+    }
+    var rowH = 20 * v.fontScale;
+    var legendH = (legendRow + 1) * rowH;
+    var cap = capBox(v, L(v, 'UMAP 降维后的文档分布，共 ' + (dm.total || n) + ' 篇'
+                            + (dm.total && dm.total > n ? '，随机抽样 ' + n + ' 篇绘制' : '')
+                            + '，颜色为主题归属，透明度为归属置信度',
+                            'UMAP projection of ' + (dm.total || n) + ' documents'
+                            + (dm.total && dm.total > n ? ', ' + n + ' sampled for drawing' : '')
+                            + '; colour is the dominant topic, alpha the confidence'), 34);
+    var b = box(v, 34, 34, 34, 12 + legendH + 10 + cap.h + 10);
+    var spanx = Math.max(maxx - minx, 1e-6);
+    var spany = Math.max(maxy - miny, 1e-6);
+    var k = Math.min((b.w - 24) / spanx, (b.h - 24) / spany);
+    var ox = b.x + (b.w - spanx * k) / 2 - minx * k;
+    var oy = b.y + (b.h - spany * k) / 2 + maxy * k;
+    var rad = Math.max(1.6, Math.min(4.2, 2.4 * v.fontScale));
+
+    // 先按占比从大到小画，小主题的点浮在上面，不会被大团遮住
+    var order = v.topics.map(function (t, i) { return i; });
+    var freq = v.freq || [];
+    order.sort(function (a, b2) { return (freq[a] || 0) - (freq[b2] || 0); });
+    for (var oi = 0; oi < order.length; oi++) {
+      var t = order[oi];
+      ctx.fillStyle = v.palette[t % v.palette.length];
+      for (var d = 0; d < n; d++) {
+        if (dm.topic[d] !== t) { continue; }
+        ctx.globalAlpha = 0.34 + 0.42 * Math.min(1, dm.conf[d] || 0);
+        ctx.beginPath();
+        ctx.arc(ox + xs[d] * k, oy - dm.y[d] * k, rad, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
+
+    // 底部图例：每个主题一个色点加样本数，位置沿用上面量好的行与列
+    var lTop = b.y + b.h + 12;
+    ctx.font = v.fnt('500', 11);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    for (var ci = 0; ci < chips.length; ci++) {
+      var chip = chips[ci];
+      var ly = lTop + chip.row * rowH + rowH / 2;
+      ctx.fillStyle = v.palette[chip.i % v.palette.length];
+      ctx.beginPath();
+      ctx.arc(b.x + chip.x + 5, ly, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = v.S.labelInk;
+      ctx.fillText(chip.label, b.x + chip.x + 14, ly);
+    }
+    drawCap(v, cap, b.x, lTop + legendH + 8);
+  };
+
+  // 主题演变：每个时间片一条竖柱，柱内按主题占比分段，相邻片段用同主题的带状连接
+  V.flow = function (v) {
+    var ctx = v.ctx;
+    var fl = v.views.flow || {};
+    var shares = fl.shares || [];
+    var slices = fl.slices || [];
+    var n = slices.length;
+    if (!n || !shares.length) {
+      caption(v, L(v, '没有可用的时间切片', 'No time slices available'), 20, 24);
+      return;
+    }
+    var kk = shares[0].length;
+    // 柱下两行标签：片段名与篇数；页脚接在标签之后，先把两块高度算出来再定柱高
+    var cap = capBox(v, (v.views.meta && v.views.meta.timeGiven)
+                       ? L(v, '按文档时间标签切片，带状宽度为相邻片段的同主题延续量',
+                             'Sliced by document time labels; ribbon width is the shared share between slices')
+                       : L(v, '语料无时间戳，按文档顺序等分四段，带宽为同主题延续量',
+                             'No timestamps; four equal slices in document order, ribbon width is the shared share'),
+                    66);
+    var labH = 15 * v.fontScale + 16;
+    var b = box(v, 66, 40, 66, labH + 12 + cap.h + 10);
+    var colW = Math.max(14, Math.min(30, b.w / (n * 3.2)));
+    var span = b.w - colW;
+    var xi = function (i) { return n === 1 ? b.x : b.x + span * i / (n - 1); };
+    var stack = function (i) {
+      var out = [], y = b.y;
+      for (var t = 0; t < kk; t++) {
+        var h = shares[i][t] * b.h;
+        out.push({ y: y, h: h });
+        y += h;
+      }
+      return out;
+    };
+    var gaps = [];
+    for (var i = 0; i < n; i++) { gaps.push(stack(i)); }
+
+    // 先画带子再画柱子，柱子的实色压住带子的毛边
+    for (var t2 = 0; t2 < kk; t2++) {
+      for (var a = 0; a < n - 1; a++) {
+        var A = gaps[a][t2], B = gaps[a + 1][t2];
+        if (!A || !B || A.h < 0.6 || B.h < 0.6) { continue; }
+        var x0 = xi(a) + colW, x1 = xi(a + 1);
+        var mx = (x0 + x1) / 2;
+        ctx.beginPath();
+        ctx.moveTo(x0, A.y);
+        ctx.bezierCurveTo(mx, A.y, mx, B.y, x1, B.y);
+        ctx.lineTo(x1, B.y + B.h);
+        ctx.bezierCurveTo(mx, B.y + B.h, mx, A.y + A.h, x0, A.y + A.h);
+        ctx.closePath();
+        ctx.globalAlpha = 0.26;
+        ctx.fillStyle = v.palette[t2 % v.palette.length];
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+    }
+    for (var c = 0; c < n; c++) {
+      var x = xi(c);
+      for (var t3 = 0; t3 < kk; t3++) {
+        var seg = gaps[c][t3];
+        ctx.fillStyle = v.palette[t3 % v.palette.length];
+        ctx.fillRect(x, seg.y, colW, Math.max(seg.h - 1, 0.6));
+        if (seg.h >= 18 * v.fontScale && colW >= 20) {
+          ctx.fillStyle = '#ffffff';
+          ctx.font = v.fnt('600', 10);
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(Math.round(shares[c][t3] * 100) + '%', x + colW / 2, seg.y + seg.h / 2);
+        }
+      }
+      ctx.fillStyle = v.S.labelInk;
+      ctx.font = v.fnt('500', 11);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillText(slices[c], x + colW / 2, b.y + b.h + 8);
+      ctx.fillStyle = v.S.muted;
+      ctx.font = v.fnt('400', 10);
+      ctx.fillText((fl.counts && fl.counts[c] !== undefined ? fl.counts[c] : '') + ' 篇',
+                   x + colW / 2, b.y + b.h + 8 + 15 * v.fontScale);
+    }
+    drawCap(v, cap, b.x, b.y + b.h + labH + 10);
+  };
+
+  // 关键词共现网络：节点是高频词，连线宽度是同一文档内的共现次数，颜色取该词最偏的主题
+  V.network = function (v) {
+    var ctx = v.ctx;
+    var nw = v.views.network;
+    if (!nw || !nw.nodes || !nw.nodes.length) {
+      caption(v, L(v, '没有提供语料，无法统计共现',
+                     'No corpus supplied, co-occurrence cannot be counted'), 20, 24);
+      return;
+    }
+    var nodes = nw.nodes;
+    var cap = capBox(v, L(v, '取语料频次前 ' + nodes.length + ' 词，共 ' + nw.edges.length
+                          + ' 条共现边，节点颜色为最偏向的主题',
+                          'Top ' + nodes.length + ' terms, ' + nw.edges.length
+                          + ' co-occurrence edges; node colour is the most tilted topic'), 40);
+    var b = box(v, 40, 36, 40, 14 + cap.h + 10);
+    var k = Math.min(b.w, b.h) / 2 - 6;
+    var cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+    var px = function (x) { return cx + x * k; };
+    var py = function (y) { return cy + y * k; };
+    var maxF = 1;
+    for (var i = 0; i < nodes.length; i++) { maxF = Math.max(maxF, nodes[i].f); }
+    var rad = function (n) { return 4 + 13 * Math.sqrt(n.f / maxF); };
+
+    ctx.lineCap = 'round';
+    for (var e = 0; e < nw.edges.length; e++) {
+      var ed = nw.edges[e];
+      var A = nodes[ed[0]], B = nodes[ed[1]];
+      if (!A || !B) { continue; }
+      ctx.strokeStyle = v.palette[A.k % v.palette.length];
+      ctx.globalAlpha = 0.08 + 0.34 * ed[2];
+      ctx.lineWidth = 0.6 + 4.2 * ed[2];
+      ctx.beginPath();
+      ctx.moveTo(px(A.x), py(A.y));
+      ctx.lineTo(px(B.x), py(B.y));
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+
+    // 词标签按频次从大到小摆放，先右后左再上下，与已有标签或节点相撞就换位置，
+    // 四个方向都放不下就留白，宁可少标几个也不叠成一团
+    ctx.font = v.fnt('500', 11);
+    ctx.textBaseline = 'middle';
+    var placed = [];
+    var fontH = 12 * v.fontScale;
+    function hits(rect) {
+      for (var q = 0; q < placed.length; q++) {
+        var o = placed[q];
+        if (!(rect.x + rect.w < o.x || o.x + o.w < rect.x ||
+              rect.y + rect.h < o.y || o.y + o.h < rect.y)) { return true; }
+      }
+      for (var q2 = 0; q2 < nodes.length; q2++) {
+        var nn = nodes[q2];
+        var nX = px(nn.x), nY = py(nn.y);
+        var dx = nX - Math.max(rect.x, Math.min(nX, rect.x + rect.w));
+        var dy = nY - Math.max(rect.y, Math.min(nY, rect.y + rect.h));
+        if (dx * dx + dy * dy < (rad(nn) + 2) * (rad(nn) + 2)) { return true; }
+      }
+      return false;
+    }
+    var seq = nodes.map(function (n, i) { return i; });
+    seq.sort(function (a, b) { return nodes[b].f - nodes[a].f; });
+    for (var s = 0; s < seq.length; s++) {
+      var node = nodes[seq[s]];
+      var nx = px(node.x), ny = py(node.y), rr = rad(node);
+      var tw = ctx.measureText(node.t).width;
+      var cand = [
+        { x: nx + rr + 4, y: ny - fontH / 2, w: tw, h: fontH },
+        { x: nx - rr - 4 - tw, y: ny - fontH / 2, w: tw, h: fontH },
+        { x: nx - tw / 2, y: ny - rr - 2 - fontH, w: tw, h: fontH },
+        { x: nx - tw / 2, y: ny + rr + 2, w: tw, h: fontH }
+      ];
+      for (var c2 = 0; c2 < cand.length; c2++) {
+        var r = cand[c2];
+        if (r.x < b.x || r.x + r.w > b.x + b.w) { continue; }
+        if (r.y < b.y || r.y + r.h > b.y + b.h) { continue; }
+        if (hits(r)) { continue; }
+        placed.push(r);
+        ctx.globalAlpha = 0.86;
+        ctx.fillStyle = v.S.pageBg;
+        ctx.fillRect(r.x - 2, r.y, r.w + 4, r.h);
+        ctx.globalAlpha = 1;
+        ctx.textAlign = 'left';
+        ctx.fillStyle = v.S.labelInk;
+        ctx.fillText(node.t, r.x, r.y + r.h / 2);
+        break;
+      }
+    }
+    for (var n3 = 0; n3 < nodes.length; n3++) {
+      ctx.fillStyle = v.palette[nodes[n3].k % v.palette.length];
+      ctx.globalAlpha = 0.9;
+      ctx.beginPath();
+      ctx.arc(px(nodes[n3].x), py(nodes[n3].y), rad(nodes[n3]), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+    drawCap(v, cap, b.x, b.y + b.h + 12);
+  };
+
+  // ---------- 词云 ----------
+
+  // 形状只决定词的落点能不能放，词本身永远水平排，中文竖排或斜排都读不了
+  V.shapeNames = ['circle', 'square', 'rounded', 'star', 'heart', 'triangle', 'cloud'];
+  V.shapeLabel = {
+    zh: { circle: '圆形', square: '方形', rounded: '圆角方', star: '星形',
+          heart: '心形', triangle: '三角形', cloud: '云朵' },
+    en: { circle: 'Circle', square: 'Square', rounded: 'Rounded', star: 'Star',
+          heart: 'Heart', triangle: 'Triangle', cloud: 'Cloud' }
+  };
+
+  function inPoly(pts, x, y) {
+    var inside = false;
+    for (var i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      var xi = pts[i][0], yi = pts[i][1], xj = pts[j][0], yj = pts[j][1];
+      if (((yi > y) !== (yj > y)) &&
+          (x < (xj - xi) * (y - yi) / (yj - yi) + xi)) { inside = !inside; }
+    }
+    return inside;
+  }
+
+  function polygon(n, phase) {
+    var pts = [];
+    for (var i = 0; i < n; i++) {
+      var a = phase + i * 2 * Math.PI / n;
+      pts.push([Math.cos(a), Math.sin(a)]);
+    }
+    return pts;
+  }
+
+  var STAR = (function () {
+    var pts = [];
+    for (var i = 0; i < 10; i++) {
+      var a = -Math.PI / 2 + i * Math.PI / 5;
+      var rr = i % 2 ? 0.44 : 1;
+      pts.push([Math.cos(a) * rr, Math.sin(a) * rr]);
+    }
+    return pts;
+  })();
+
+  var TRI = [[0, -1], [0.92, 0.72], [-0.92, 0.72]];
+  var HEX = polygon(6, Math.PI / 6);
+
+  // u、v 已按正方形归一化到 [-1,1]，y 轴向下
+  function inShape(name, u, v) {
+    if (name === 'square') { return Math.abs(u) <= 1 && Math.abs(v) <= 1; }
+    if (name === 'rounded') {
+      if (Math.abs(u) > 1 || Math.abs(v) > 1) { return false; }
+      var qx = Math.max(Math.abs(u) - 0.6, 0), qy = Math.max(Math.abs(v) - 0.6, 0);
+      return qx * qx + qy * qy <= 0.16;
+    }
+    if (name === 'star') { return inPoly(STAR, u, v); }
+    if (name === 'triangle') { return inPoly(TRI, u, v); }
+    if (name === 'cloud') {
+      // 五个鼓包拼一朵云，底部留一条平边
+      var puffs = [[-0.52, -0.18, 0.42], [0.0, -0.42, 0.52], [0.5, -0.16, 0.44],
+                   [-0.28, 0.26, 0.4], [0.3, 0.28, 0.4]];
+      for (var i = 0; i < puffs.length; i++) {
+        var dx = u - puffs[i][0], dy = v - puffs[i][1];
+        if (dx * dx + dy * dy <= puffs[i][2] * puffs[i][2]) { return true; }
+      }
+      return Math.abs(u) <= 0.9 && v >= 0.1 && v <= 0.66;
+    }
+    if (name === 'heart') {
+      // 心形隐函数 (x²+y²-1)³ ≤ x²y³ 的包围盒是 x∈[-1.14,1.14]、y∈[-1.10,1.24]，
+      // 直接按单位正方形取会切掉两个顶瓣，看着像个尖朝下的水滴
+      var x = u * 1.14, y = 0.07 - v * 1.17;
+      var t = x * x + y * y - 1;
+      return t * t * t - x * x * y * y * y <= 0;
+    }
+    if (name === 'hex') { return inPoly(HEX, u, v); }
+    return u * u + v * v <= 1;
+  }
+
+  // 一个词云的全部落位：按权重从大到小，从中心一圈圈往外找空位。
+  // 命中判定用 4 像素的占位网格，形状外的格子先标成占用，放过的词再把框覆盖的格子标上，
+  // 逐对比较矩形在中文短词上也能用，但词一多就慢，网格一次查一片格子更快也更稳
+  function layoutCloud(v, terms, area, shapeName, maxFs, minFs) {
+    var ctx = v.ctx;
+    var cx = area.x + area.w / 2, cy = area.y + area.h / 2;
+    var R = Math.min(area.w, area.h) / 2 * 0.99;
+    var placed = [];
+    if (!terms || !terms.length) { return placed; }
+
+    var G = 4;
+    var gw = Math.max(8, Math.ceil(2 * R / G));
+    var ox = cx - gw * G / 2, oy = cy - gw * G / 2;
+    var grid = new Uint8Array(gw * gw);
+    for (var gy = 0; gy < gw; gy++) {
+      for (var gx = 0; gx < gw; gx++) {
+        var px = ox + (gx + 0.5) * G, py = oy + (gy + 0.5) * G;
+        var u = (px - cx) / R, w = (py - cy) / R;
+        if (!inShape(shapeName, u, w)) { grid[gy * gw + gx] = 1; }
+      }
+    }
+    function cellRange(rect) {
+      var x0 = Math.floor((rect.x - ox) / G), x1 = Math.floor((rect.x + rect.w - ox) / G);
+      var y0 = Math.floor((rect.y - oy) / G), y1 = Math.floor((rect.y + rect.h - oy) / G);
+      if (x0 < 0 || y0 < 0 || x1 >= gw || y1 >= gw) { return null; }
+      return [x0, y0, x1, y1];
+    }
+    function isFree(rect) {
+      var r = cellRange(rect);
+      if (!r) { return false; }
+      for (var y = r[1]; y <= r[3]; y++) {
+        for (var x = r[0]; x <= r[2]; x++) {
+          if (grid[y * gw + x]) { return false; }
+        }
+      }
+      return true;
+    }
+    function occupy(rect) {
+      var r = cellRange(rect);
+      if (!r) { return; }
+      for (var y = r[1]; y <= r[3]; y++) {
+        for (var x = r[0]; x <= r[2]; x++) { grid[y * gw + x] = 1; }
+      }
+    }
+
+    var wmax = terms[0].w || 1;
+    var wmin = terms[terms.length - 1].w || wmax;
+    var lmin = Math.log(Math.max(wmin, wmax * 1e-4));
+    var lmax = Math.log(wmax);
+    var span = Math.max(lmax - lmin, 1e-9);
+    for (var i = 0; i < terms.length; i++) {
+      var it = terms[i];
+      var t = 1 - (Math.log(Math.max(it.w, wmax * 1e-4)) - lmin) / span;
+      var fs = minFs + (maxFs - minFs) * Math.pow(Math.max(1 - t, 0), 1.25);
+      // 字号按格子尺寸定，不再乘界面字号档位：词云的大小本身在编码权重，
+      // 跟着档位再放大会把格子挤爆。fnt 内部会乘 fontScale，先除回去
+      ctx.font = v.fnt('700', fs / (v.fontScale || 1));
+      var tw = ctx.measureText(it.t).width;
+      var bh = fs * 1.02;
+      var pad = Math.max(1.4, fs * 0.08);
+      var bw = tw + pad * 2, bhh = bh + pad * 2;
+      if (bw > 2 * R || bhh > 2 * R) { continue; }
+      var spot = null;
+      // 半径步长按词高走，角度步长按周长走，外圈自动变密，不会在大半径处漏掉空位
+      var rStep = Math.max(2.5, bhh * 0.55);
+      for (var rr = 0; rr <= R * 1.02 && !spot; rr += rStep) {
+        var steps = rr < 1e-6 ? 1 : Math.max(8, Math.ceil(2 * Math.PI * rr / Math.max(6, bw * 0.42)));
+        var phase = i * 0.7;
+        for (var s = 0; s < steps; s++) {
+          var ang = phase + s * 2 * Math.PI / steps;
+          var x = cx + Math.cos(ang) * rr;
+          var y = cy + Math.sin(ang) * rr * 0.92;
+          var rect = { x: x - bw / 2, y: y - bhh / 2, w: bw, h: bhh };
+          if (!isFree(rect)) { continue; }
+          spot = { x: x, y: y, rect: rect };
+          break;
+        }
+      }
+      if (!spot) { continue; }
+      occupy(spot.rect);
+      placed.push({ t: it.t, x: spot.x, y: spot.y, fs: fs, w: it.w, rect: spot.rect });
+    }
+    return placed;
+  }
+
+  // 一个主题一格的词云，画在给定矩形里，导出单主题时也走这条
+  V.inShape = inShape;
+  V.layoutCloud = layoutCloud;
+  V.drawCloudCell = function (v, ctx, topic, cell, shapeName, opts) {
+    var data = (v.views.cloud && v.views.cloud.topics) || [];
+    var terms = data[topic] || [];
+    var area = { x: cell.x, y: cell.y + (opts && opts.header ? 22 : 0),
+                 w: cell.w, h: cell.h - (opts && opts.header ? 22 : 0) };
+    var maxFs = Math.min(area.w, area.h) * (opts && opts.maxScale ? opts.maxScale : 0.24);
+    var minFs = Math.max(8, maxFs * 0.11);
+    // 格子小的时候，把 60 个词硬塞进去每个都只有八九像素，等于谁也读不出来；
+    // 按面积定上限，一格里大约每 1600 平方像素一个词，最少留 12 个
+    var cap = Math.round(area.w * area.h / 1600);
+    cap = Math.max(12, Math.min(cap, terms.length));
+    terms = terms.slice(0, cap);
+    // 词少了字号下限跟着抬，最小的那几个也还看得清
+    if (cap < 30) { minFs = Math.max(minFs, maxFs * 0.26); }
+    var placed = layoutCloud(v, terms, area, shapeName || 'circle', maxFs, minFs);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    var color = v.palette[topic % v.palette.length];
+    for (var i = 0; i < placed.length; i++) {
+      var p = placed[i];
+      var t = i / Math.max(placed.length - 1, 1);
+      ctx.font = v.fnt('700', p.fs / (v.fontScale || 1));
+      // 大词取主题色，小词往墨色退化，一格里颜色深浅本身也带出权重
+      ctx.fillStyle = i === 0 ? color : mixInk(v, color, Math.min(0.75, 0.12 + t * 0.7));
+      ctx.fillText(p.t, p.x, p.y);
+    }
+    return placed;
+  };
+
+  function mixInk(v, hex, t) {
+    var a = parseHex(hex), b = parseHex(v.S.labelInk || '#33455e');
+    if (!a || !b) { return hex; }
+    var f = function (i) { return Math.round(a[i] + (b[i] - a[i]) * t); };
+    return 'rgb(' + f(0) + ',' + f(1) + ',' + f(2) + ')';
+  }
+
+  function parseHex(h) {
+    var m = /^#([0-9a-f]{6})$/i.exec(h || '');
+    if (!m) { return null; }
+    var n = parseInt(m[1], 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+
+  // 多主题同屏：按主题数切格子，每格一个词云，格头写主题号与占比
+  V.cloud = function (v) {
+    var ctx = v.ctx;
+    var data = (v.views.cloud && v.views.cloud.topics) || [];
+    var n = data.length;
+    if (!n) {
+      caption(v, L(v, '没有可用的主题词分布', 'No topic-term distribution available'), 20, 24);
+      return;
+    }
+    var cap = capBox(v, L(v, '字号按该词在主题内的概率非线性映射，权重越大越靠中心；'
+                            + '形状由工具栏下拉框切换，导出时每个主题单独出一张',
+                            'Font size follows term probability; heavier terms sit nearer the centre; '
+                            + 'export writes one PNG per topic'), 26);
+    var b = box(v, 26, 26, 26, cap.h + 30);
+    var cols = Math.ceil(Math.sqrt(n));
+    var rows = Math.ceil(n / cols);
+    var cw = b.w / cols, ch = b.h / rows;
+    var gap = Math.min(14, cw * 0.06);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    for (var i = 0; i < n; i++) {
+      var col = i % cols, row = Math.floor(i / cols);
+      var cell = { x: b.x + col * cw + gap / 2, y: b.y + row * ch + gap / 2,
+                   w: cw - gap, h: ch - gap };
+      ctx.strokeStyle = ink(v, 0.10);
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(cell.x, cell.y);
+      ctx.lineTo(cell.x + cell.w, cell.y);
+      ctx.lineTo(cell.x + cell.w, cell.y + cell.h);
+      ctx.lineTo(cell.x, cell.y + cell.h);
+      ctx.closePath();
+      ctx.stroke();
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = v.palette[i % v.palette.length];
+      ctx.beginPath();
+      ctx.arc(cell.x + 9, cell.y + 12, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = v.S.labelInk;
+      ctx.font = v.fnt('600', 11);
+      ctx.fillText(L(v, '主题 ', 'Topic ') + v.topics[i] + '  '
+                   + v.shareOf(i).toFixed(1) + '%', cell.x + 18, cell.y + 13);
+
+      V.drawCloudCell(v, ctx, i, { x: cell.x, y: cell.y + 34, w: cell.w, h: cell.h - 34 },
+                      v.shapeName, { maxScale: 0.24 });
+    }
+    drawCap(v, cap, b.x, b.y + b.h + 12);
+  };
+
+  V.render = function (v, kind) {
+    v.capRect = null;
+    if (kind === 'sim') { return V.sim(v); }
+    if (kind === 'cluster') { return V.cluster(v); }
+    if (kind === 'docmap') { return V.docmap(v); }
+    if (kind === 'flow') { return V.flow(v); }
+    if (kind === 'network') { return V.network(v); }
+    if (kind === 'cloud') { return V.cloud(v); }
+  };
+
+  // 右侧说明栏的文字：每个视图讲清看什么、口径是什么
+  V.note = function (kind, lang, views) {
+    var zh = lang !== 'en';
+    var meta = (views && views.meta) || {};
+    if (kind === 'sim') {
+      return zh ? '格子颜色是两主题词分布之间的 Jensen-Shannon 距离换来的相似度，'
+                + '对角线是自己，读数为 0。距离越小越同义，越大越互斥。'
+                : 'Cell shade is similarity from Jensen-Shannon distance between topic-term distributions.';
+    }
+    if (kind === 'cluster') {
+      return zh ? '平均连接层次聚类，纵轴是归一化合并高度。并合得越高，说明两类主题'
+                + '要到很晚才归为一支，彼此越不像。'
+                : 'Average-linkage dendrogram; higher merges mean the branches stayed apart longer.';
+    }
+    if (kind === 'docmap') {
+      var n = (views && views.docmap && views.docmap.total) || meta.docs || 0;
+      return zh ? '共 ' + n + ' 篇文档的主题向量经 UMAP 降到二维，每个点是一篇文档，'
+                + '颜色是它最可能的主题，透明度是归属置信度。'
+                : n + ' documents projected by UMAP; colour is the dominant topic.';
+    }
+    if (kind === 'flow') {
+      var gt = views && views.meta && views.meta.timeGiven;
+      return zh ? (gt ? '按你给的时间标签切片。' : '语料没有时间字段，这里按文档顺序等分四段，只反映批次差异。')
+                + '柱内高度是各主题在该片段的平均占比，带子是同主题在相邻片段的延续量。'
+                : 'Topic share per slice; ribbons carry the same topic between slices.';
+    }
+    if (kind === 'network') {
+      var nw = views && views.network;
+      return zh ? '取语料频次前 ' + (nw ? nw.nodes.length : 0) + ' 词做节点，'
+                + '两个词出现在同一文档里就记一条边，线宽是共现次数的相对大小，'
+                + '颜色是这个词最偏向的主题。'
+                : 'Top terms as nodes; an edge means co-occurrence in the same document.';
+    }
+    if (kind === 'cloud') {
+      var terms = (views && views.cloud && views.cloud.terms) || 0;
+      return zh ? '每个主题一格，取主题内概率最高的 ' + terms + ' 个词。字号由概率经对数换算，'
+                + '权重越大字越大、也越靠中心；形状在工具栏下拉框切换。'
+                + '导出时每个主题单独出一张图，不是拼在一起。'
+                : 'One cell per topic, top ' + terms + ' terms by probability. '
+                + 'Size follows weight; export writes one PNG per topic.';
+    }
+    return '';
+  };
+
+  // 词云导出：一个主题一张，标题沿用页面标题，口径写进页脚
+  V.exportClouds = function (v) {
+    var topics = (v.views.cloud && v.views.cloud.topics) || [];
+    if (!topics.length) { return 0; }
+    var W = 1400, H = 980, dpr = 2;
+    var title = (v.dirty && v.dirty.title) || (v.labels && v.labels.title) || '';
+    var lang = v.lang === 'en' ? 'en' : 'zh';
+    for (var i = 0; i < topics.length; i++) {
+      (function (idx) {
+        setTimeout(function () {
+          var cv = document.createElement('canvas');
+          cv.width = Math.round(W * dpr);
+          cv.height = Math.round(H * dpr);
+          var c = cv.getContext('2d');
+          c.scale(dpr, dpr);
+          c.fillStyle = v.S.pageBg;
+          c.fillRect(0, 0, W, H);
+          c.textAlign = 'center';
+          c.textBaseline = 'middle';
+          c.fillStyle = v.S.labelInk;
+          c.font = v.fnt('700', 20);
+          c.fillText(title, W / 2, 48);
+          c.fillStyle = v.S.muted;
+          c.font = v.fnt('400', 12);
+          c.fillText((lang === 'en' ? 'Topic ' + v.topics[idx] + ' word cloud · share '
+                                    : '主题 ' + v.topics[idx] + ' 高频词云 · 占比 ')
+                     + v.shareOf(idx).toFixed(1) + '%', W / 2, 78);
+          // 单主题出图，方格比整张画布更配形状：宽高取同一个边长，否则圆、心、星
+          // 这些形状只能缩在中间一小块，两侧留大片空白
+          // 导出不带页脚说明，方格往下多吃一段，透明度与形状靠图形本身表达
+          var side = Math.min(W - 88, H - 136);
+          V.drawCloudCell(v, c, idx, { x: (W - side) / 2, y: 104 + (H - 136 - side) / 2,
+                                       w: side, h: side },
+                          v.shapeName, { maxScale: 0.30 });
+          var a = document.createElement('a');
+          a.href = cv.toDataURL('image/png');
+          a.download = 'topic_' + v.topics[idx] + '_wordcloud.png';
+          a.click();
+        }, i * 300);
+      })(i);
+    }
+    v.lastCloudExport = { W: W, H: H, count: topics.length, shape: v.shapeName };
+    return topics.length;
+  };
+
+  global.LDV_VIEWS = V;
+})(window);

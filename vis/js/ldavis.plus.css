@@ -1,0 +1,416 @@
+/* 主题气泡图查看器样式，与 pylda.vis 一起分发 */
+.ldv {
+  --ink: #12243d;
+  --muted: #5b6b80;
+  --line: #e3e8ef;
+  --bg: #fbfcfe;
+  --soft: #f6f8fc;
+  --card: #ffffff;
+  --accent: #3f6fd8;
+  /* 字号系数，查看器里的字号按钮会改这个值，所有文字一起缩放 */
+  --ts: 1;
+  font-family: "Inter", "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow: hidden;
+  max-width: 1360px;
+  margin: 0 auto;
+}
+
+.ldv-head {
+  padding: 22px 26px 10px;
+  background: linear-gradient(180deg, var(--card) 0%, var(--bg) 100%);
+}
+
+.ldv-title {
+  margin: 0;
+  font-size: calc(27px * var(--ts));
+  font-weight: 700;
+  letter-spacing: 0.2px;
+  outline: none;
+  border-bottom: 1px dashed transparent;
+}
+
+.ldv-sub {
+  margin: 6px 0 0;
+  font-size: calc(17px * var(--ts));
+  color: var(--muted);
+  outline: none;
+  border-bottom: 1px dashed transparent;
+}
+
+.ldv-title:focus,
+.ldv-sub:focus,
+.ldv-foot p:focus {
+  border-bottom-color: #b9c6d6;
+}
+
+.ldv-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 26px 12px;
+  flex-wrap: wrap;
+}
+
+.ldv-bar button {
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  font-size: calc(16px * var(--ts));
+  padding: 6px 11px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.ldv-bar button:hover {
+  border-color: #9fb6e2;
+  background: var(--soft);
+}
+
+/* 框选是模式开关，按下后按钮要看得出来，否则用户不知道现在拖拽会拉框 */
+.ldv-bar button.ldv-on {
+  background: var(--soft);
+  border-color: #9fb6e2;
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+
+.ldv-bar .ldv-lang {
+  margin-left: auto;
+  font-weight: 600;
+}
+
+.ldv-gap {
+  width: 10px;
+}
+
+.ldv-search {
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: calc(16px * var(--ts));
+  width: 176px;
+  outline: none;
+}
+
+.ldv-search:focus {
+  border-color: #9fb6e2;
+}
+
+.ldv-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  gap: 0;
+  border-top: 1px solid var(--line);
+}
+
+.ldv-map {
+  position: relative;
+  height: 100%;
+  min-height: 480px;
+  background:
+    radial-gradient(circle at 18% 22%, #ffffff 0%, #f7f9fd 55%, #eef3fa 100%);
+}
+
+.ldv-map canvas {
+  display: block;
+  touch-action: none;
+  cursor: grab;
+}
+
+.ldv-tip {
+  position: fixed;
+  display: none;
+  z-index: 30;
+  min-width: 150px;
+  max-width: 230px;
+  background: rgba(18, 36, 61, 0.94);
+  color: #fff;
+  font-size: calc(15px * var(--ts));
+  line-height: 1.55;
+  padding: 9px 11px;
+  border-radius: 9px;
+  pointer-events: none;
+  box-shadow: 0 8px 24px rgba(18, 36, 61, 0.22);
+}
+
+.ldv-tipw {
+  color: #c9d7f2;
+}
+
+.ldv-hint {
+  margin: 4px 0 0;
+  padding: 0;
+  font-size: calc(14px * var(--ts));
+  color: var(--muted);
+}
+
+.ldv-side {
+  border-left: 1px solid var(--line);
+  background: var(--card);
+  padding: 16px 16px 10px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.ldv-side-title {
+  margin: 0 0 4px;
+  font-size: calc(17px * var(--ts));
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.ldv-terms {
+  flex: 1;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.ldv-meta {
+  margin: 0 0 8px;
+  font-size: calc(14px * var(--ts));
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.ldv-row {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr) 52px;
+  align-items: center;
+  gap: 10px;
+  padding: 3px 0;
+  font-size: calc(16px * var(--ts));
+}
+
+.ldv-term {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ldv-track {
+  height: 7px;
+  background: var(--soft);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.ldv-fill {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #5b8ce8, #3f6fd8);
+  border-radius: 4px;
+}
+
+.ldv-fill.ldv-cold {
+  background: linear-gradient(90deg, #cdd8e6, #aab9cc);
+}
+
+.ldv-num {
+  text-align: right;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  font-size: calc(15px * var(--ts));
+}
+
+.ldv-empty {
+  color: var(--muted);
+  font-size: calc(16px * var(--ts));
+  padding: 20px 0;
+}
+
+/* 词表很长时 λ 控件会被推到底部看不见，贴底固定住，滚到哪都能调 */
+.ldv-lamwrap {
+  position: sticky;
+  bottom: 0;
+  background: var(--card);
+  padding: 6px 0 2px;
+  border-top: 1px solid var(--line);
+}
+
+.ldv-lam {
+  display: block;
+  margin-top: 0;
+  font-size: calc(15px * var(--ts));
+  color: var(--muted);
+  padding-top: 6px;
+}
+
+.ldv-lam input {
+  width: 100%;
+  margin-top: 6px;
+  accent-color: var(--accent);
+}
+
+.ldv-lam-note {
+  margin: 4px 0 0;
+  font-size: calc(13px * var(--ts));
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.ldv-foot {
+  border-top: 1px solid var(--line);
+  padding: 10px 26px 16px;
+  background: var(--soft);
+}
+
+.ldv-foot p {
+  margin: 0;
+  font-size: calc(15px * var(--ts));
+  color: var(--muted);
+  outline: none;
+  border-bottom: 1px dashed transparent;
+}
+
+@media (max-width: 900px) {
+  .ldv-main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ldv-side {
+    border-left: none;
+    border-top: 1px solid var(--line);
+    max-height: 360px;
+  }
+  .ldv-map {
+    height: 420px;
+  }
+}
+
+/* 风格切换：只换颜色变量与字体，版式与交互逻辑不动 */
+.ldv.s-report {
+  --bg: #ffffff;
+  --soft: #f4f6fa;
+  --line: #dde3ec;
+  --accent: #2f5faa;
+}
+
+.ldv.s-academic {
+  --bg: #ffffff;
+  --soft: #f7f7f7;
+  --ink: #1a1a1a;
+  --muted: #4f4f4f;
+  --line: #d6d6d6;
+  --accent: #1a1a1a;
+  font-family: "Times New Roman", "SimSun", "Songti SC", serif;
+}
+
+.ldv.s-academic .ldv-title,
+.ldv.s-academic .ldv-side-title {
+  letter-spacing: 0;
+}
+
+.ldv.s-dark {
+  --bg: #161c26;
+  --soft: #1a222d;
+  --card: #1b2430;
+  --ink: #e8eef7;
+  --muted: #9aa8bd;
+  --line: #2a3240;
+  --accent: #6f9bff;
+}
+
+.ldv.s-dark .ldv-map {
+  background: radial-gradient(circle at 18% 22%, #1d2634 0%, #171e28 55%, #121821 100%);
+}
+
+.ldv.s-dark .ldv-head {
+  background: linear-gradient(180deg, #1a222d 0%, var(--bg) 100%);
+}
+
+.ldv.s-dark .ldv-track {
+  background: #232c3a;
+}
+
+.ldv.s-dark .ldv-fill {
+  background: linear-gradient(90deg, #6f9bff, #4a7bf7);
+}
+
+.ldv.s-dark .ldv-fill.ldv-cold {
+  background: linear-gradient(90deg, #3c4a5e, #59677a);
+}
+
+/* 风格与配色两个下拉框 */
+.ldv-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: calc(14px * var(--ts));
+  color: var(--muted);
+}
+
+.ldv-pick select {
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+  border-radius: 8px;
+  padding: 6px 8px;
+  font-size: calc(14px * var(--ts));
+  font-family: inherit;
+  cursor: pointer;
+  outline: none;
+}
+
+.ldv-pick select:focus {
+  border-color: #9fb6e2;
+}
+
+/* 词云形状只在词云页签下出现，其它视图用不到这个下拉框 */
+.ldv-shapepick {
+  display: none;
+}
+
+.ldv.v-cloud .ldv-shapepick {
+  display: inline-flex;
+}
+
+/* 页签栏：气泡图与四个补充视图共用同一块画布，切换只换内容不换布局 */
+.ldv-tabs {
+  display: flex;
+  gap: 6px;
+  padding: 0 26px 10px;
+  flex-wrap: wrap;
+}
+
+.ldv-tabs button {
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--muted);
+  font-size: calc(15px * var(--ts));
+  padding: 5px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.ldv-tabs button:hover {
+  border-color: #9fb6e2;
+  color: var(--ink);
+}
+
+.ldv-tabs button.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+/* 补充视图没有词表与 λ 滑杆，右栏只留说明，把操作项收起来 */
+.ldv.v-other .ldv-terms,
+.ldv.v-other .ldv-lamwrap {
+  display: none;
+}
+
+.ldv.v-other .ldv-meta {
+  margin-top: 10px;
+  line-height: 1.75;
+  font-size: calc(15px * var(--ts));
+  color: var(--muted);
+}

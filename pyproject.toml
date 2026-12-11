@@ -1,0 +1,16 @@
+[build-system]
+requires = [
+    "setuptools>=61",
+    "wheel",
+    # 编译期只声明下限，实际用哪一代 numpy 由构建环境决定；
+    # 两代 numpy 的扩展互不通用，发布 wheel 时必须固定
+    "numpy>=1.18.5",
+    "Cython>=3.1",
+]
+build-backend = "setuptools.build_meta"
+
+[tool.pytest.ini_options]
+# umap/tests 是 umap-learn 原样带过来的用例，写的是 import umap，
+# 在纯 pylda 环境必然收集失败，默认不进入收集范围
+testpaths = ["test"]
+norecursedirs = ["umap/tests", "build", "dist", "tmp_*"]
