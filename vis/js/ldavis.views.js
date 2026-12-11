@@ -330,8 +330,8 @@
                             'One model; ribbon width is the topic mean share per slice, '
                             + 'each slice sums to 1, so there are no births or deaths'), 66);
     var labH = 15 * v.fontScale + 16;
-    var area = box(v, 40, 40, 40, labH + 12 + cap.h + 10);
-    var top = area.y + area.h * 0.05, bot = area.y + area.h * 0.95;
+    var area = box(v, 56, 46, 46, labH + 20 + cap.h + 12);
+    var top = area.y + area.h * 0.06, bot = area.y + area.h * 0.94;
     var hgt = bot - top;
     var k = nodes[0].length;
     var col = function (i, j) {
@@ -342,24 +342,35 @@
 
     // 只有一段时没有时间维度，退化成一根竖条
     if (n === 1) {
-      var bw = Math.min(90, area.w * 0.22), bx = area.x + (area.w - bw) / 2;
+      var bw = Math.min(96, area.w * 0.24), bx = area.x + (area.w - bw) / 2;
       var yy = top;
       for (var q1 = 0; q1 < k; q1++) {
         var s1 = (nodes[0][q1] || {}).s || 0, hh1 = s1 * hgt;
-        ctx.fillStyle = col(0, q1);
+        var g1 = ctx.createLinearGradient(bx, 0, bx + bw, 0);
+        g1.addColorStop(0, shade(col(0, q1), 0.10));
+        g1.addColorStop(1, shade(col(0, q1), -0.08));
+        ctx.fillStyle = g1;
         ctx.fillRect(bx, yy, bw, Math.max(hh1, 0.6));
+        if (q1 > 0) {
+          ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+          ctx.lineWidth = 0.8;
+          ctx.beginPath();
+          ctx.moveTo(bx, yy);
+          ctx.lineTo(bx + bw, yy);
+          ctx.stroke();
+        }
         yy += hh1;
       }
       ctx.fillStyle = v.S.labelInk;
       ctx.font = v.fnt('500', 11);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
-      ctx.fillText(String(slices[0]), bx + bw / 2, bot + 8);
-      drawCap(v, cap, area.x, bot + labH + 10);
+      ctx.fillText(String(slices[0]), bx + bw / 2, bot + 10);
+      drawCap(v, cap, area.x, bot + labH + 14);
       return;
     }
 
-    var pad = Math.min(30, area.w * 0.04);
+    var pad = Math.min(26, area.w * 0.035);
     var x0 = area.x + pad, x1 = area.x + area.w - pad;
     var xi = function (i) { return x0 + (x1 - x0) * i / (n - 1); };
     var xs = [], bounds = [];
@@ -404,22 +415,67 @@
     var lines = [];
     for (var j2 = 0; j2 <= k; j2++) { lines.push(curve(bounds[j2])); }
 
+    ctx.save();
+    roundPath(ctx, x0, top, x1 - x0, hgt, 7);
+    ctx.clip();
+
     for (var j3 = 0; j3 < k; j3++) {
       var up = lines[j3 + 1], lo = lines[j3];
+      var base = col(0, j3);
+      // 斜向明度渐变，左上提亮、右下压暗，色带才有厚度，不像硬色卡
+      var g2 = ctx.createLinearGradient(x0, top, x1, bot);
+      g2.addColorStop(0, shade(base, 0.26));
+      g2.addColorStop(0.5, shade(base, 0.04));
+      g2.addColorStop(1, shade(base, -0.18));
       ctx.beginPath();
       ctx.moveTo(up[0][0], up[0][1]);
       for (var p = 1; p < up.length; p++) { ctx.lineTo(up[p][0], up[p][1]); }
-      // 下边界多压半像素，相邻色带之间不留白缝
-      for (var q = lo.length - 1; q >= 0; q--) { ctx.lineTo(lo[q][0], lo[q][1] + 0.6); }
+      for (var q = lo.length - 1; q >= 0; q--) { ctx.lineTo(lo[q][0], lo[q][1]); }
       ctx.closePath();
-      ctx.fillStyle = col(0, j3);
+      ctx.fillStyle = g2;
       ctx.fill();
     }
 
+    // 内部边界描一道极细白线，代替把下边界压半像素的硬拼接
+    ctx.strokeStyle = 'rgba(255,255,255,0.38)';
+    ctx.lineWidth = 0.8;
+    for (var jb = 1; jb < k; jb++) {
+      var ln = lines[jb];
+      ctx.beginPath();
+      ctx.moveTo(ln[0][0], ln[0][1]);
+      for (var pb = 1; pb < ln.length; pb++) { ctx.lineTo(ln[pb][0], ln[pb][1]); }
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // 段间竖线很淡，只用来读数，不与色带抢视觉
+    ctx.strokeStyle = ink(v, 0.12);
+    ctx.lineWidth = 1;
+    for (var sd = 1; sd < n - 1; sd++) {
+      ctx.beginPath();
+      ctx.moveTo(xi(sd), top);
+      ctx.lineTo(xi(sd), bot);
+      ctx.stroke();
+    }
+
+    // 色带是占比堆叠，左侧标三个端点，读者不必自己估高度
+    ctx.fillStyle = v.S.muted;
+    ctx.font = v.fnt('400', 9);
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    var tickName = ['0', '50%', '100%'];
+    var tickY = [bot, (top + bot) / 2, top];
+    for (var yt = 0; yt < 3; yt++) {
+      ctx.fillText(tickName[yt], x0 - 8, tickY[yt]);
+    }
+
     // 占比只标首段与末段，中间段太密会互相压住
+    // 标签贴着色带两端内缘，白字加深色描边，浅色带上也读得清
     var marks = [0, n - 1];
     for (var mi = 0; mi < marks.length; mi++) {
-      var ii = marks[mi], ax = xi(ii);
+      var ii = marks[mi];
+      var left = mi === 0;
+      var ax = left ? x0 + 10 : x1 - 10;
       for (var j4 = 0; j4 < k; j4++) {
         var nd = nodes[ii][j4] || {};
         var yTop = top + hgt * (1 - bounds[j4 + 1][ii]);
@@ -427,20 +483,31 @@
         if (yBot - yTop < 15 * v.fontScale) { continue; }
         var txt = (nd.p === undefined ? '' : 'T' + nd.p + ' ') + Math.round((nd.s || 0) * 100) + '%';
         ctx.font = v.fnt('600', 10);
-        ctx.textAlign = 'center';
+        ctx.textAlign = left ? 'left' : 'right';
         ctx.textBaseline = 'middle';
-        var tw = ctx.measureText(txt).width;
-        var bh = 13 * v.fontScale;
-        ctx.globalAlpha = 0.8;
-        ctx.fillStyle = '#000000';
-        ctx.fillRect(ax - tw / 2 - 4, (yTop + yBot) / 2 - bh / 2, tw + 8, bh);
-        ctx.globalAlpha = 1;
+        ctx.lineWidth = 2.4;
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = 'rgba(0,0,0,0.32)';
+        ctx.strokeText(txt, ax, (yTop + yBot) / 2);
         ctx.fillStyle = '#ffffff';
         ctx.fillText(txt, ax, (yTop + yBot) / 2);
       }
     }
 
-    ctx.fillStyle = v.S.labelInk;
+    // 时间轴：一条细线加每段短刻度，段名挂在刻度下方
+    ctx.strokeStyle = ink(v, 0.22);
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x0, bot + 0.5);
+    ctx.lineTo(x1, bot + 0.5);
+    ctx.stroke();
+    for (var st = 0; st < n; st++) {
+      ctx.beginPath();
+      ctx.moveTo(xi(st), bot + 0.5);
+      ctx.lineTo(xi(st), bot + 4.5);
+      ctx.stroke();
+    }
+
     ctx.font = v.fnt('500', 11);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
@@ -451,15 +518,15 @@
       if (nm.length > 10) { nm = nm.slice(0, 10); }
       ctx.fillStyle = v.S.labelInk;
       ctx.font = v.fnt('500', 11);
-      ctx.fillText(nm, xi(si), bot + 8);
+      ctx.fillText(nm, xi(si), bot + 10);
       var cnt = fl.counts && fl.counts[si];
       if (cnt !== undefined && cnt !== null) {
         ctx.fillStyle = v.S.muted;
         ctx.font = v.fnt('400', 10);
-        ctx.fillText(cnt + ' 篇', xi(si), bot + 8 + 15 * v.fontScale);
+        ctx.fillText(cnt + ' 篇', xi(si), bot + 10 + 15 * v.fontScale);
       }
     }
-    drawCap(v, cap, area.x, bot + labH + 10);
+    drawCap(v, cap, area.x, bot + labH + 14);
   };
 
   // 分阶段对齐：每个阶段一列节点，节点高为占比，相邻阶段按匹配关系连成带
@@ -876,6 +943,31 @@
     if (!m) { return null; }
     var n = parseInt(m[1], 16);
     return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+
+  // amt 为正往白走，为负往黑走，用来给色带做纵向明度渐变
+  function shade(hex, amt) {
+    var c = parseHex(hex);
+    if (!c) { return hex; }
+    var to = amt >= 0 ? 255 : 0, p = Math.abs(amt);
+    var f = function (i) { return Math.round(c[i] + (to - c[i]) * p); };
+    return 'rgb(' + f(0) + ',' + f(1) + ',' + f(2) + ')';
+  }
+
+  // 圆角路径，用来把整块色带裁成圆角卡片，canvas 自带的 roundRect 旧内核没有
+  function roundPath(ctx, x, y, w, h, r) {
+    var rr = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rr, y);
+    ctx.lineTo(x + w - rr, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + rr);
+    ctx.lineTo(x + w, y + h - rr);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
+    ctx.lineTo(x + rr, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - rr);
+    ctx.lineTo(x, y + rr);
+    ctx.quadraticCurveTo(x, y, x + rr, y);
+    ctx.closePath();
   }
 
   // 多主题同屏：按主题数切格子，每格一个词云，格头写主题号与占比
