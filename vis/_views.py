@@ -365,8 +365,9 @@ def _cloud(topic_term_dists, vocab, terms=60):
 def _topic_flow_single(doc_topic_dists, time_slices=None, n_slices=4):
     """一个模型跑全语料，再按段统计各主题平均占比。
 
-    主题身份由模型固定，所以带子只连同一个主题，没有生灭。这条口径回答的是
-    "同一组主题的强度怎么变"，比按段分训稳，但看不到主题内容与结构的演化。
+    主题身份由模型固定，所以没有生灭。这条口径回答的是"同一组主题的强度怎么变"，
+    比按段分训稳，但看不到主题内容与结构的演化。页面把它画成连续色带河流，带宽就是
+    该主题在该段的占比；links 仍一并返回，供外部按原来的平行带自绘。
     """
     dt = np.asarray(doc_topic_dists, dtype="float64")
     n, k = dt.shape

@@ -307,8 +307,163 @@
     drawCap(v, cap, b.x, lTop + legendH + 8);
   };
 
-  // 主题演变：每个时间片一条竖柱，柱内按主题占比分段，相邻片段用同主题的带状连接
+  // 主题演变按口径分派：单模型切成色带河流，分阶段对齐画成桑基
   V.flow = function (v) {
+    var fl = v.views.flow || {};
+    if ((fl.mode || 'aligned') === 'single') { return V.flowStream(v); }
+    return V.flowSankey(v);
+  };
+
+  // 单模型口径：同一组主题按切片重算占比，画成连续色带堆叠的河流
+  V.flowStream = function (v) {
+    var ctx = v.ctx;
+    var fl = v.views.flow || {};
+    var nodes = fl.nodes || [];
+    var slices = fl.slices || [];
+    var n = slices.length;
+    if (!n || !nodes.length) {
+      caption(v, L(v, '没有传入分片数据，河流图需要同一模型的各段占比',
+                     'No slice data; the stream needs per-slice shares from one model'), 20, 24);
+      return;
+    }
+    var cap = capBox(v, L(v, '单模型口径：色带宽度是该主题在该段的平均占比，各段之和恒为1，只有强弱迁移，没有生灭',
+                            'One model; ribbon width is the topic mean share per slice, '
+                            + 'each slice sums to 1, so there are no births or deaths'), 66);
+    var labH = 15 * v.fontScale + 16;
+    var area = box(v, 40, 40, 40, labH + 12 + cap.h + 10);
+    var top = area.y + area.h * 0.05, bot = area.y + area.h * 0.95;
+    var hgt = bot - top;
+    var k = nodes[0].length;
+    var col = function (i, j) {
+      var nd = (nodes[i] || [])[j] || {};
+      var c = (nd.c === undefined ? j : nd.c) % v.palette.length;
+      return v.palette[c];
+    };
+
+    // 只有一段时没有时间维度，退化成一根竖条
+    if (n === 1) {
+      var bw = Math.min(90, area.w * 0.22), bx = area.x + (area.w - bw) / 2;
+      var yy = top;
+      for (var q1 = 0; q1 < k; q1++) {
+        var s1 = (nodes[0][q1] || {}).s || 0, hh1 = s1 * hgt;
+        ctx.fillStyle = col(0, q1);
+        ctx.fillRect(bx, yy, bw, Math.max(hh1, 0.6));
+        yy += hh1;
+      }
+      ctx.fillStyle = v.S.labelInk;
+      ctx.font = v.fnt('500', 11);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'top';
+      ctx.fillText(String(slices[0]), bx + bw / 2, bot + 8);
+      drawCap(v, cap, area.x, bot + labH + 10);
+      return;
+    }
+
+    var pad = Math.min(30, area.w * 0.04);
+    var x0 = area.x + pad, x1 = area.x + area.w - pad;
+    var xi = function (i) { return x0 + (x1 - x0) * i / (n - 1); };
+    var xs = [], bounds = [];
+    for (var b1 = 0; b1 <= k; b1++) { bounds.push([]); }
+    for (var i = 0; i < n; i++) {
+      xs.push(xi(i));
+      var acc = 0;
+      bounds[0][i] = 0;
+      for (var j = 0; j < k; j++) {
+        acc += Math.max((nodes[i][j] || {}).s || 0, 0);
+        bounds[j + 1][i] = Math.min(acc, 1);
+      }
+      bounds[k][i] = 1;
+    }
+
+    // 累计边界天然不减，用单调三次插值平滑后仍然不交叉，也不会冲出色带顺序
+    var curve = function (ys) {
+      var m = ys.length, hh = [], dd = [], tt = [], pts = [];
+      for (var a = 0; a < m - 1; a++) { hh[a] = xs[a + 1] - xs[a]; dd[a] = (ys[a + 1] - ys[a]) / hh[a]; }
+      tt[0] = dd[0]; tt[m - 1] = dd[m - 2];
+      for (var b2 = 1; b2 < m - 1; b2++) {
+        if (dd[b2 - 1] * dd[b2] <= 0) { tt[b2] = 0; }
+        else {
+          var w1 = 2 * hh[b2] + hh[b2 - 1], w2 = hh[b2] + 2 * hh[b2 - 1];
+          tt[b2] = (w1 + w2) / (w1 / dd[b2 - 1] + w2 / dd[b2]);
+        }
+      }
+      var S = 12;
+      for (var c = 0; c < m - 1; c++) {
+        for (var s = 0; s < S; s++) {
+          var u = s / S, u2 = u * u, u3 = u2 * u;
+          var h00 = 2 * u3 - 3 * u2 + 1, h10 = u3 - 2 * u2 + u;
+          var h01 = -2 * u3 + 3 * u2, h11 = u3 - u2;
+          var yv = h00 * ys[c] + h10 * hh[c] * tt[c] + h01 * ys[c + 1] + h11 * hh[c] * tt[c + 1];
+          pts.push([xs[c] + hh[c] * u, top + hgt * (1 - yv)]);
+        }
+      }
+      pts.push([xs[m - 1], top + hgt * (1 - ys[m - 1])]);
+      return pts;
+    };
+
+    var lines = [];
+    for (var j2 = 0; j2 <= k; j2++) { lines.push(curve(bounds[j2])); }
+
+    for (var j3 = 0; j3 < k; j3++) {
+      var up = lines[j3 + 1], lo = lines[j3];
+      ctx.beginPath();
+      ctx.moveTo(up[0][0], up[0][1]);
+      for (var p = 1; p < up.length; p++) { ctx.lineTo(up[p][0], up[p][1]); }
+      // 下边界多压半像素，相邻色带之间不留白缝
+      for (var q = lo.length - 1; q >= 0; q--) { ctx.lineTo(lo[q][0], lo[q][1] + 0.6); }
+      ctx.closePath();
+      ctx.fillStyle = col(0, j3);
+      ctx.fill();
+    }
+
+    // 占比只标首段与末段，中间段太密会互相压住
+    var marks = [0, n - 1];
+    for (var mi = 0; mi < marks.length; mi++) {
+      var ii = marks[mi], ax = xi(ii);
+      for (var j4 = 0; j4 < k; j4++) {
+        var nd = nodes[ii][j4] || {};
+        var yTop = top + hgt * (1 - bounds[j4 + 1][ii]);
+        var yBot = top + hgt * (1 - bounds[j4][ii]);
+        if (yBot - yTop < 15 * v.fontScale) { continue; }
+        var txt = (nd.p === undefined ? '' : 'T' + nd.p + ' ') + Math.round((nd.s || 0) * 100) + '%';
+        ctx.font = v.fnt('600', 10);
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        var tw = ctx.measureText(txt).width;
+        var bh = 13 * v.fontScale;
+        ctx.globalAlpha = 0.8;
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(ax - tw / 2 - 4, (yTop + yBot) / 2 - bh / 2, tw + 8, bh);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(txt, ax, (yTop + yBot) / 2);
+      }
+    }
+
+    ctx.fillStyle = v.S.labelInk;
+    ctx.font = v.fnt('500', 11);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    var every = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(area.w / 64))));
+    for (var si = 0; si < n; si++) {
+      if (si % every !== 0 && si !== n - 1) { continue; }
+      var nm = String(slices[si]);
+      if (nm.length > 10) { nm = nm.slice(0, 10); }
+      ctx.fillStyle = v.S.labelInk;
+      ctx.font = v.fnt('500', 11);
+      ctx.fillText(nm, xi(si), bot + 8);
+      var cnt = fl.counts && fl.counts[si];
+      if (cnt !== undefined && cnt !== null) {
+        ctx.fillStyle = v.S.muted;
+        ctx.font = v.fnt('400', 10);
+        ctx.fillText(cnt + ' 篇', xi(si), bot + 8 + 15 * v.fontScale);
+      }
+    }
+    drawCap(v, cap, area.x, bot + labH + 10);
+  };
+
+  // 分阶段对齐：每个阶段一列节点，节点高为占比，相邻阶段按匹配关系连成带
+  V.flowSankey = function (v) {
     var ctx = v.ctx;
     var fl = v.views.flow || {};
     var nodes = fl.nodes || [];
@@ -319,16 +474,12 @@
                      'No stage models supplied; the evolution view needs one model per stage'), 20, 24);
       return;
     }
-    var mode = fl.mode || 'aligned';
     var th = (fl.threshold || 0).toFixed(2);
     // 柱下两行标签：片段名与篇数；页脚接在标签之后，先把两块高度算出来再定柱高
-    var capText = mode === 'single'
-      ? L(v, '同一模型按文档顺序切片，柱内是各主题在该段的平均占比，带子是同主题在相邻段的延续量',
-            'One model, sliced in document order; ribbons carry the same topic across slices')
-      : L(v, '分阶段训练后按主题高频词的余弦相似度对齐，相似度≥' + th + '才连线；'
-             + '只有出边的主题在下段消亡，只有入边的是新生，虚线框标出这两类',
-            'Stages trained separately, topics aligned by cosine over top terms; '
-             + 'links below ' + th + ' are deaths or births, dashed boxes mark them');
+    var capText = L(v, '分阶段各训一个模型，按主题高频词余弦对齐，相似度≥' + th + '才连线；'
+                       + '只有出边为消亡，只有入边为新生，虚线框标出',
+                      'Stages trained separately, topics aligned by cosine over top terms; '
+                      + 'links below ' + th + ' are deaths or births, dashed boxes mark them');
     var cap = capBox(v, capText, 66);
     var labH = 15 * v.fontScale + 16;
     var area = box(v, 40, 40, 40, labH + 12 + cap.h + 10);
@@ -810,9 +961,11 @@
     if (kind === 'flow') {
       var fm = (views && views.flow && views.flow.mode) || 'aligned';
       if (fm === 'single') {
-        return zh ? '同一模型下的分片统计，主题身份固定，只有占比升降，没有生灭。'
-                  + '要看主题内容的出现与消失，得换成分阶段训练再对齐的口径。'
-                  : 'Single model, shares per slice; no births or deaths.';
+        return zh ? '单模型口径画成色带河流：横轴是切片，色带宽度是该主题在该段的平均占比，'
+                  + '各段之和恒为1，所以一条变宽必然挤压其余。主题身份固定，只有强弱迁移，没有生灭。'
+                  + '要看主题内容的出现与消失，得换成分阶段训练再对齐的口径，那张画成桑基。'
+                  : 'Single-model mode is drawn as a stream: ribbon width is the topic share, '
+                  + 'each slice sums to 1, so a widening band squeezes the rest. No births or deaths.';
       }
       var th = (((views && views.meta && views.meta.threshold) || 0)).toFixed(2);
       return zh ? '每段单独训练一个模型，主题号跨段没有意义，所以按主题高频词的余弦相似度重新对齐，'

@@ -75,16 +75,16 @@ open("主题图.html", "w", encoding="utf-8").write(html)
 
 ## 主题演变
 
-两套口径，回答的问题不一样。
+两套口径，回答的问题不一样，画出来的图型也不一样。
 
-单模型分片，看同一批主题的强弱变化，主题身份固定，没有生灭：
+单模型分片，看同一批主题的强弱变化，主题身份固定，没有生灭。页面画成连续色带河流，色带宽度就是该主题在该段的平均占比，各段之和恒为1：
 
 ```python
 views = pylda.vis.prepare_views(ttd, dtd, vocab, tf, corpus=texts,
                                 flow_mode="single", time_slices=labels)
 ```
 
-分阶段对齐，看主题集合的结构变化，含新生、消亡、分裂、合并：
+分阶段对齐，看主题集合的结构变化，含新生、消亡、分裂、合并。页面画成桑基，节点是阶段与主题的组合，边是匹配关系：
 
 ```python
 models = [LdaModel(corpus=seg, id2word=dct, num_topics=8, random_state=42)
