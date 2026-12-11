@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: pypa/cibuildwheel@v2.22
+      - uses: pypa/cibuildwheel@v4.3
         env:
           # 3.8 装不到 numpy 2，扩展改用随包的 np1 C，运行期也只会遇到 numpy 1.x
           CIBW_BUILD: "cp38-*"
@@ -42,7 +42,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: pypa/cibuildwheel@v2.22
+      - uses: pypa/cibuildwheel@v4.3
         env:
           # 同一版本号下，cp39 起的 wheel 一律用 numpy 2 编译，元数据要求 numpy>=2；
           # 想在 numpy 1.x 上跑只能从源码装，见 docs/PUBLISHING.md
