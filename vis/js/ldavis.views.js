@@ -164,7 +164,9 @@
     // 叶子标签落在图下方约 32 像素，页脚接在标签之后，两块都算进底部留白
     var cap = capBox(v, L(v, '平均连接层次聚类，纵轴为归一化合并高度，横轴为聚类后的主题次序',
                           'Average-linkage tree; vertical axis is normalised merge height'), 84);
-    var b = box(v, 84, 44, 40, 34 + 24 + cap.h + 10);
+    var area = box(v, 84, 44, 40, 34 + 24 + cap.h + 10);
+    // 树铺满整块可用高度会拉得又细又长，取一半高度并居中
+    var b = { x: area.x, y: area.y + area.h * 0.25, w: area.w, h: area.h * 0.5 };
     if (!segs.length) {
       caption(v, L(v, '主题数不足两个，无法聚类', 'Need at least two topics to cluster'), 20, 24);
       return;
