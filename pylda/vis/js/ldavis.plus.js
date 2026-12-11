@@ -1242,8 +1242,8 @@
         if (rect.x < 4 || rect.x + rect.w > this.w - 4) { continue; }
         if (rect.y < 4 || rect.y + rect.h > plotH - 4) { continue; }
         var bad = false;
-        for (var m = 0; m < boxes.length && !bad; m++) {
-          if (hitsCircle(rect.x, rect.y, rect.w, rect.h, boxes[m])) { bad = true; }
+        for (var bi = 0; bi < boxes.length && !bad; bi++) {
+          if (hitsCircle(rect.x, rect.y, rect.w, rect.h, boxes[bi])) { bad = true; }
         }
         for (var q = 0; q < placed.length && !bad; q++) {
           if (hitsRect(rect, placed[q])) { bad = true; }

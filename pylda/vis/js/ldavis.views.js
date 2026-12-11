@@ -27,17 +27,27 @@
   }
 
   function box(v, l, t, r, b) {
-    return { x: l, y: t, w: Math.max(v.w - l - r, 40), h: Math.max(v.h - t - b, 40) };
+    var o = { x: l, y: t, w: Math.max(v.w - l - r, 40), h: Math.max(v.h - t - b, 40) };
+    v.boxRect = o;
+    return o;
   }
 
   // 画布内的说明文字统一走这里，字号跟随主查看器的字号档位
-  // 页脚口径：画布右端放不下就折行，折出来的行往上一行行叠，
-  // 英文句子比中文长得多，不折会直接画出画布右边
+  // 空态提示只有一行，直接写在左上角，不参与页脚排版
   function caption(v, text, x, y) {
     var ctx = v.ctx;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = v.S.muted;
+    ctx.font = v.fnt('400', 11);
+    ctx.fillText(text, x, y);
+  }
+
+  var CAP_GAP = 15;  // 页脚行距
+
+  // 页脚折行：先按字号量出要占几行，视图据此在底部留够高度，文字才不会压到图上
+  function capLines(v, text, x) {
+    var ctx = v.ctx;
     ctx.font = v.fnt('400', 11);
     var maxW = Math.max(80, v.w - x - 24);
     var lines = [];
@@ -52,9 +62,29 @@
       }
     }
     if (cur) { lines.push(cur); }
-    var lineH = 14 * (v.fontScale || 1);
-    for (var k = 0; k < lines.length; k++) {
-      ctx.fillText(lines[k], x, y - (lines.length - 1 - k) * lineH);
+    return lines;
+  }
+
+  // 页脚占位：lineH 是行距，h 是整块高度，视图把它算进底部留白
+  function capBox(v, text, x) {
+    var lines = capLines(v, text, x);
+    var lineH = CAP_GAP * (v.fontScale || 1);
+    return { lines: lines, lineH: lineH, h: lines.length * lineH };
+  }
+
+  // 从上往下画，第一行落在 y，逐行加行距，不会往图上顶
+  // 兜底：万一某个视图的底部留白算少了，这里把整块页脚上提，绝不让它越出画布
+  function drawCap(v, cap, x, y) {
+    var ctx = v.ctx;
+    var over = y + cap.h - (v.h - 2);
+    if (over > 0) { y -= over; }
+    v.capRect = { x: x, y: y, w: v.w - x - 8, h: cap.h, lines: cap.lines.length };
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = v.S.muted;
+    ctx.font = v.fnt('400', 11);
+    for (var k = 0; k < cap.lines.length; k++) {
+      ctx.fillText(cap.lines[k], x, y + cap.lineH / 2 + k * cap.lineH);
     }
   }
 
@@ -75,7 +105,10 @@
       caption(v, L(v, '没有可用的相似度矩阵', 'No similarity matrix available'), 20, 24);
       return;
     }
-    var b = box(v, 78, 46, 34, 62);
+    // 页脚高度先量出来再定绘图区，否则长句子折到第二行就会压住格子
+    var cap = capBox(v, L(v, 'Jensen-Shannon 距离，格子越深越相似，对角线为 0',
+                          'Jensen-Shannon distance; darker cells are closer, diagonal reads 0'), 78);
+    var b = box(v, 78, 46, 34, 40 + cap.h + 14);
     var size = Math.min(b.w, b.h);
     var cw = size / n;
     var maxd = 1e-9;
@@ -115,9 +148,7 @@
       ctx.textAlign = 'right';
       ctx.font = v.fnt('600', 11);
     }
-    caption(v, L(v, 'Jensen-Shannon 距离，格子越深越相似，对角线为 0',
-                   'Jensen-Shannon distance; darker cells are closer, diagonal reads 0'),
-            ox, oy + size + 24);
+    drawCap(v, cap, ox, oy + size + 14);
   };
 
   // 层次聚类树：叶子是主题，纵向是平均连接距离，越高说明两类主题越晚才并到一起
@@ -127,7 +158,10 @@
     var segs = cl.segments || [];
     var leaves = cl.leaves || [];
     var n = leaves.length;
-    var b = box(v, 84, 44, 40, 96);
+    // 叶子标签落在图下方约 32 像素，页脚接在标签之后，两块都算进底部留白
+    var cap = capBox(v, L(v, '平均连接层次聚类，纵轴为归一化合并高度，横轴为聚类后的主题次序',
+                          'Average-linkage tree; vertical axis is normalised merge height'), 84);
+    var b = box(v, 84, 44, 40, 34 + 24 + cap.h + 10);
     if (!segs.length) {
       caption(v, L(v, '主题数不足两个，无法聚类', 'Need at least two topics to cluster'), 20, 24);
       return;
@@ -181,9 +215,7 @@
       ctx.fillStyle = v.S.labelInk;
       ctx.fillText(String(v.topics[leaves[i]]), cx, top + 21);
     }
-    caption(v, L(v, '平均连接层次聚类，纵轴为归一化合并高度，横轴为聚类后的主题次序',
-                   'Average-linkage tree; vertical axis is normalised merge height'),
-            b.x, b.y + b.h + 56);
+    drawCap(v, cap, b.x, b.y + b.h + 44);
   };
 
   // 文档分布：文档主题向量灌进 UMAP 降到二维，颜色取该文档最可能的主题
@@ -192,17 +224,40 @@
     var dm = v.views.docmap || {};
     var xs = dm.x || [];
     var n = xs.length;
-    var b = box(v, 34, 34, 34, 76);
     if (!n) {
       caption(v, L(v, '没有可用的文档向量，或文档数太少',
                      'No document vectors, or too few documents'), 20, 24);
       return;
     }
-    var minx = 1e9, maxx = -1e9, miny = 1e9, maxy = -1e9;
+    var b, minx = 1e9, maxx = -1e9, miny = 1e9, maxy = -1e9;
     for (var i = 0; i < n; i++) {
       minx = Math.min(minx, xs[i]); maxx = Math.max(maxx, xs[i]);
       miny = Math.min(miny, dm.y[i]); maxy = Math.max(maxy, dm.y[i]);
     }
+    // 图例按可用宽度先排一遍，量出占几行；行数加口径行数决定底部留白，
+    // 主题一多图例会折行，固定 76 像素的底边会让第二行图例压到画布外
+    var counts = {};
+    for (var q0 = 0; q0 < n; q0++) { counts[dm.topic[q0]] = (counts[dm.topic[q0]] || 0) + 1; }
+    ctx.font = v.fnt('500', 11);
+    var legendW = Math.max(v.w - 34 - 34, 80);
+    var chips = [], chipX = 0, legendRow = 0;
+    for (var ci0 = 0; ci0 < v.topics.length; ci0++) {
+      var label0 = L(v, '主题 ' + v.topics[ci0] + '  ' + (counts[ci0] || 0) + ' 篇',
+                        'Topic ' + v.topics[ci0] + '  ' + (counts[ci0] || 0) + ' docs');
+      var wlab0 = ctx.measureText(label0).width + 26;
+      if (chipX + wlab0 > legendW && chipX > 0) { chipX = 0; legendRow++; }
+      chips.push({ label: label0, x: chipX, row: legendRow, i: ci0 });
+      chipX += wlab0;
+    }
+    var rowH = 20 * v.fontScale;
+    var legendH = (legendRow + 1) * rowH;
+    var cap = capBox(v, L(v, 'UMAP 降维后的文档分布，共 ' + (dm.total || n) + ' 篇'
+                            + (dm.total && dm.total > n ? '，随机抽样 ' + n + ' 篇绘制' : '')
+                            + '，颜色为主题归属，透明度为归属置信度',
+                            'UMAP projection of ' + (dm.total || n) + ' documents'
+                            + (dm.total && dm.total > n ? ', ' + n + ' sampled for drawing' : '')
+                            + '; colour is the dominant topic, alpha the confidence'), 34);
+    var b = box(v, 34, 34, 34, 12 + legendH + 10 + cap.h + 10);
     var spanx = Math.max(maxx - minx, 1e-6);
     var spany = Math.max(maxy - miny, 1e-6);
     var k = Math.min((b.w - 24) / spanx, (b.h - 24) / spany);
@@ -227,34 +282,22 @@
     }
     ctx.globalAlpha = 1;
 
-    // 底部图例：每个主题一个色点加样本数
-    var counts = {};
-    for (var q = 0; q < n; q++) { counts[dm.topic[q]] = (counts[dm.topic[q]] || 0) + 1; }
-    var lx = b.x, ly = b.y + b.h + 26;
+    // 底部图例：每个主题一个色点加样本数，位置沿用上面量好的行与列
+    var lTop = b.y + b.h + 12;
     ctx.font = v.fnt('500', 11);
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    for (var ci = 0; ci < v.topics.length; ci++) {
-      var label = L(v, '主题 ' + v.topics[ci] + '  ' + (counts[ci] || 0) + ' 篇',
-                       'Topic ' + v.topics[ci] + '  ' + (counts[ci] || 0) + ' docs');
-      var wlab = ctx.measureText(label).width + 26;
-      if (lx + wlab > b.x + b.w) { lx = b.x; ly += 20 * v.fontScale; }
-      ctx.fillStyle = v.palette[ci % v.palette.length];
+    for (var ci = 0; ci < chips.length; ci++) {
+      var chip = chips[ci];
+      var ly = lTop + chip.row * rowH + rowH / 2;
+      ctx.fillStyle = v.palette[chip.i % v.palette.length];
       ctx.beginPath();
-      ctx.arc(lx + 5, ly, 5, 0, Math.PI * 2);
+      ctx.arc(b.x + chip.x + 5, ly, 5, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = v.S.labelInk;
-      ctx.fillText(label, lx + 14, ly);
-      lx += wlab;
+      ctx.fillText(chip.label, b.x + chip.x + 14, ly);
     }
-    var sampled = !!(dm.total && dm.total > n);
-    caption(v, L(v, 'UMAP 降维后的文档分布，共 ' + (dm.total || n) + ' 篇'
-                   + (sampled ? '，随机抽样 ' + n + ' 篇绘制' : '')
-                   + '，颜色为主题归属，透明度为归属置信度',
-                   'UMAP projection of ' + (dm.total || n) + ' documents'
-                   + (sampled ? ', ' + n + ' sampled for drawing' : '')
-                   + '; colour is the dominant topic, alpha the confidence'),
-            b.x, b.y + b.h + 26 + 26);
+    drawCap(v, cap, b.x, lTop + legendH + 8);
   };
 
   // 主题演变：每个时间片一条竖柱，柱内按主题占比分段，相邻片段用同主题的带状连接
@@ -269,7 +312,15 @@
       return;
     }
     var kk = shares[0].length;
-    var b = box(v, 66, 40, 66, 74);
+    // 柱下两行标签：片段名与篇数；页脚接在标签之后，先把两块高度算出来再定柱高
+    var cap = capBox(v, (v.views.meta && v.views.meta.timeGiven)
+                       ? L(v, '按文档时间标签切片，带状宽度为相邻片段的同主题延续量',
+                             'Sliced by document time labels; ribbon width is the shared share between slices')
+                       : L(v, '语料无时间戳，按文档顺序等分四段，带宽为同主题延续量',
+                             'No timestamps; four equal slices in document order, ribbon width is the shared share'),
+                    66);
+    var labH = 15 * v.fontScale + 16;
+    var b = box(v, 66, 40, 66, labH + 12 + cap.h + 10);
     var colW = Math.max(14, Math.min(30, b.w / (n * 3.2)));
     var span = b.w - colW;
     var xi = function (i) { return n === 1 ? b.x : b.x + span * i / (n - 1); };
@@ -322,29 +373,30 @@
       ctx.font = v.fnt('500', 11);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
-      ctx.fillText(slices[c], x + colW / 2, b.y + b.h + 10);
+      ctx.fillText(slices[c], x + colW / 2, b.y + b.h + 8);
       ctx.fillStyle = v.S.muted;
       ctx.font = v.fnt('400', 10);
       ctx.fillText((fl.counts && fl.counts[c] !== undefined ? fl.counts[c] : '') + ' 篇',
-                   x + colW / 2, b.y + b.h + 10 + 15 * v.fontScale);
+                   x + colW / 2, b.y + b.h + 8 + 15 * v.fontScale);
     }
-    caption(v, (v.views.meta && v.views.meta.timeGiven)
-              ? '按文档时间标签切片，带状宽度为相邻片段的同主题延续量'
-              : '语料无时间戳，按文档顺序等分四段，带宽为同主题延续量',
-            b.x, b.y + b.h + 10 + 34 * v.fontScale);
+    drawCap(v, cap, b.x, b.y + b.h + labH + 10);
   };
 
   // 关键词共现网络：节点是高频词，连线宽度是同一文档内的共现次数，颜色取该词最偏的主题
   V.network = function (v) {
     var ctx = v.ctx;
     var nw = v.views.network;
-    var b = box(v, 40, 36, 40, 56);
     if (!nw || !nw.nodes || !nw.nodes.length) {
       caption(v, L(v, '没有提供语料，无法统计共现',
                      'No corpus supplied, co-occurrence cannot be counted'), 20, 24);
       return;
     }
     var nodes = nw.nodes;
+    var cap = capBox(v, L(v, '取语料频次前 ' + nodes.length + ' 词，共 ' + nw.edges.length
+                          + ' 条共现边，节点颜色为最偏向的主题',
+                          'Top ' + nodes.length + ' terms, ' + nw.edges.length
+                          + ' co-occurrence edges; node colour is the most tilted topic'), 40);
+    var b = box(v, 40, 36, 40, 14 + cap.h + 10);
     var k = Math.min(b.w, b.h) / 2 - 6;
     var cx = b.x + b.w / 2, cy = b.y + b.h / 2;
     var px = function (x) { return cx + x * k; };
@@ -425,11 +477,7 @@
       ctx.fill();
       ctx.globalAlpha = 1;
     }
-    caption(v, L(v, '取语料频次前 ' + nodes.length + ' 词，共 ' + nw.edges.length
-                   + ' 条共现边，节点颜色为最偏向的主题',
-                   'Top ' + nodes.length + ' terms, ' + nw.edges.length
-                   + ' co-occurrence edges; node colour is the most tilted topic'),
-            b.x, b.y + b.h + 26);
+    drawCap(v, cap, b.x, b.y + b.h + 12);
   };
 
   // ---------- 词云 ----------
@@ -646,12 +694,14 @@
       caption(v, L(v, '没有可用的主题词分布', 'No topic-term distribution available'), 20, 24);
       return;
     }
-    var b = box(v, 26, 26, 26, 26);
+    var cap = capBox(v, L(v, '字号按该词在主题内的概率非线性映射，权重越大越靠中心；'
+                            + '形状由工具栏下拉框切换，导出时每个主题单独出一张',
+                            'Font size follows term probability; heavier terms sit nearer the centre; '
+                            + 'export writes one PNG per topic'), 26);
+    var b = box(v, 26, 26, 26, cap.h + 30);
     var cols = Math.ceil(Math.sqrt(n));
     var rows = Math.ceil(n / cols);
-    // 主题少时格子别拉得太长，留一条页脚写口径
-    var foot = 26;
-    var cw = b.w / cols, ch = (b.h - foot) / rows;
+    var cw = b.w / cols, ch = b.h / rows;
     var gap = Math.min(14, cw * 0.06);
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
@@ -682,14 +732,11 @@
       V.drawCloudCell(v, ctx, i, { x: cell.x, y: cell.y + 34, w: cell.w, h: cell.h - 34 },
                       v.shapeName, { maxScale: 0.24 });
     }
-    caption(v, L(v, '字号按该词在主题内的概率非线性映射，权重越大越靠中心；'
-                   + '形状由工具栏下拉框切换，导出时每个主题单独出一张',
-                   'Font size follows term probability; heavier terms sit nearer the centre; '
-                   + 'export writes one PNG per topic'),
-            b.x, b.y + b.h - 4);
+    drawCap(v, cap, b.x, b.y + b.h + 12);
   };
 
   V.render = function (v, kind) {
+    v.capRect = null;
     if (kind === 'sim') { return V.sim(v); }
     if (kind === 'cluster') { return V.cluster(v); }
     if (kind === 'docmap') { return V.docmap(v); }
