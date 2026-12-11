@@ -17,6 +17,7 @@
       legendSize: '面积 ∝ 主题占比',
       legendColor: '颜色区分主题',
       legendHint: '滚轮缩放，拖空白平移，拖气泡移动单点，Shift 拖动或点框选拉框放大',
+      legendHintPlot: '滚轮缩放，拖空白平移，Shift 拖动或点框选拉框放大',
       box: '框选',
       boxTip: '在图上拖出矩形，松开后整块按同一比例放大并居中，气泡与文字一起放大；一次放大后自动退出',
       termsDefault: '全部主题的高频词',
@@ -55,6 +56,7 @@
       legendSize: 'area ∝ prevalence',
       legendColor: 'colour = topic',
       legendHint: 'wheel to zoom, drag canvas to pan, drag a bubble to move it, Shift+drag to box zoom',
+      legendHintPlot: 'wheel to zoom, drag canvas to pan, Shift+drag to box zoom',
       box: 'Box',
       boxTip: 'drag a rectangle to magnify that region by a single scale, bubbles and labels grow together; exits after one zoom',
       termsDefault: 'Top terms across all topics',
@@ -438,8 +440,41 @@
     this.selRect = null;
     if (this.boxMode) { this.toggleBox(); }
     this.hideTip();
+    this.applyHead();
     this.renderTerms();
+    // 每张图各自铺满画布：切页签按当前容器重算尺寸，并把上一张图的缩放手势清掉，
+    // 否则气泡图让给词表的那点宽度会被带到后面几张图上，右侧留一条空白
+    this.userMoved = false;
+    this.resize();
+    if (kind === 'bubble') { this.fitView(); }
     this.draw();
+  };
+
+  // 页头与页脚跟着页签换，气泡图的文案只属于气泡图
+  Viewer.prototype.applyHead = function () {
+    var t = I18N[this.lang];
+    var V = global.LDV_VIEWS;
+    var h = (V && V.head) ? V.head(this.tab, this.lang, this.views) : null;
+    if (!h) { h = { title: t.title, subtitle: t.subtitle, caption: t.caption }; }
+    var self = this;
+    var put = function (key, val) {
+      var el = self.root.querySelector('[data-key="' + key + '"]');
+      if (el && val && !self.dirty[key]) { el.textContent = val; }
+    };
+    put('title', h.title);
+    put('subtitle', h.subtitle);
+    put('caption', h.caption);
+    // 词表相关的控件只属于气泡页签，别的图没有词表可导，按钮与搜索框一并收起
+    var csvBtn = self.root.querySelector('[data-act="csv"]');
+    if (csvBtn) { csvBtn.style.display = this.tab === 'bubble' ? '' : 'none'; }
+    var search = self.root.querySelector('#ldv-search');
+    if (search) { search.style.display = this.tab === 'bubble' ? '' : 'none'; }
+    // 操作提示也跟着图走，后面几张图没有气泡可拖，留着气泡的说法就是串
+    var hint = self.root.querySelector('[data-i18n="legendHint"]');
+    if (hint) {
+      var drag = this.tab === 'bubble' || this.tab === 'docmap';
+      hint.textContent = drag ? t.legendHint : t.legendHintPlot;
+    }
   };
 
   // 补充视图共用一套缩放平移：世界坐标就是画布坐标，k=1、t=0 时与原图重合
@@ -1421,6 +1456,7 @@
       tabs.outerHTML = this.tabsHTML();
       this.bindTabs();
     }
+    this.applyHead();
     this.renderTerms();
     this.draw();
   };

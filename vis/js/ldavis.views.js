@@ -1030,6 +1030,62 @@
     if (kind === 'cloud') { return V.cloud(v); }
   };
 
+  // 页头与页脚的文案：每张图各说各的，切页签整组替换，避免把气泡图的说明带到别的图
+  V.head = function (kind, lang, views) {
+    var zh = lang !== 'en';
+    if (kind === 'sim') {
+      return zh
+        ? { title: '主题相似度', subtitle: '格子深浅是两个主题词分布之间的Jensen-Shannon相似度，对角线为自己',
+            caption: '注：行列都是主题，格值越小表示两个主题用词越接近' }
+        : { title: 'Topic Similarity', subtitle: 'Cell shade is Jensen-Shannon similarity between topic-term distributions',
+            caption: 'Note: rows and columns are topics; smaller values mean closer wording' };
+    }
+    if (kind === 'cluster') {
+      return zh
+        ? { title: '主题聚类', subtitle: '平均连接层次聚类，纵轴是归一化合并高度',
+            caption: '注：叶子是主题，两条主题越晚合并，说明用词越不像' }
+        : { title: 'Topic Clustering', subtitle: 'Average-linkage dendrogram over topic-term distributions',
+            caption: 'Note: leaves are topics; later merges mean less similar wording' };
+    }
+    if (kind === 'docmap') {
+      return zh
+        ? { title: '文档主题分布', subtitle: '每篇文档的主题向量经UMAP降到二维，颜色是它最可能的主题',
+            caption: '注：点的透明度是归属置信度，越透说明该文档的主题归属越含糊' }
+        : { title: 'Document Map', subtitle: 'Documents projected by UMAP; colour is the dominant topic',
+            caption: 'Note: opacity is assignment confidence' };
+    }
+    if (kind === 'flow') {
+      var single = ((views && views.flow && views.flow.mode) || 'aligned') === 'single';
+      if (single) {
+        return zh
+          ? { title: '主题演变', subtitle: '单模型口径的色带河流，色带宽度是该主题在该段的平均占比，各段之和恒为一',
+              caption: '注：横轴是时间切片，从下到上按主题堆叠，只有强弱迁移，没有生灭' }
+          : { title: 'Topic Evolution', subtitle: 'Stream chart from one model; ribbon width is the topic share per slice',
+              caption: 'Note: slices run along x; the stack keeps the topic order; no births or deaths' };
+      }
+      return zh
+        ? { title: '主题演变', subtitle: '每段单独训练一个模型，按主题高频词的余弦相似度跨段对齐',
+            caption: '注：节点是某段的一个主题，连线是跨段匹配，虚线框标出新生与消亡' }
+        : { title: 'Topic Evolution', subtitle: 'One model per stage, topics realigned by cosine similarity',
+            caption: 'Note: nodes are stage topics; dashed boxes mark births and deaths' };
+    }
+    if (kind === 'network') {
+      return zh
+        ? { title: '关键词共现', subtitle: '节点是高频词，连线是同一文档内的共现，线宽是共现次数',
+            caption: '注：只画共现次数达到阈值的词对，阈值调高会留下更紧密的词群' }
+        : { title: 'Term Co-occurrence', subtitle: 'Nodes are frequent terms; edges are within-document co-occurrence',
+            caption: 'Note: only pairs above the co-occurrence threshold are drawn' };
+    }
+    if (kind === 'cloud') {
+      return zh
+        ? { title: '主题词云', subtitle: '一格一个主题，字号是词在该主题内的权重',
+            caption: '注：格头写主题号与占比，格子按主题数自动切分' }
+        : { title: 'Topic Clouds', subtitle: 'One cell per topic; font size is the term weight within the topic',
+            caption: 'Note: each cell header gives the topic number and share' };
+    }
+    return null;
+  };
+
   // 右侧说明栏的文字：每个视图讲清看什么、口径是什么
   V.note = function (kind, lang, views) {
     var zh = lang !== 'en';
