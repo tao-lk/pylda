@@ -217,15 +217,16 @@
       ctx.lineWidth = 3.2;
       ctx.beginPath();
       ctx.moveTo(cx, top);
-      ctx.lineTo(cx, top + 8);
+      ctx.lineTo(cx, top + 9);
       ctx.stroke();
       ctx.fillStyle = v.palette[leaves[i] % v.palette.length];
       ctx.beginPath();
-      ctx.arc(cx, top + 13, 6.6, 0, Math.PI * 2);
+      ctx.arc(cx, top + 12, 4.6, 0, Math.PI * 2);
       ctx.fill();
+      // 标签与圆点之间留出空档，连枝的竖线不要顶到字上，否则读起来像连笔
       ctx.font = v.fnt('600', 11);
       ctx.fillStyle = v.S.labelInk;
-      ctx.fillText(String(v.topics[leaves[i]]), cx, top + 21);
+      ctx.fillText(String(v.topics[leaves[i]]), cx, top + 24);
     }
     drawCap(v, cap, b.x, b.y + b.h + 44);
   };
@@ -334,7 +335,10 @@
     var cap = capBox(v, L(v, '单模型口径：色带宽度是该主题在该段的平均占比，各段之和恒为1，只有强弱迁移，没有生灭',
                             'One model; ribbon width is the topic mean share per slice, '
                             + 'each slice sums to 1, so there are no births or deaths'), 66);
-    var labH = 15 * v.fontScale + 16;
+    var rowH = 15 * v.fontScale;
+    // 底部两行：段名与篇数，下面一行放图例。图例进画布，色带里就不再写字
+    var legendRows = k > 8 ? 2 : 1;
+    var labH = 15 * v.fontScale + 16 + legendRows * rowH + 16;
     var area = box(v, 56, 46, 46, labH + 20 + cap.h + 12);
     var top = area.y + area.h * 0.06, bot = area.y + area.h * 0.94;
     var hgt = bot - top;
@@ -380,13 +384,23 @@
     var xi = function (i) { return x0 + (x1 - x0) * i / (n - 1); };
     var xs = [], bounds = [];
     for (var b1 = 0; b1 <= k; b1++) { bounds.push([]); }
+    // 占比低到看不见的主题当成这一段还没起来：宽度记 0，其余主题按比例补回 1。
+    // 否则每段都有一条几乎透明的细带，看着像主题从头到尾都在
+    var MIN_SHARE = 0.01;
     for (var i = 0; i < n; i++) {
       xs.push(xi(i));
+      var vals = [], vsum = 0;
+      for (var j = 0; j < k; j++) {
+        var sv = Math.max((nodes[i][j] || {}).s || 0, 0);
+        if (sv < MIN_SHARE) { sv = 0; }
+        vals.push(sv);
+        vsum += sv;
+      }
       var acc = 0;
       bounds[0][i] = 0;
-      for (var j = 0; j < k; j++) {
-        acc += Math.max((nodes[i][j] || {}).s || 0, 0);
-        bounds[j + 1][i] = Math.min(acc, 1);
+      for (var jb0 = 0; jb0 < k; jb0++) {
+        acc += vsum > 0 ? vals[jb0] / vsum : 0;
+        bounds[jb0 + 1][i] = Math.min(acc, 1);
       }
       bounds[k][i] = 1;
     }
@@ -474,29 +488,28 @@
       ctx.fillText(tickName[yt], x0 - 8, tickY[yt]);
     }
 
-    // 占比只标首段与末段，中间段太密会互相压住
-    // 标签贴着色带两端内缘，白字加深色描边，浅色带上也读得清
-    var marks = [0, n - 1];
-    for (var mi = 0; mi < marks.length; mi++) {
-      var ii = marks[mi];
-      var left = mi === 0;
-      var ax = left ? x0 + 10 : x1 - 10;
-      for (var j4 = 0; j4 < k; j4++) {
-        var nd = nodes[ii][j4] || {};
-        var yTop = top + hgt * (1 - bounds[j4 + 1][ii]);
-        var yBot = top + hgt * (1 - bounds[j4][ii]);
-        if (yBot - yTop < 15 * v.fontScale) { continue; }
-        var txt = (nd.p === undefined ? '' : 'T' + nd.p + ' ') + Math.round((nd.s || 0) * 100) + '%';
-        ctx.font = v.fnt('600', 10);
-        ctx.textAlign = left ? 'left' : 'right';
-        ctx.textBaseline = 'middle';
-        ctx.lineWidth = 2.4;
-        ctx.lineJoin = 'round';
-        ctx.strokeStyle = 'rgba(0,0,0,0.32)';
-        ctx.strokeText(txt, ax, (yTop + yBot) / 2);
-        ctx.fillStyle = '#ffffff';
-        ctx.fillText(txt, ax, (yTop + yBot) / 2);
+    // 占比不再写进色带：窄带上会缺项，宽带上又随色带漂移，
+    // 统一挪到轴下图例，色块加主题号与末段占比
+    var ly = bot + 10 + 15 * v.fontScale + 16 + rowH * 0.5;
+    var lx = x0;
+    ctx.font = v.fnt('500', 10);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    for (var jl = 0; jl < k; jl++) {
+      var lastN = nodes[n - 1][jl] || {};
+      var code = 'T' + (lastN.p === undefined ? jl : lastN.p);
+      var share = Math.round((lastN.s || 0) * 100);
+      var txt3 = code + ' ' + share + '%';
+      var tw3 = ctx.measureText(txt3).width + 24;
+      if (lx + tw3 > x1 && lx > x0) {
+        lx = x0;
+        ly += rowH;
       }
+      ctx.fillStyle = col(n - 1, jl);
+      ctx.fillRect(lx, ly - 5, 10, 10);
+      ctx.fillStyle = v.S.labelInk;
+      ctx.fillText(txt3, lx + 14, ly);
+      lx += tw3;
     }
 
     // 时间轴：一条细线加每段短刻度，段名挂在刻度下方
