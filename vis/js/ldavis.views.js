@@ -319,13 +319,17 @@
                      'No stage models supplied; the evolution view needs one model per stage'), 20, 24);
       return;
     }
+    var mode = fl.mode || 'aligned';
     var th = (fl.threshold || 0).toFixed(2);
     // 柱下两行标签：片段名与篇数；页脚接在标签之后，先把两块高度算出来再定柱高
-    var cap = capBox(v, L(v, '分阶段训练后按主题高频词的余弦相似度对齐，相似度≥' + th + '才连线；'
-                          + '只有出边的主题在下段消亡，只有入边的是新生，虚线框标出这两类',
-                          'Stages trained separately, topics aligned by cosine over top terms; '
-                          + 'links below ' + th + ' are deaths or births, dashed boxes mark them'),
-                    66);
+    var capText = mode === 'single'
+      ? L(v, '同一模型按文档顺序切片，柱内是各主题在该段的平均占比，带子是同主题在相邻段的延续量',
+            'One model, sliced in document order; ribbons carry the same topic across slices')
+      : L(v, '分阶段训练后按主题高频词的余弦相似度对齐，相似度≥' + th + '才连线；'
+             + '只有出边的主题在下段消亡，只有入边的是新生，虚线框标出这两类',
+            'Stages trained separately, topics aligned by cosine over top terms; '
+             + 'links below ' + th + ' are deaths or births, dashed boxes mark them');
+    var cap = capBox(v, capText, 66);
     var labH = 15 * v.fontScale + 16;
     var area = box(v, 40, 40, 40, labH + 12 + cap.h + 10);
     // 分阶段对齐的列比等分切片多，占满可用高度，只在上下留一点呼吸
@@ -804,6 +808,12 @@
                 : n + ' documents projected by UMAP; colour is the dominant topic.';
     }
     if (kind === 'flow') {
+      var fm = (views && views.flow && views.flow.mode) || 'aligned';
+      if (fm === 'single') {
+        return zh ? '同一模型下的分片统计，主题身份固定，只有占比升降，没有生灭。'
+                  + '要看主题内容的出现与消失，得换成分阶段训练再对齐的口径。'
+                  : 'Single model, shares per slice; no births or deaths.';
+      }
       var th = (((views && views.meta && views.meta.threshold) || 0)).toFixed(2);
       return zh ? '每段单独训练一个模型，主题号跨段没有意义，所以按主题高频词的余弦相似度重新对齐，'
                 + '相似度≥' + th + '才连线。只有出边的主题在下段消亡，只有入边的是新生，虚线框标出这两类；'

@@ -246,7 +246,8 @@ def topic_flow(stage_models, stage_corpora=None, stage_shares=None, labels=None,
             "born": born,
             "died": died,
             "threshold": float(threshold),
-            "topicCounts": [len(s) for s in shares]}
+            "topicCounts": [len(s) for s in shares],
+            "mode": "aligned"}
 
 
 def _doc_tokens(doc, id2word=None):
@@ -360,28 +361,76 @@ def _cloud(topic_term_dists, vocab, terms=60):
     return {"topics": out, "terms": int(terms)}
 
 
+def _topic_flow_single(doc_topic_dists, time_slices=None, n_slices=4):
+    """一个模型跑全语料，再按段统计各主题平均占比。
+
+    主题身份由模型固定，所以带子只连同一个主题，没有生灭。这条口径回答的是
+    "同一组主题的强度怎么变"，比按段分训稳，但看不到主题内容与结构的演化。
+    """
+    dt = np.asarray(doc_topic_dists, dtype="float64")
+    n, k = dt.shape
+    if time_slices is None:
+        edges = np.linspace(0, n, n_slices + 1).astype(int)
+        labels = ["第 %d 段" % (i + 1) for i in range(n_slices)]
+        groups = [np.arange(edges[i], edges[i + 1]) for i in range(n_slices)]
+    else:
+        arr = np.asarray(time_slices)
+        order = list(dict.fromkeys(list(arr)))
+        labels = [str(v) for v in order]
+        groups = [np.where(arr == v)[0] for v in order]
+    shares = []
+    for g in groups:
+        shares.append(dt[g].mean(axis=0) if len(g) else np.full(k, 1.0 / max(k, 1)))
+    shares = [s / (s.sum() or 1.0) for s in shares]
+
+    # 节点按主题号排，同主题跨列保持同一位置，带子自然平行
+    nodes = [[{"t": i, "s": round(float(s[i]), 4), "c": i, "p": i} for i in range(k)]
+             for s in shares]
+    links = []
+    for t in range(len(shares) - 1):
+        for i in range(k):
+            w = min(shares[t][i], shares[t + 1][i])
+            if w >= 0.002:
+                links.append([t, i, i, round(float(w), 5), 1.0])
+    return {"slices": labels,
+            "counts": [int(len(g)) for g in groups],
+            "nodes": nodes,
+            "links": links,
+            "born": [],
+            "died": [],
+            "threshold": 0.0,
+            "topicCounts": [k] * len(shares),
+            "mode": "single"}
+
+
 def prepare_views(topic_term_dists, doc_topic_dists, vocab, term_frequency=None,
                   corpus=None, max_docs=4000, top_terms=40,
                   min_cooccur=6, random_state=42, id2word=None,
                   cloud_terms=60, stage_models=None, stage_corpora=None,
-                  stage_shares=None, stage_labels=None, match_threshold=0.35):
+                  stage_shares=None, stage_labels=None, match_threshold=0.35,
+                  flow_mode="aligned", time_slices=None, n_slices=4):
     """Build the payload for the extra canvases.
 
     Arguments follow :func:`prepare`. ``corpus`` is only needed by the
     co-occurrence network and accepts either token lists or gensim BoW vectors,
     the latter together with ``id2word``.
 
-    The evolution canvas needs ``stage_models``: one fitted model per stage,
-    in time order. Pass ``stage_corpora`` alongside it so the node heights come
-    from each stage's own documents, or ``stage_shares`` to set them directly.
-    Without stage models the canvas is left out, since a single model has no
-    topic births or deaths to draw.
+    The evolution canvas has two modes. ``flow_mode="aligned"`` needs
+    ``stage_models``, one fitted model per stage in time order, and realigns
+    topics by their term distributions; that is the only way to show topic
+    births and deaths. ``flow_mode="single"`` keeps the topic set from one
+    model and only tracks how their shares move across slices given by
+    ``time_slices`` or ``n_slices`` equal blocks; it is steadier but cannot
+    show structural change.
     """
     vocab = [str(v) for v in vocab]
     dist = _topic_distance(topic_term_dists)
-    flow = topic_flow(stage_models, stage_corpora=stage_corpora,
-                      stage_shares=stage_shares, labels=stage_labels,
-                      threshold=match_threshold)
+    if flow_mode == "single":
+        flow = _topic_flow_single(doc_topic_dists, time_slices, n_slices)
+    else:
+        flow = topic_flow(stage_models, stage_corpora=stage_corpora,
+                          stage_shares=stage_shares, labels=stage_labels,
+                          threshold=match_threshold)
     out = {
         "similarity": {
             "dist": dist.round(4).tolist(),
@@ -393,7 +442,8 @@ def prepare_views(topic_term_dists, doc_topic_dists, vocab, term_frequency=None,
         "cloud": _cloud(topic_term_dists, vocab, cloud_terms),
         "meta": {"docs": int(np.asarray(doc_topic_dists).shape[0]),
                  "topics": int(np.asarray(doc_topic_dists).shape[1]),
-                 "flowAligned": flow is not None,
+                 "flowAligned": flow is not None and flow.get("mode") == "aligned",
+                 "flowMode": flow.get("mode") if flow else None,
                  "threshold": float(match_threshold)}
     }
     if corpus is not None and term_frequency is not None:

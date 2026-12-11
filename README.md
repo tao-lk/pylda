@@ -233,11 +233,14 @@ html = pylda.vis.prepared_data_to_html(data, lang="zh", views=views,
 | `term_frequency` | None | 不给就不画共现网络 |
 | `corpus` | None | 分词后的词列表，或gensim的BoW |
 | `id2word` | None | `corpus`是BoW时必填 |
-| `stage_models` | None | 按时间顺序排好的各段模型，不给就不画演变图 |
+| `flow_mode` | aligned | `aligned`按段独立模型对齐，`single`单模型分片统计 |
+| `stage_models` | None | 按时间顺序排好的各段模型，`aligned`模式必填 |
 | `stage_corpora` | None | 与`stage_models`对应，用各段语料估主题占比 |
 | `stage_shares` | None | 直接给各段占比，与`stage_corpora`二选一 |
 | `stage_labels` | None | 各段名称，默认`第 1 段` |
 | `match_threshold` | 0.35 | 余弦相似度低于此值不连边，视为消亡或新生 |
+| `time_slices` | None | `single`模式下每篇文档的时间标签，不给就按顺序等分 |
+| `n_slices` | 4 | `single`模式等分的段数 |
 | `max_docs` | 4000 | 文档分布最多画多少篇，固定种子抽样 |
 | `top_terms` | 40 | 共现网络的节点数 |
 | `min_cooccur` | 6 | 共现次数低于此值的边不画 |
@@ -328,9 +331,21 @@ PNG按2倍像素合成，出图只保留标题、副标题和图形本身。图�
 
 主题聚类页，纵轴是归一化合并高度，横轴是聚类后的主题次序，叶子按主题配色。
 
+演变图有两套口径，回答的问题不一样，都保留。
+
 ![主题演变](https://raw.githubusercontent.com/tao-lk/pylda/main/images/flow.png)
 
-主题演变页，一段一柱，每段单独训练一个模型。主题号跨段没有意义，所以按主题高频词的余弦相似度重新对齐：相似度够的连一条带子，带宽由两侧占比与相似度共同定；只有出边的主题在下段消亡，只有入边的是新生，虚线框标出这两类，一个主题连出两条是分裂，两条并进一条是合并。
+单模型分片：一个模型跑全语料，再按顺序或时间标签切片，柱内是各主题在该段的平均占比。主题身份由模型固定，带子只连同一个主题，没有生灭，适合看哪类话题在涨、哪类在退。
+
+```python
+views = prepare_views(ttd, dtd, vocab, tf, corpus=texts,
+                      flow_mode="single", n_slices=4)
+# 有真实时间标签就传 time_slices=labels，不用等分
+```
+
+![分阶段对齐](https://raw.githubusercontent.com/tao-lk/pylda/main/images/flow_aligned.png)
+
+分阶段对齐：每段各训一个模型，主题号跨段没有意义，按主题高频词的余弦相似度重新配对。只有出边的主题在下段消亡，只有入边的是新生，虚线框标出这两类，一个主题连出两条是分裂，两条并进一条是合并。
 
 ```python
 from pylda.models import LdaModel
@@ -339,13 +354,16 @@ from pylda.vis import prepare_views, topic_flow
 # 每段各训一个，词表与超参保持一致，seed 固定住结果才可复现
 models = [LdaModel(corpus=seg, num_topics=8, id2word=dct, random_state=42)
           for seg in stage_bows]
-views = prepare_views(ttd, dtd, vocab, tf,
-                      stage_models=models, stage_corpora=stage_bows)
+views = prepare_views(ttd, dtd, vocab, tf, corpus=texts,
+                      stage_models=models, stage_corpora=stage_bows,
+                      match_threshold=0.35)
 
 # 只要对齐结果自己画，直接调这个，返回节点、匹配边与生灭清单
-flow = topic_flow(models, stage_corpora=stage_bows, threshold=0.35)
+flow = topic_flow(models, stage_corpora=stage_bows)
 print(flow["born"], flow["died"])
 ```
+
+两套口径的分工：前者稳，分片训练的漂移不会变成假生灭，适合短时段、主题结构稳定的语料；后者能看到结构变化，但K、阈值、种子都会影响生灭结论，样本少时尤其要谨慎，换几个种子复核。同一份语料上，单模型可能一个生灭都没有，分阶段却报出若干个，这是方法差异，不是数据矛盾。
 
 相似度只在前60个高频词上算。全词表上算会被长尾拉平，每个主题都有一万个小概率词，两两相似度挤在0.7以上，分不出是不是同一个主题。
 
