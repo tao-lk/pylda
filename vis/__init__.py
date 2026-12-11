@@ -34,7 +34,7 @@ Functions: IPython Notebook
 """
 
 __all__ = ["__version__",
-           "prepare", "js_PCoA", "prepare_views",
+           "prepare", "js_PCoA", "prepare_views", "topic_flow",
            "PreparedData", "prepared_data_to_html",
            "display", "show", "save_html", "save_json",
            "enable_notebook", "disable_notebook"]
@@ -43,4 +43,4 @@ __version__ = "3.4.1"
 
 from pylda.vis._display import *
 from pylda.vis._prepare import prepare, js_PCoA, PreparedData
-from pylda.vis._views import prepare_views
+from pylda.vis._views import prepare_views, topic_flow

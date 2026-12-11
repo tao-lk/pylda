@@ -38,7 +38,7 @@
 - 训练、推断、增量更新与多进程训练，接口与gensim完全一致
 - c_v、u_mass、c_uci、c_npmi四条一致性，小语料不再为并行付出进程启动成本
 - 连续扫K训练多个模型时，worker进程池跨模型复用，19个模型从133秒降到27.8秒
-- 一份语料、任意K，出七张图：气泡图、主题相似度、主题聚类、文档分布、主题演变、关键词共现、主题词云
+- 一份语料、任意K，出六张图：气泡图、主题相似度、主题聚类、文档分布、关键词共现、主题词云；再给各段模型，多一张主题演变
 - 单文件HTML交付，脚本样式全内联，离线双击可开，不需要网络也不需要npm
 - 导出2倍像素PNG，按主题批量导出词云，词表导出CSV
 - 四套视觉风格、五套配色、中英双语、三档字号，出版与汇报两种场合都能直接用
@@ -195,7 +195,7 @@ open("主题气泡图.html", "w", encoding="utf-8").write(html)
 
 `pylda.vis.gensim_models.prepare(model, corpus, dictionary)`是等价的薄封装，直接从模型与语料抽上面五份分布再调`prepare`。它内部走`gensim.matutils`做语料转CSC，所以只在同时装了gensim的机器上可用；纯pylda环境请用上面的显式写法。
 
-要七张图，把同一批分布再交给`prepare_views`，只有语料和`id2word`是给共现网络用的：
+要多几张图，把同一批分布再交给`prepare_views`，语料和`id2word`给共现网络用，各段模型给演变图用：
 
 ```python
 views = pylda.vis.prepare_views(ttd, dtd, vocab, tf, corpus=texts)
@@ -233,11 +233,14 @@ html = pylda.vis.prepared_data_to_html(data, lang="zh", views=views,
 | `term_frequency` | None | 不给就不画共现网络 |
 | `corpus` | None | 分词后的词列表，或gensim的BoW |
 | `id2word` | None | `corpus`是BoW时必填 |
-| `time_slices` | None | 每篇文档的时间标签，不给就按文档顺序等分四段 |
+| `stage_models` | None | 按时间顺序排好的各段模型，不给就不画演变图 |
+| `stage_corpora` | None | 与`stage_models`对应，用各段语料估主题占比 |
+| `stage_shares` | None | 直接给各段占比，与`stage_corpora`二选一 |
+| `stage_labels` | None | 各段名称，默认`第 1 段` |
+| `match_threshold` | 0.35 | 余弦相似度低于此值不连边，视为消亡或新生 |
 | `max_docs` | 4000 | 文档分布最多画多少篇，固定种子抽样 |
 | `top_terms` | 40 | 共现网络的节点数 |
 | `min_cooccur` | 6 | 共现次数低于此值的边不画 |
-| `n_slices` | 4 | 没有时间标签时的分段数 |
 | `cloud_terms` | 60 | 每个主题的词云词数 |
 | `random_state` | 42 | 抽样与布局的随机种子 |
 
@@ -327,7 +330,24 @@ PNG按2倍像素合成，出图只保留标题、副标题和图形本身。图�
 
 ![主题演变](https://raw.githubusercontent.com/tao-lk/pylda/main/images/flow.png)
 
-主题演变页，一段语料一柱，同一主题用带状连起来，带宽取相邻两段同主题占比的较小值，柱头写该段占比。
+主题演变页，一段一柱，每段单独训练一个模型。主题号跨段没有意义，所以按主题高频词的余弦相似度重新对齐：相似度够的连一条带子，带宽由两侧占比与相似度共同定；只有出边的主题在下段消亡，只有入边的是新生，虚线框标出这两类，一个主题连出两条是分裂，两条并进一条是合并。
+
+```python
+from pylda.models import LdaModel
+from pylda.vis import prepare_views, topic_flow
+
+# 每段各训一个，词表与超参保持一致，seed 固定住结果才可复现
+models = [LdaModel(corpus=seg, num_topics=8, id2word=dct, random_state=42)
+          for seg in stage_bows]
+views = prepare_views(ttd, dtd, vocab, tf,
+                      stage_models=models, stage_corpora=stage_bows)
+
+# 只要对齐结果自己画，直接调这个，返回节点、匹配边与生灭清单
+flow = topic_flow(models, stage_corpora=stage_bows, threshold=0.35)
+print(flow["born"], flow["died"])
+```
+
+相似度只在前60个高频词上算。全词表上算会被长尾拉平，每个主题都有一万个小概率词，两两相似度挤在0.7以上，分不出是不是同一个主题。
 
 | 页签 | 数据 | 画法 |
 | --- | --- | --- |
@@ -335,7 +355,7 @@ PNG按2倍像素合成，出图只保留标题、副标题和图形本身。图�
 | 主题相似度 | 主题词分布两两的Jensen-Shannon距离 | 方阵热力图，行配色区分主题，格内写距离，越深越相似 |
 | 主题聚类 | 同上的距离矩阵 | 平均连接层次聚类，`scipy.cluster.hierarchy`出树，叶子是主题号 |
 | 文档分布 | 文档主题向量 | `pylda.umap`降到二维后散点，颜色为主题归属，透明度为置信度 |
-| 主题演变 | 各时间片的主题平均占比 | 竖柱分段加同主题带状连接；没有时间戳时按文档顺序等分，图注写清 |
+| 主题演变 | 各段独立训练的模型 | 竖柱按段占比堆叠，相邻段按主题词分布匹配后画带，无匹配的标记为消亡或新生 |
 | 关键词共现 | 语料共现计数 | 频次前40词做节点，同文档共现算边，Fruchterman-Reingold布局，颜色为主题偏向 |
 | 主题词云 | 每个主题概率最高的60个词 | 一主题一格，字号按概率非线性映射，权重越大字越大越靠中心，形状可下拉切换 |
 

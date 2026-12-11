@@ -311,68 +311,87 @@
   V.flow = function (v) {
     var ctx = v.ctx;
     var fl = v.views.flow || {};
-    var shares = fl.shares || [];
+    var nodes = fl.nodes || [];
     var slices = fl.slices || [];
     var n = slices.length;
-    if (!n || !shares.length) {
-      caption(v, L(v, '没有可用的时间切片', 'No time slices available'), 20, 24);
+    if (!n || !nodes.length) {
+      caption(v, L(v, '没有传入分阶段模型，演变图需要每段各训练一个模型',
+                     'No stage models supplied; the evolution view needs one model per stage'), 20, 24);
       return;
     }
-    var kk = shares[0].length;
+    var th = (fl.threshold || 0).toFixed(2);
     // 柱下两行标签：片段名与篇数；页脚接在标签之后，先把两块高度算出来再定柱高
-    var cap = capBox(v, (v.views.meta && v.views.meta.timeGiven)
-                       ? L(v, '按文档时间标签切片，带状宽度为相邻片段的同主题延续量',
-                             'Sliced by document time labels; ribbon width is the shared share between slices')
-                       : L(v, '语料无时间戳，按文档顺序等分四段，带宽为同主题延续量',
-                             'No timestamps; four equal slices in document order, ribbon width is the shared share'),
+    var cap = capBox(v, L(v, '分阶段训练后按主题高频词的余弦相似度对齐，相似度≥' + th + '才连线；'
+                          + '只有出边的主题在下段消亡，只有入边的是新生，虚线框标出这两类',
+                          'Stages trained separately, topics aligned by cosine over top terms; '
+                          + 'links below ' + th + ' are deaths or births, dashed boxes mark them'),
                     66);
     var labH = 15 * v.fontScale + 16;
     var area = box(v, 40, 40, 40, labH + 12 + cap.h + 10);
-    // 竖柱铺满整块可用高度会显得又窄又长，取一半多一点的高度，左右边距收窄让图更宽
-    var b = { x: area.x, y: area.y + area.h * 0.16, w: area.w, h: area.h * 0.56 };
+    // 分阶段对齐的列比等分切片多，占满可用高度，只在上下留一点呼吸
+    var b = { x: area.x, y: area.y + area.h * 0.06, w: area.w, h: area.h * 0.84 };
     var colW = Math.max(14, Math.min(42, b.w / (n * 2.6)));
     var span = b.w - colW;
     var xi = function (i) { return n === 1 ? b.x : b.x + span * i / (n - 1); };
-    var stack = function (i) {
-      var out = [], y = b.y;
-      for (var t = 0; t < kk; t++) {
-        var h = shares[i][t] * b.h;
-        out.push({ y: y, h: h });
-        y += h;
+    // 每列按传入顺序堆叠，节点高按占比，两端各记一个已用高度，带宽从这里往下切
+    var cols = [];
+    for (var i = 0; i < n; i++) {
+      var y = b.y, list = [];
+      for (var j = 0; j < nodes[i].length; j++) {
+        var nd = nodes[i][j];
+        var slot = nd.s * b.h;
+        list.push({ y: y, h: Math.max(slot - 1, 0.6), s: nd.s, c: nd.c, outUse: 0, inUse: 0 });
+        y += slot;
       }
-      return out;
+      cols.push(list);
+    }
+    // 没有匹配到相邻段落的主题没有带子，用虚线框标出来
+    var marks = {};
+    var mark = function (arr) {
+      for (var m = 0; m < (arr || []).length; m++) { marks[arr[m][0] + ':' + arr[m][1]] = 1; }
     };
-    var gaps = [];
-    for (var i = 0; i < n; i++) { gaps.push(stack(i)); }
+    mark(fl.died); mark(fl.born);
 
     // 先画带子再画柱子，柱子的实色压住带子的毛边
-    for (var t2 = 0; t2 < kk; t2++) {
-      for (var a = 0; a < n - 1; a++) {
-        var A = gaps[a][t2], B = gaps[a + 1][t2];
-        if (!A || !B || A.h < 0.6 || B.h < 0.6) { continue; }
-        var x0 = xi(a) + colW, x1 = xi(a + 1);
-        var mx = (x0 + x1) / 2;
-        ctx.beginPath();
-        ctx.moveTo(x0, A.y);
-        ctx.bezierCurveTo(mx, A.y, mx, B.y, x1, B.y);
-        ctx.lineTo(x1, B.y + B.h);
-        ctx.bezierCurveTo(mx, B.y + B.h, mx, A.y + A.h, x0, A.y + A.h);
-        ctx.closePath();
-        ctx.globalAlpha = 0.26;
-        ctx.fillStyle = v.palette[t2 % v.palette.length];
-        ctx.fill();
-        ctx.globalAlpha = 1;
-      }
+    var links = fl.links || [];
+    for (var e = 0; e < links.length; e++) {
+      var lk = links[e];
+      var A = cols[lk[0]] && cols[lk[0]][lk[1]];
+      var B = cols[lk[0] + 1] && cols[lk[0] + 1][lk[2]];
+      if (!A || !B) { continue; }
+      var w = Math.min(lk[3] * b.h, A.h - A.outUse, B.h - B.inUse);
+      if (w <= 0.3) { continue; }
+      var x0 = xi(lk[0]) + colW, x1 = xi(lk[0] + 1);
+      var ya = A.y + A.outUse, yb = B.y + B.inUse;
+      A.outUse += w; B.inUse += w;
+      var mx = (x0 + x1) / 2;
+      ctx.beginPath();
+      ctx.moveTo(x0, ya);
+      ctx.bezierCurveTo(mx, ya, mx, yb, x1, yb);
+      ctx.lineTo(x1, yb + w);
+      ctx.bezierCurveTo(mx, yb + w, mx, ya + w, x0, ya + w);
+      ctx.closePath();
+      ctx.globalAlpha = 0.32;
+      ctx.fillStyle = v.palette[A.c % v.palette.length];
+      ctx.fill();
+      ctx.globalAlpha = 1;
     }
     for (var c = 0; c < n; c++) {
       var x = xi(c);
-      for (var t3 = 0; t3 < kk; t3++) {
-        var seg = gaps[c][t3];
-        ctx.fillStyle = v.palette[t3 % v.palette.length];
-        ctx.fillRect(x, seg.y, colW, Math.max(seg.h - 1, 0.6));
-        if (seg.h >= 18 * v.fontScale && colW >= 20) {
+      for (var t3 = 0; t3 < cols[c].length; t3++) {
+        var seg = cols[c][t3];
+        ctx.fillStyle = v.palette[seg.c % v.palette.length];
+        ctx.fillRect(x, seg.y, colW, Math.max(seg.h, 0.6));
+        if (marks[c + ':' + t3]) {
+          ctx.strokeStyle = v.S.labelInk;
+          ctx.lineWidth = 1;
+          ctx.setLineDash([3, 2]);
+          ctx.strokeRect(x + 0.5, seg.y + 0.5, colW - 1, Math.max(seg.h - 1, 1));
+          ctx.setLineDash([]);
+        }
+        if (seg.h >= 18 * v.fontScale && colW >= 18) {
           // 百分比压在色块上会跟底色糊在一起，先垫一层 80% 黑底再写字
-          var pct = Math.round(shares[c][t3] * 100) + '%';
+          var pct = Math.round(seg.s * 100) + '%';
           ctx.font = v.fnt('600', 10);
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
@@ -391,10 +410,12 @@
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
       ctx.fillText(slices[c], x + colW / 2, b.y + b.h + 8);
-      ctx.fillStyle = v.S.muted;
-      ctx.font = v.fnt('400', 10);
-      ctx.fillText((fl.counts && fl.counts[c] !== undefined ? fl.counts[c] : '') + ' 篇',
-                   x + colW / 2, b.y + b.h + 8 + 15 * v.fontScale);
+      var cnt = fl.counts && fl.counts[c];
+      if (cnt !== undefined && cnt !== null) {
+        ctx.fillStyle = v.S.muted;
+        ctx.font = v.fnt('400', 10);
+        ctx.fillText(cnt + ' 篇', x + colW / 2, b.y + b.h + 8 + 15 * v.fontScale);
+      }
     }
     drawCap(v, cap, b.x, b.y + b.h + labH + 10);
   };
@@ -783,10 +804,12 @@
                 : n + ' documents projected by UMAP; colour is the dominant topic.';
     }
     if (kind === 'flow') {
-      var gt = views && views.meta && views.meta.timeGiven;
-      return zh ? (gt ? '按你给的时间标签切片。' : '语料没有时间字段，这里按文档顺序等分四段，只反映批次差异。')
-                + '柱内高度是各主题在该片段的平均占比，带子是同主题在相邻片段的延续量。'
-                : 'Topic share per slice; ribbons carry the same topic between slices.';
+      var th = (((views && views.meta && views.meta.threshold) || 0)).toFixed(2);
+      return zh ? '每段单独训练一个模型，主题号跨段没有意义，所以按主题高频词的余弦相似度重新对齐，'
+                + '相似度≥' + th + '才连线。只有出边的主题在下段消亡，只有入边的是新生，虚线框标出这两类；'
+                + '一个主题连出两条线是分裂，两条并进一条是合并。'
+                : 'Each stage is a separate model; topics are realigned by cosine similarity over their top terms. '
+                + 'Dashed boxes mark deaths and births.';
     }
     if (kind === 'network') {
       var nw = views && views.network;
@@ -853,4 +876,6 @@
 
   global.LDV_VIEWS = V;
 })(window);
+
+
 

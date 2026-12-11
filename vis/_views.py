@@ -78,41 +78,175 @@ def _doc_map(doc_topic_dists, max_docs, random_state):
             "index": keep.tolist(), "total": int(n)}
 
 
-def _topic_flow(doc_topic_dists, time_slices, n_slices=4):
-    """Topic share per time slice plus ribbon links between adjacent slices."""
-    dt = np.asarray(doc_topic_dists, dtype="float64")
-    n, k = dt.shape
-    if time_slices is None:
-        edges = np.linspace(0, n, n_slices + 1).astype(int)
-        labels = ["第 %d 段" % (i + 1) for i in range(n_slices)]
-        groups = [np.arange(edges[i], edges[i + 1]) for i in range(n_slices)]
+def _topic_word_table(model, top_n=60):
+    """主题-词概率表与词表，只保留每个主题概率最高的 top_n 个词。
+
+    全词表上算相似度会被长尾拉平：LDA 每个主题都有上万个小概率词，
+    两两的 Bhattacharyya 系数会挤在 0.7 以上，分不出是不是同一个主题。
+    截到核心词再归一，比的是主题真正在讲什么。
+    """
+    tt = np.asarray(model.get_topics(), dtype="float64")
+    words = [str(model.id2word[i]) for i in range(len(model.id2word))]
+    if top_n and top_n < tt.shape[1]:
+        idx = np.argpartition(-tt, top_n - 1, axis=1)[:, :top_n]
+        mask = np.zeros(tt.shape, dtype=bool)
+        np.put_along_axis(mask, idx, True, axis=1)
+        tt = np.where(mask, tt, 0.0)
+    tt = tt / np.clip(tt.sum(axis=1, keepdims=True), 1e-12, None)
+    return words, tt
+
+
+def _topic_similarity(left_words, left_tt, right_words, right_tt):
+    """两套主题高频词分布的余弦相似度，词表取并集，缺失词按 0 计。
+
+    在全词表上算 Bhattacharyya 会被长尾拉平：每个主题都有一万个小概率词，
+    两两系数挤在 0.7 以上，分不出同不同主题。截到核心词再算余弦，比的是
+    两个主题共同在意的高概率词。两个模型的词表通常不同，先映射到并集。
+    """
+    index = {}
+    for w in left_words:
+        index.setdefault(w, len(index))
+    for w in right_words:
+        index.setdefault(w, len(index))
+    a = np.zeros((left_tt.shape[0], len(index)))
+    b = np.zeros((right_tt.shape[0], len(index)))
+    for i, w in enumerate(left_words):
+        a[:, index[w]] = left_tt[:, i]
+    for i, w in enumerate(right_words):
+        b[:, index[w]] = right_tt[:, i]
+    a = a / np.clip(np.linalg.norm(a, axis=1, keepdims=True), 1e-12, None)
+    b = b / np.clip(np.linalg.norm(b, axis=1, keepdims=True), 1e-12, None)
+    return a @ b.T
+
+
+def _stage_share(model, corpus, k):
+    """用阶段语料推断主题平均占比，没有语料时退化为等分。"""
+    acc = np.zeros(k)
+    n = 0
+    if corpus is not None:
+        for dist in model.get_document_topics(corpus, minimum_probability=0.0):
+            for tid, p in dist:
+                if 0 <= int(tid) < k:
+                    acc[int(tid)] += float(p)
+            n += 1
+    if n:
+        acc /= n
     else:
-        arr = np.asarray(time_slices)
-        labels = [str(v) for v in dict.fromkeys(list(arr))]
-        groups = [np.where(arr == lab)[0] for lab in dict.fromkeys(list(arr))]
+        acc[:] = 1.0 / max(k, 1)
+    return acc
+
+
+def topic_flow(stage_models, stage_corpora=None, stage_shares=None, labels=None,
+               threshold=0.35, min_band=0.002):
+    """Alias topics across stages and build the payload of the evolution canvas.
+
+    Each stage owns its own model, so topic ids mean nothing across stages.
+    Topics are matched on their term distributions with the Bhattacharyya
+    coefficient; a pair at or above ``threshold`` gets a ribbon, the rest
+    become deaths and births. One topic may link to several topics in the next
+    stage, which is how splits and merges show up.
+
+    ``stage_corpora`` gives each stage's corpus for the share estimate;
+    ``stage_shares`` overrides it with an explicit per-stage share vector.
+    Returns None when no stage model is supplied.
+    """
+    n = len(stage_models)
+    if not n:
+        return None
+    tables = [_topic_word_table(m) for m in stage_models]
     shares = []
-    dom = dt.argmax(axis=1)
-    for g in groups:
-        if len(g) == 0:
-            shares.append([0.0] * k)
-            continue
-        shares.append(dt[g].mean(axis=0).round(4).tolist())
-    # 归一化到每段总和为 1，避免空段把高度压扁
-    for s in shares:
-        total = sum(s) or 1.0
-        for i in range(len(s)):
-            s[i] = round(s[i] / total, 4)
+    for t, (_, tt) in enumerate(tables):
+        k = tt.shape[0]
+        if stage_shares is not None and t < len(stage_shares):
+            s = np.asarray(stage_shares[t], dtype="float64").ravel()
+            if s.size != k:
+                raise ValueError("stage_shares[%d] 长度 %d，模型主题数 %d" % (t, s.size, k))
+            s = np.clip(s, 0.0, None)
+        else:
+            corpus = None if stage_corpora is None or t >= len(stage_corpora) else stage_corpora[t]
+            s = _stage_share(stage_models[t], corpus, k)
+        shares.append(s / (s.sum() or 1.0))
+
     links = []
-    for t in range(len(shares) - 1):
-        a, b = shares[t], shares[t + 1]
-        for i in range(k):
-            links.append([t, t + 1, i, i, round(min(a[i], b[i]), 4)])
-    return {"slices": labels,
-            "counts": [int(len(g)) for g in groups],
-            "shares": shares,
-            "links": links,
-            "dominant": [int(np.bincount(dom[g], minlength=k).argmax()) if len(g) else -1
-                         for g in groups]}
+    for t in range(n - 1):
+        sim = _topic_similarity(tables[t][0], tables[t][1], tables[t + 1][0], tables[t + 1][1])
+        row_best = sim.max(axis=1)
+        col_best = sim.max(axis=0)
+        for i in range(sim.shape[0]):
+            row = sim[i]
+            row_total = float(row.sum())
+            for j in range(sim.shape[1]):
+                s = float(row[j])
+                # 绝对下限之外再加一条相对线：离两侧最好匹配太远的边是顺手连上的噪声
+                if s < threshold or s < 0.85 * max(row_best[i], col_best[j]):
+                    continue
+                # 两侧各自按相似度分走自己的占比，取较小的一份，保证带子不撑出节点
+                out_w = shares[t][i] * s / row_total if row_total > 0 else 0.0
+                col_total = float(sim[:, j].sum())
+                in_w = shares[t + 1][j] * s / col_total if col_total > 0 else 0.0
+                w = min(out_w, in_w)
+                if w < min_band:
+                    continue
+                links.append([t, int(i), int(j), round(float(w), 5), round(s, 3)])
+
+    # 位置：首列按占比降序，后续列按父节点位置的加权重心排序，减少交叉
+    order = [list(np.argsort(-shares[0]))]
+    pos_of = {(0, tp): p for p, tp in enumerate(order[0])}
+    for t in range(1, n):
+        k = len(shares[t])
+        acc = np.zeros(k)
+        wsum = np.zeros(k)
+        for a in links:
+            if a[0] == t - 1:
+                acc[a[2]] += pos_of[(t - 1, a[1])] * a[3]
+                wsum[a[2]] += a[3]
+        has = wsum > 0
+        bary = np.where(has, acc / np.where(has, wsum, 1.0), 0.0)
+        seq = sorted(range(k), key=lambda j: (0 if has[j] else 1, bary[j], -shares[t][j]))
+        order.append(seq)
+        for p, tp in enumerate(seq):
+            pos_of[(t, tp)] = p
+
+    # 颜色沿最强入边继承，新生主题取一个新编号，同一条演化链颜色一致
+    color = {}
+    nxt = 0
+    for tp in order[0]:
+        color[(0, tp)] = nxt
+        nxt += 1
+    for t in range(1, n):
+        best = {}
+        for a in links:
+            if a[0] == t - 1 and (a[2] not in best or a[3] > best[a[2]][0]):
+                best[a[2]] = (a[3], a[1])
+        for tp in order[t]:
+            if tp in best:
+                color[(t, tp)] = color[(t - 1, best[tp][1])]
+            else:
+                color[(t, tp)] = nxt
+                nxt += 1
+
+    nodes = []
+    for t in range(n):
+        nodes.append([{"t": int(tp), "s": round(float(shares[t][tp]), 4),
+                       "c": int(color[(t, tp)]), "p": int(pos_of[(t, tp)])}
+                      for tp in order[t]])
+    out_links = [[a[0], pos_of[(a[0], a[1])], pos_of[(a[0] + 1, a[2])], a[3], a[4]]
+                 for a in links]
+    born = [[t, pos_of[(t, tp)]] for t in range(1, n) for tp in order[t]
+            if not any(a[0] == t - 1 and a[2] == tp for a in links)]
+    died = [[t, pos_of[(t, tp)]] for t in range(0, n - 1) for tp in order[t]
+            if not any(a[0] == t and a[1] == tp for a in links)]
+    counts = None
+    if stage_corpora is not None:
+        counts = [len(c) if c is not None else None for c in stage_corpora]
+    return {"slices": labels or ["第 %d 段" % (i + 1) for i in range(n)],
+            "counts": counts,
+            "nodes": nodes,
+            "links": out_links,
+            "born": born,
+            "died": died,
+            "threshold": float(threshold),
+            "topicCounts": [len(s) for s in shares]}
 
 
 def _doc_tokens(doc, id2word=None):
@@ -227,19 +361,27 @@ def _cloud(topic_term_dists, vocab, terms=60):
 
 
 def prepare_views(topic_term_dists, doc_topic_dists, vocab, term_frequency=None,
-                  corpus=None, time_slices=None, max_docs=4000, top_terms=40,
-                  min_cooccur=6, random_state=42, n_slices=4, id2word=None,
-                  cloud_terms=60):
+                  corpus=None, max_docs=4000, top_terms=40,
+                  min_cooccur=6, random_state=42, id2word=None,
+                  cloud_terms=60, stage_models=None, stage_corpora=None,
+                  stage_shares=None, stage_labels=None, match_threshold=0.35):
     """Build the payload for the extra canvases.
 
-    Arguments follow :func:`prepare`. ``corpus`` is only needed by the co-occurrence
-    network and accepts either token lists or gensim BoW vectors, the latter together
-    with ``id2word``. ``time_slices`` is an optional per-document label for the
-    evolution view; without it the documents are split into ``n_slices`` blocks in
-    corpus order.
+    Arguments follow :func:`prepare`. ``corpus`` is only needed by the
+    co-occurrence network and accepts either token lists or gensim BoW vectors,
+    the latter together with ``id2word``.
+
+    The evolution canvas needs ``stage_models``: one fitted model per stage,
+    in time order. Pass ``stage_corpora`` alongside it so the node heights come
+    from each stage's own documents, or ``stage_shares`` to set them directly.
+    Without stage models the canvas is left out, since a single model has no
+    topic births or deaths to draw.
     """
     vocab = [str(v) for v in vocab]
     dist = _topic_distance(topic_term_dists)
+    flow = topic_flow(stage_models, stage_corpora=stage_corpora,
+                      stage_shares=stage_shares, labels=stage_labels,
+                      threshold=match_threshold)
     out = {
         "similarity": {
             "dist": dist.round(4).tolist(),
@@ -247,13 +389,18 @@ def prepare_views(topic_term_dists, doc_topic_dists, vocab, term_frequency=None,
         },
         "cluster": _cluster(dist),
         "docmap": _doc_map(doc_topic_dists, max_docs, random_state),
-        "flow": _topic_flow(doc_topic_dists, time_slices, n_slices=n_slices),
+        "flow": flow,
         "cloud": _cloud(topic_term_dists, vocab, cloud_terms),
         "meta": {"docs": int(np.asarray(doc_topic_dists).shape[0]),
                  "topics": int(np.asarray(doc_topic_dists).shape[1]),
-                 "timeGiven": time_slices is not None}
+                 "flowAligned": flow is not None,
+                 "threshold": float(match_threshold)}
     }
     if corpus is not None and term_frequency is not None:
         out["network"] = _network(topic_term_dists, vocab, term_frequency, corpus,
                                   top_terms, min_cooccur, random_state, id2word)
     return out
+
+
+
+
