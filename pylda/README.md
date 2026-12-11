@@ -68,6 +68,8 @@ python setup_pylda.py install
 
 原因是Cython在numpy 2下生成的C会直接调`PyDataType_ELSIZE`这类numpy 2才有的接口，numpy 1.x的头文件里没有，硬编会报一串隐式声明。包里另备一份按numpy 1.x生成的C，3.8、3.10、3.12这类装不到numpy 2的环境走这条分支，不必再装Cython。
 
+这份`_np1.c`由Cython 3.1.6生成，文件头限定`Python 3.8+`，所以3.8也能编。Cython 3.3起生成物的下限抬到3.9，拿新Cython重生成会把3.8挡住，要重生成就挑3.1.x。
+
 Windows上编译要MSVC Build Tools，`python setup_pylda.py build_ext --inplace`前先在Developer Command Prompt里跑，或者让`cl.exe`进PATH。`setuptools`自己认不出新版本VS时会报`Microsoft Visual C++ 14.0 or greater is required`，此时设`DISTUTILS_USE_SDK=1`与`MSSdk=1`让它直接用已配好的环境。MinGW也能编，但`--compiler=mingw32`在3.9上会因MSVC版本号识别失败抛`Unknown MS Compiler version 1929`，要编就绕开setuptools直接调gcc。
 
 依赖分两层。核心只要`numpy>=1.18.5`、`scipy>=1.7.0`、`smart_open>=1.8.1`，分布式模式另需`Pyro4`。`smart_open`是硬依赖，`pylda/utils.py`在模块顶层就`from smart_open import open`，缺它连`import pylda`都过不去。
