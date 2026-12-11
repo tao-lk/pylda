@@ -168,10 +168,11 @@ def _plus_html(data, visid, lang, title, subtitle, caption, style=None, theme=No
         vis_json=vis_json,
         opts_json=json.dumps(opts, ensure_ascii=False),
     )
-    if title or subtitle or caption:
+    # 图标题由各视图自己给：气泡页读默认文案，补充视图读 V.head，
+    # 传进来的 title 只用于浏览器标签，不再覆盖页面上的标题，
+    # 否则七张图会共用同一个文档名，读图时分不清这张是什么图
+    if subtitle or caption:
         head = []
-        if title:
-            head.append(("title", title))
         if subtitle:
             head.append(("subtitle", subtitle))
         if caption:
@@ -183,10 +184,10 @@ def _plus_html(data, visid, lang, title, subtitle, caption, style=None, theme=No
 
 
 I18N_DEFAULT = {
-    "zh": {"title": "LDA 主题模型气泡图",
+    "zh": {"title": "主题气泡图",
            "subtitle": "圆面积表示主题在语料中的占比，位置由主题间 Jensen-Shannon 距离降维得到",
            "caption": "注：点击气泡查看该主题的高频词，λ 控制词表按词频还是按独特性排序"},
-    "en": {"title": "LDA Topic Bubble Map",
+    "en": {"title": "Topic Bubble Map",
            "subtitle": "Bubble area encodes topic prevalence; positions come from Jensen-Shannon distance reduction",
            "caption": "Note: click a bubble to inspect its top terms; lambda trades frequency against exclusivity"},
 }

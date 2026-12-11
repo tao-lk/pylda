@@ -1197,9 +1197,9 @@
     }
     if (kind === 'cluster') {
       return zh
-        ? { title: '主题聚类', subtitle: '平均连接层次聚类，横轴是归一化合并高度',
+        ? { title: '层次聚类图', subtitle: '平均连接层次聚类，横轴是归一化合并高度',
             caption: '注：每行是一个主题，越靠右才并到一起，说明两者用词越不像' }
-        : { title: 'Topic Clustering', subtitle: 'Average-linkage dendrogram over topic-term distributions',
+        : { title: 'Topic Dendrogram', subtitle: 'Average-linkage dendrogram over topic-term distributions',
             caption: 'Note: one row per topic; a merge further right means less similar wording' };
     }
     if (kind === 'docmap') {
@@ -1305,12 +1305,11 @@
     return '';
   };
 
-  // 词云导出：一个主题一张，标题沿用页面标题，口径写进页脚
+  // 词云导出：一个主题一张，标题写这张图自己的名字，不沿用整页文档标题
   V.exportClouds = function (v) {
     var topics = (v.views.cloud && v.views.cloud.topics) || [];
     if (!topics.length) { return 0; }
     var W = 1400, H = 980, dpr = 2;
-    var title = (v.dirty && v.dirty.title) || (v.labels && v.labels.title) || '';
     var lang = v.lang === 'en' ? 'en' : 'zh';
     for (var i = 0; i < topics.length; i++) {
       (function (idx) {
@@ -1326,11 +1325,12 @@
           c.textBaseline = 'middle';
           c.fillStyle = v.S.labelInk;
           c.font = v.fnt('700', 20);
-          c.fillText(title, W / 2, 48);
+          c.fillText(lang === 'en' ? 'Topic ' + v.topics[idx] + ' Word Cloud'
+                                   : '主题 ' + v.topics[idx] + ' 词云图', W / 2, 48);
           c.fillStyle = v.S.muted;
           c.font = v.fnt('400', 12);
-          c.fillText((lang === 'en' ? 'Topic ' + v.topics[idx] + ' word cloud · share '
-                                    : '主题 ' + v.topics[idx] + ' 高频词云 · 占比 ')
+          c.fillText((lang === 'en' ? 'top terms by weight · share '
+                                    : '高频词按权重排布 · 占比 ')
                      + v.shareOf(idx).toFixed(1) + '%', W / 2, 78);
           // 单主题出图，方格比整张画布更配形状：宽高取同一个边长，否则圆、心、星
           // 这些形状只能缩在中间一小块，两侧留大片空白

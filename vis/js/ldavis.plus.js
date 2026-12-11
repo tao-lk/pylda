@@ -11,7 +11,7 @@
 
   var I18N = {
     zh: {
-      title: 'LDA 主题模型气泡图',
+      title: '主题气泡图',
       subtitle: '圆面积表示主题在语料中的占比，位置由主题间 Jensen-Shannon 距离降维得到',
       caption: '注：左侧为主题地图，点击气泡查看该主题的高频词；右侧词表随 λ 变化，λ=1 只看词频，λ=0 只看独特性',
       legendSize: '面积 ∝ 主题占比',
@@ -53,7 +53,7 @@
       themeNames: { vivid: '鲜明', muted: '柔和', okabe: '色弱友好', cool: '冷色', warm: '暖色' }
     },
     en: {
-      title: 'LDA Topic Bubble Map',
+      title: 'Topic Bubble Map',
       subtitle: 'Bubble area encodes topic prevalence; positions come from Jensen-Shannon distance reduction',
       caption: 'Note: click a bubble to inspect its top terms. The term list follows lambda; lambda=1 ranks by frequency, lambda=0 by exclusivity',
       legendSize: 'area ∝ prevalence',
