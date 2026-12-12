@@ -108,5 +108,21 @@ class TestViewsPayload(unittest.TestCase):
         self.assertEqual(list(top['logprob']), sorted(top['logprob'], reverse=True))
 
 
+    def test_similarity_lower_bound_at_ln2(self):
+        """jensenshannon 返回的是距离，取补的下界由 ln2 决定。
+
+        两个完全不重叠的分布距离是 sqrt(ln2)，平方后才是散度 ln2，
+        所以相似度最低只到 1 减 ln2 约 0.307，图上不会出现 0。
+        """
+        from pylda.vis._views import _topic_distance
+        P = np.array([[1.0, 0.0], [0.0, 1.0]])
+        d = _topic_distance(P)
+        self.assertAlmostEqual(float(d[0, 1]), float(np.sqrt(np.log(2))), places=8)
+        self.assertAlmostEqual(float(d[1, 0]), float(np.sqrt(np.log(2))), places=8)
+        sim = 1.0 - float(d[0, 1]) ** 2
+        self.assertAlmostEqual(sim, 1.0 - float(np.log(2)), places=8)
+        self.assertGreaterEqual(sim, 0.3069 - 1e-4)
+
+
 if __name__ == '__main__':
     unittest.main()
