@@ -64,7 +64,14 @@ ALLOWED_MISSING = {'topic_coherence.text_analysis': {'Word2Vec'}}
 
 # 版本号相关：pylda 有自己的版本号 0.0.1，不再与 gensim 同步，
 # utils 里沿用原名 gensim_version 的别名因此取值不同，类型必须仍然是 str
-ALLOWED_VALUE_DIFF = {'utils': {'gensim_version'}}
+#
+# coherencemodel 的三张注册表：c_w2v 依赖 Word2Vec 与 KeyedVectors，本包不带，
+# 留着它用户一调就 ModuleNotFoundError，所以摘掉。表少一项属有意差异，
+# 类型仍必须一致，签名比对那几条照旧跑
+ALLOWED_VALUE_DIFF = {'utils': {'gensim_version'},
+                      'models.coherencemodel': {'COHERENCE_MEASURES',
+                                                'SLIDING_WINDOW_BASED',
+                                                'SLIDING_WINDOW_SIZES'}}
 
 
 def public_names(obj):

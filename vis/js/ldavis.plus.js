@@ -2,7 +2,7 @@
  *
  * 用 canvas 绘制，不用 SVG 逐元素建 DOM，几百个主题也能一帧画完。
  * 支持缩放、平移、拖动单个气泡、悬停提示、点击选主题、中英文切换、
- * 标题与图注直接编辑、整图导出 PNG、词表导出 CSV。
+ * 标题与图注直接编辑、整图导出 PNG、每张图各导出自己的数据 CSV。
  *
  * 数据来自 pylda.vis.prepare，字段沿用 pyLDAvis 的命名以便复用现有产物。
  */
@@ -488,9 +488,8 @@
     put('title', h.title);
     put('subtitle', h.subtitle);
     put('caption', h.caption);
-    // 词表相关的控件只属于气泡页签，别的图没有词表可导，按钮与搜索框一并收起
-    var csvBtn = self.root.querySelector('[data-act="csv"]');
-    if (csvBtn) { csvBtn.style.display = this.tab === 'bubble' ? '' : 'none'; }
+    // CSV 按钮在每张图都保留，点下去导的是当前这张图自己的数据；
+    // 搜索框只筛气泡页签的词表，别的页签仍要收起
     var search = self.root.querySelector('#ldv-search');
     if (search) { search.style.display = this.tab === 'bubble' ? '' : 'none'; }
     // 操作提示也跟着图走，后面几张图没有气泡可拖，留着气泡的说法就是串
@@ -1711,25 +1710,187 @@
     this.draw();
   };
 
+  // 每张图导自己那张表：页签决定取哪份数据，表头与口径都写在各自的 csv_* 里
   Viewer.prototype.exportCSV = function () {
-    var rows = [['term', 'category', 'freq', 'total', 'logprob', 'loglift']];
+    var fn = this['csv_' + this.tab] || this.csv_bubble;
+    var info = fn.call(this);
+    if (info) { this.lastCsv = info; }
+  };
+
+  // 字段里带逗号、引号或换行一律裹引号，引号翻倍；只判逗号的话，
+  // 词里带引号或换行会把整张表挤到一列去
+  Viewer.prototype.csvRows = function (rows) {
+    return rows.map(function (r) {
+      return r.map(function (v) {
+        var s = (v === null || v === undefined) ? '' : String(v);
+        return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+      }).join(',');
+    }).join('\n');
+  };
+
+  // 文件名跟着页面标题走，再加视图名，七张表不会互相覆盖
+  Viewer.prototype.csvFile = function (suffix) {
+    var el = this.root.querySelector('[data-key="title"]');
+    var base = ((el && el.textContent) || '').trim() || 'pylda';
+    return (base + '_' + suffix).replace(/[\\/:*?"<>|]/g, '_');
+  };
+
+  Viewer.prototype.saveCSV = function (suffix, rows) {
+    var blob = new Blob(['\ufeff' + this.csvRows(rows)], { type: 'text/csv;charset=utf-8' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = this.csvFile(suffix) + '.csv';
+    a.click();
+    // 对象 URL 不撤就一直占着这份数据，连点几次等于把矩阵在内存里留几份
+    global.setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+    return { tab: this.tab, rows: Math.max(rows.length - 1, 0), file: a.download };
+  };
+
+  // 主题号在数据里从 1 起，数组下标从 0 起，这里统一换算，对不上给 -1
+  Viewer.prototype.topicIndex = function (tid) {
+    var i = this.topics.indexOf(Number(tid));
+    if (i >= 0) { return i; }
+    i = Number(tid) - 1;
+    return (i >= 0 && i < this.topics.length) ? i : -1;
+  };
+
+  Viewer.prototype.csv_bubble = function () {
+    var co = (this.views && this.views.coherence) || null;
+    var per = co && co.perTopic ? co.perTopic : null;
+    var head = ['term', 'category', 'freq', 'total', 'logprob', 'loglift'];
+    // 在 prepare_views 里给了 coherence 就多一列，词表能同时看出这张图值不值得信
+    if (per) { head.push('coherence_' + (co.measure || 'score')); }
+    var rows = [head];
     var info = this.data.tinfo || {};
     var n = (info.Term || []).length;
     for (var i = 0; i < n; i++) {
-      rows.push([info.Term[i], info.Category[i], info.Freq[i], info.Total[i],
-                 info.logprob[i], info.loglift[i]]);
+      var row = [info.Term[i], info.Category[i], info.Freq[i], info.Total[i],
+                 info.logprob[i], info.loglift[i]];
+      if (per) {
+        var ti = this.topicIndex(info.Category[i]);
+        row.push(ti >= 0 && ti < per.length ? per[ti] : '');
+      }
+      rows.push(row);
     }
-    var text = rows.map(function (r) {
-      return r.map(function (v) {
-        var s = String(v);
-        return s.indexOf(',') >= 0 ? '"' + s + '"' : s;
-      }).join(',');
-    }).join('\n');
-    var blob = new Blob(['\ufeff' + text], { type: 'text/csv;charset=utf-8' });
-    var a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = 'topic_terms.csv';
-    a.click();
+    return this.saveCSV('topic_terms', rows);
+  };
+
+  // 相似度：K 行 K 列宽表，首行首列是主题号，格值是 1 减 JS 散度，对角线恒为 1
+  Viewer.prototype.csv_sim = function () {
+    var m = (this.views.similarity || {}).sim || [];
+    var ids = this.topics.map(function (t) { return 'T' + t; });
+    var rows = [['topic'].concat(ids)];
+    for (var i = 0; i < m.length; i++) {
+      rows.push([ids[i] || ('T' + (i + 1))].concat(m[i]));
+    }
+    return this.saveCSV('topic_similarity', rows);
+  };
+
+  // 聚类：一步一行，距离是原始平均连接距离，不是图上归一化后的高度。
+  // 叶子小于主题数记 T 号，内部节点从主题数起编，第几步合并出就记 C几，
+  // 拿这张表可以直接在 scipy 或 R 里重建同一棵树
+  Viewer.prototype.csv_cluster = function () {
+    var k = this.topics.length;
+    var self = this;
+    var name = function (v) {
+      return v < k ? 'T' + self.topics[v] : 'C' + (v - k + 1);
+    };
+    var merges = (this.views.cluster || {}).merges || [];
+    var rows = [['step', 'left', 'right', 'distance', 'size', 'members']];
+    for (var i = 0; i < merges.length; i++) {
+      var m = merges[i];
+      var mem = (m.members || []).map(function (v) { return 'T' + self.topics[v]; });
+      rows.push([m.step, name(m.left), name(m.right), m.distance, m.size, mem.join(' ')]);
+    }
+    return this.saveCSV('topic_cluster', rows);
+  };
+
+  // 文档分布：一行一篇抽样文档，K 列主题概率，后面跟着它在图上的位置
+  Viewer.prototype.csv_docmap = function () {
+    var dm = (this.views.docmap || {});
+    var th = dm.theta || [];
+    var k = th.length ? th[0].length : 0;
+    var head = ['doc_index'];
+    for (var j = 0; j < k; j++) {
+      head.push('T' + (this.topics[j] != null ? this.topics[j] : j + 1));
+    }
+    head = head.concat(['dom_topic', 'confidence', 'x', 'y']);
+    var rows = [head];
+    var n = th.length || (dm.index ? dm.index.length : 0);
+    for (var i = 0; i < n; i++) {
+      var row = [dm.index ? dm.index[i] : i].concat(th[i] || []);
+      var dom = dm.topic ? dm.topic[i] : null;
+      row.push(dom == null ? '' : ('T' + (this.topics[dom] != null ? this.topics[dom] : dom + 1)),
+               dm.conf ? dm.conf[i] : '', dm.x ? dm.x[i] : '', dm.y ? dm.y[i] : '');
+      rows.push(row);
+    }
+    return this.saveCSV('doc_topic', rows);
+  };
+
+  // 演变：一行是某段的一个主题。主题号跨段不通用，认链要看 chain，
+  // 同一条链在各段的编号与占比连起来就是「主题×时间段」
+  Viewer.prototype.csv_flow = function () {
+    var fl = (this.views.flow || {});
+    var nodes = fl.nodes || [];
+    var slices = fl.slices || [];
+    var cloud = (this.views.cloud && this.views.cloud.topics) || [];
+    var rows = [['slice_index', 'slice', 'topic_id', 'chain', 'share', 'top_terms']];
+    for (var t = 0; t < nodes.length; t++) {
+      for (var i = 0; i < nodes[t].length; i++) {
+        var nd = nodes[t][i];
+        // 节点里的主题号是段内下标，从 0 起，导出一律换成从 1 起。
+        // 短标签只有分阶段训练那一档才有，单模型档没有，取词云里该主题的前两个词顶上
+        var words = nd.w;
+        if (!words && cloud[nd.t]) {
+          words = cloud[nd.t].slice(0, 2).map(function (x) { return x.t; }).join('·');
+        }
+        rows.push([t, slices[t] != null ? slices[t] : '第' + (t + 1) + '段',
+                   'T' + (nd.t + 1), 'C' + (nd.c + 1), nd.s, words || '']);
+      }
+    }
+    return this.saveCSV('topic_flow', rows);
+  };
+
+  // 共现：导下拉框当前选中的那一档。边里存的是节点下标，
+  // 词名与频次要回节点表取，一张边表就要能读懂，不用再配一张节点表
+  Viewer.prototype.csv_network = function () {
+    var nw = (this.views.network || {});
+    var hasSub = !!(nw.topics && nw.topics.length);
+    var sel = this.netSel == null ? (hasSub ? '0' : 'g') : this.netSel;
+    if (sel !== 'g' && !hasSub) { sel = 'g'; }
+    var sub, name;
+    if (sel === 'g') {
+      sub = nw.global || { nodes: nw.nodes || [], edges: nw.edges || [] };
+      name = 'global';
+    } else {
+      sub = nw.topics[Number(sel)] || { nodes: [], edges: [] };
+      name = 'T' + (this.topics[Number(sel)] != null ? this.topics[Number(sel)] : Number(sel) + 1);
+    }
+    var nodes = sub.nodes || [];
+    var edges = sub.edges || [];
+    var rows = [['subnet', 'source', 'target', 'npmi', 'cooccur', 'mix', 'cosine',
+                 'cross_topic', 'source_freq', 'target_freq']];
+    for (var i = 0; i < edges.length; i++) {
+      var e = edges[i];
+      var a = nodes[e[0]] || {};
+      var b = nodes[e[1]] || {};
+      rows.push([name, a.t, b.t, e[2], e[3], e[5], e[6],
+                 e[4] ? 1 : 0, a.f, b.f]);
+    }
+    return this.saveCSV('topic_cooccurrence', rows);
+  };
+
+  // 词云：一行一个词，权重是该词在主题内的概率，rank 从 1 起
+  Viewer.prototype.csv_cloud = function () {
+    var topics = (this.views.cloud && this.views.cloud.topics) || [];
+    var rows = [['topic_id', 'rank', 'term', 'weight']];
+    for (var t = 0; t < topics.length; t++) {
+      var tid = this.topics[t] != null ? this.topics[t] : t + 1;
+      for (var i = 0; i < topics[t].length; i++) {
+        rows.push([tid, i + 1, topics[t][i].t, topics[t][i].w]);
+      }
+    }
+    return this.saveCSV('topic_words', rows);
   };
 
   global.PyldaVis = {

@@ -46,7 +46,9 @@ from pylda.topic_coherence.probability_estimation import unique_ids_from_segment
 logger = logging.getLogger(__name__)
 
 BOOLEAN_DOCUMENT_BASED = {'u_mass'}
-SLIDING_WINDOW_BASED = {'c_v', 'c_uci', 'c_npmi', 'c_w2v'}
+# c_w2v 已摘掉：它依赖 Word2Vec 与 KeyedVectors，pylda 只带 LDA 分支，
+# 这一支调起来必然 ModuleNotFoundError，留着等于给用户一个假选项
+SLIDING_WINDOW_BASED = {'c_v', 'c_uci', 'c_npmi'}
 
 _make_pipeline = namedtuple('Coherence_Measure', 'seg, prob, conf, aggr')
 COHERENCE_MEASURES = {
@@ -60,12 +62,6 @@ COHERENCE_MEASURES = {
         segmentation.s_one_set,
         probability_estimation.p_boolean_sliding_window,
         indirect_confirmation_measure.cosine_similarity,
-        aggregation.arithmetic_mean
-    ),
-    'c_w2v': _make_pipeline(
-        segmentation.s_one_set,
-        probability_estimation.p_word2vec,
-        indirect_confirmation_measure.word2vec_similarity,
         aggregation.arithmetic_mean
     ),
     'c_uci': _make_pipeline(
@@ -84,7 +80,6 @@ COHERENCE_MEASURES = {
 
 SLIDING_WINDOW_SIZES = {
     'c_v': 110,
-    'c_w2v': 5,
     'c_uci': 10,
     'c_npmi': 10,
     'u_mass': None
@@ -157,6 +152,8 @@ class CoherenceModel(interfaces.TransformationABC):
             using the dictionary. For 'c_v', 'c_uci' and 'c_npmi' `texts` should be provided (`corpus` isn't needed)
         topn : int, optional
             Integer corresponding to the number of top words to be extracted from each topic.
+        keyed_vectors : optional
+            仅为与 gensim 的签名保持一致而保留，pylda 不带词向量，传了也不起作用。
         processes : int, optional
             Number of processes to use for probability estimation phase, any value less than 1 will be interpreted as
             num_cpus - 1.
@@ -168,7 +165,7 @@ class CoherenceModel(interfaces.TransformationABC):
             raise ValueError("dictionary has to be provided if topics are to be used.")
 
         self.keyed_vectors = keyed_vectors
-        if keyed_vectors is None and texts is None and corpus is None:
+        if texts is None and corpus is None:
             raise ValueError("One of texts or corpus has to be provided.")
 
         # Check if associated dictionary is provided.
@@ -182,8 +179,11 @@ class CoherenceModel(interfaces.TransformationABC):
         else:
             self.dictionary = dictionary
 
-        # Check for correct inputs for u_mass coherence measure.
+        # 先挡掉不支持的度量，再查窗口与语料；顺序反了会在查窗口表时抛 KeyError，
+        # 用户看到的是内部字典报错，不是「这个度量不支持」
         self.coherence = coherence
+        if self.coherence not in COHERENCE_MEASURES:
+            raise ValueError("%s coherence is not currently supported." % (coherence,))
         self.window_size = window_size
         if self.window_size is None:
             self.window_size = SLIDING_WINDOW_SIZES[self.coherence]
@@ -198,16 +198,12 @@ class CoherenceModel(interfaces.TransformationABC):
             else:
                 raise ValueError(
                     "Either 'corpus' with 'dictionary' or 'texts' should "
-                    "be provided for %s coherence.", coherence)
+                    "be provided for %s coherence." % (coherence,))
 
         # Check for correct inputs for sliding window coherence measure.
-        elif coherence == 'c_w2v' and keyed_vectors is not None:
-            pass
         elif coherence in SLIDING_WINDOW_BASED:
             if self.texts is None:
-                raise ValueError("'texts' should be provided for %s coherence.", coherence)
-        else:
-            raise ValueError("%s coherence is not currently supported.", coherence)
+                raise ValueError("'texts' should be provided for %s coherence." % (coherence,))
 
         self._topn = topn
         self._model = model
@@ -542,8 +538,6 @@ class CoherenceModel(interfaces.TransformationABC):
                 texts=self.texts, segmented_topics=segmented_topics,
                 dictionary=self.dictionary, window_size=self.window_size,
                 processes=self.processes)
-            if self.coherence == 'c_w2v':
-                kwargs['model'] = self.keyed_vectors
 
             self._accumulator = self.measure.prob(**kwargs)
 
@@ -576,7 +570,7 @@ class CoherenceModel(interfaces.TransformationABC):
             self.estimate_probabilities(segmented_topics)
 
         kwargs = dict(with_std=with_std, with_support=with_support)
-        if self.coherence in BOOLEAN_DOCUMENT_BASED or self.coherence == 'c_w2v':
+        if self.coherence in BOOLEAN_DOCUMENT_BASED:
             pass
         elif self.coherence == 'c_v':
             kwargs['topics'] = self.topics

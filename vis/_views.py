@@ -9,7 +9,7 @@ import numpy as np
 from scipy.cluster import hierarchy
 from scipy.spatial.distance import jensenshannon
 
-__all__ = ["prepare_views"]
+__all__ = ["prepare_views", "topic_coherence_scores", "topic_flow"]
 
 MAX_PAIR_DOC_LEN = 400
 
@@ -27,10 +27,16 @@ def _topic_distance(topic_term_dists):
 
 
 def _cluster(distance):
-    """Average-linkage tree, returned as normalised polyline segments plus leaf order."""
+    """Average-linkage tree, returned as normalised polyline segments plus leaf order.
+
+    除画图那条归一化折线，另给一份原始合并表 merges：每步的左子、右子、平均距离、
+    合并后簇的大小与成员。左子右子沿用 scipy 的编号，小于 K 是叶子主题号，
+    大于等于 K 是第「左子减 K」步合并出来的簇。有这张表就能在 R 或 scipy 里
+    原样重建同一棵树，图上那条折线只是它的像素化版本。
+    """
     k = distance.shape[0]
     if k < 2:
-        return {"segments": [], "leaves": list(range(k)), "heights": []}
+        return {"segments": [], "leaves": list(range(k)), "heights": [], "merges": []}
     from scipy.spatial.distance import squareform
 
     condensed = squareform(distance, checks=False)
@@ -49,12 +55,27 @@ def _cluster(distance):
                              round(xs[a + 1] / (10.0 * k), 4), round(ys[a + 1] / max_h, 4),
                              leaf_lo])
     leaves = [int(v) for v in tree["leaves"]]
+    # 合并表按 linkage 的行序生成，与 dendrogram 为了少交叉做的叶子重排无关
+    members = {i: [i] for i in range(k)}
+    merges = []
+    for step in range(link.shape[0]):
+        left, right = int(link[step, 0]), int(link[step, 1])
+        members[k + step] = sorted(members[left] + members[right])
+        merges.append({"step": step, "left": left, "right": right,
+                       "distance": round(float(link[step, 2]), 6),
+                       "size": len(members[k + step]),
+                       "members": members[k + step]})
     return {"segments": segments, "leaves": leaves,
-            "heights": [float(v) / max_h for v in link[:, 2]]}
+            "heights": [float(v) / max_h for v in link[:, 2]],
+            "merges": merges}
 
 
-def _doc_map(doc_topic_dists, max_docs, random_state):
-    """UMAP embedding of the document-topic simplex, subsampled for speed."""
+def _doc_map(doc_topic_dists, max_docs, random_state, with_theta=True):
+    """UMAP embedding of the document-topic simplex, subsampled for speed.
+
+    ``with_theta`` 把抽样到的文档主题矩阵一并返回，即每篇文档一行 K 个概率。
+    图和导出的 CSV 用的是同一批文档，行序、下标都对得上；关掉能省页面体积。
+    """
     from pylda.umap import UMAP
 
     dt = np.asarray(doc_topic_dists, dtype="float64")
@@ -67,15 +88,19 @@ def _doc_map(doc_topic_dists, max_docs, random_state):
         keep = np.arange(n)
         dt_sub = dt
     if dt_sub.shape[0] < 8 or dt_sub.shape[1] < 2:
-        return {"x": [], "y": [], "topic": [], "conf": [], "index": [], "total": int(n)}
+        return {"x": [], "y": [], "topic": [], "conf": [], "index": [],
+                "total": int(n), "theta": []}
     nn = int(max(2, min(15, dt_sub.shape[0] - 1)))
     emb = UMAP(n_neighbors=nn, min_dist=0.12, random_state=random_state,
                n_jobs=1, compatibility_layout=True).fit_transform(dt_sub)
     dom = dt_sub.argmax(axis=1)
     conf = dt_sub.max(axis=1)
-    return {"x": emb[:, 0].round(4).tolist(), "y": emb[:, 1].round(4).tolist(),
-            "topic": dom.tolist(), "conf": conf.round(3).tolist(),
-            "index": keep.tolist(), "total": int(n)}
+    out = {"x": emb[:, 0].round(4).tolist(), "y": emb[:, 1].round(4).tolist(),
+           "topic": dom.tolist(), "conf": conf.round(3).tolist(),
+           "index": keep.tolist(), "total": int(n)}
+    if with_theta:
+        out["theta"] = dt_sub.round(4).tolist()
+    return out
 
 
 def _topic_word_table(model, top_n=60):
@@ -655,13 +680,36 @@ def _topic_flow_single(doc_topic_dists, time_slices=None, n_slices=4):
             "mode": "single"}
 
 
+def topic_coherence_scores(model=None, topics=None, corpus=None, texts=None,
+                           dictionary=None, coherence="c_v", topn=20, processes=1):
+    """每个主题一个一致性分数，供气泡图导出的词表附一列。
+
+    两种给法：给 model 就按模型词表取每主题前 topn 词；也可以直接给 topics，
+    即每主题一个词列表。c_v、c_uci、c_npmi 要 texts，u_mass 要 corpus 与
+    dictionary。返回值直接交给 prepare_views 的 coherence 参数。
+
+    分数只对同一语料、同一词典、同一 topn 可比，换语料或换 K 别横向比。
+    """
+    from pylda.models import CoherenceModel
+
+    if model is None and not topics:
+        raise ValueError("model 与 topics 至少给一个，否则没有主题可评")
+    cm = CoherenceModel(model=model, topics=topics, corpus=corpus, texts=texts,
+                        dictionary=dictionary, coherence=coherence, topn=topn,
+                        processes=processes)
+    per = [round(float(v), 6) for v in cm.get_coherence_per_topic()]
+    return {"measure": str(coherence), "topn": int(topn),
+            "overall": round(float(cm.get_coherence()), 6), "perTopic": per}
+
+
 def prepare_views(topic_term_dists, doc_topic_dists, vocab, term_frequency=None,
                   corpus=None, max_docs=4000, top_terms=40,
                   min_cooccur=6, random_state=42, id2word=None,
                   cloud_terms=60, stage_models=None, stage_corpora=None,
                   stage_shares=None, stage_labels=None, match_threshold=0.30,
                   flow_mode=None, time_slices=None, n_slices=4,
-                  topic_terms=15, npmi_min=0.05):
+                  topic_terms=15, npmi_min=0.05, docmap_theta=True,
+                  coherence=None):
     """Build the payload for the extra canvases.
 
     Arguments follow :func:`prepare`. ``corpus`` is only needed by the
@@ -686,6 +734,11 @@ def prepare_views(topic_term_dists, doc_topic_dists, vocab, term_frequency=None,
     ``stage_models`` is given, ``single`` otherwise. Asking for ``aligned``
     without stage models raises ``ValueError`` instead of failing deeper in
     the alignment step.
+
+    ``docmap_theta`` 决定是否把抽样文档的主题矩阵放进页面，导出「文档×主题」
+    那张表要用它；关掉页面体积更小，但文档分布只能导坐标与主导主题。
+    ``coherence`` 接收 :func:`topic_coherence_scores` 的返回值，给了就写进
+    payload，气泡图导出的词表会多一列该主题的一致性分数。
     """
     vocab = [str(v) for v in vocab]
     dist = _topic_distance(topic_term_dists)
@@ -712,7 +765,7 @@ def prepare_views(topic_term_dists, doc_topic_dists, vocab, term_frequency=None,
             "sim": sim.round(4).tolist()
         },
         "cluster": _cluster(dist),
-        "docmap": _doc_map(doc_topic_dists, max_docs, random_state),
+        "docmap": _doc_map(doc_topic_dists, max_docs, random_state, docmap_theta),
         "flow": flow,
         "cloud": _cloud(topic_term_dists, vocab, cloud_terms),
         "meta": {"docs": int(np.asarray(doc_topic_dists).shape[0]),
@@ -721,6 +774,8 @@ def prepare_views(topic_term_dists, doc_topic_dists, vocab, term_frequency=None,
                  "flowMode": flow.get("mode") if flow else None,
                  "threshold": float(match_threshold)}
     }
+    if coherence:
+        out["coherence"] = coherence
     if corpus is not None and term_frequency is not None:
         out["network"] = _network(topic_term_dists, vocab, term_frequency, corpus,
                                   top_terms, min_cooccur, random_state, id2word,

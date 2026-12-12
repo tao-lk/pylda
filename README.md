@@ -39,7 +39,7 @@
 - 连续扫描K值训练多个模型时，worker进程池跨模型复用，19个模型的合计耗时由133秒降至27.8秒
 - 同一份语料可生成六张主题图：气泡图、主题相似度、层次聚类图、文档分布、关键词共现、主题词云；提供分段模型时另生成主题演变图
 - 输出为单文件HTML，脚本与样式全部内联，可离线打开，无需网络与npm
-- 支持2倍像素PNG导出、按主题批量导出词云、词表导出为CSV
+- 支持2倍像素PNG导出、按主题批量导出词云、七张图各自导出自己的数据CSV
 - 提供四套视觉风格、五套配色、中英双语与三档字号，可满足出版与汇报两类场景
 
 ## 包结构
@@ -260,6 +260,8 @@ html = pylda.vis.prepared_data_to_html(data, lang="zh", views=views,
 | `top_terms` | 40 | 共现网络的节点数 |
 | `min_cooccur` | 6 | 共现次数低于此值的边不绘制 |
 | `cloud_terms` | 60 | 每个主题的词云词数 |
+| `docmap_theta` | `True` | 是否把抽样文档的主题矩阵写进页面，导出「文档×主题」那张表要用它；关掉页面更小，文档分布只能导坐标与主导主题 |
+| `coherence` | None | 接`topic_coherence_scores`的返回值，给了就写进页面，气泡图导出的词表多一列该主题的一致性分数 |
 | `random_state` | 42 | 抽样与布局的随机种子 |
 
 `prepared_data_to_html`的参数：
@@ -289,7 +291,7 @@ html = pylda.vis.prepared_data_to_html(data, lang="zh", views=views,
 | 复位 | 气泡页签回到适配视图并清除拖动偏移，补充视图仅清除当前页签的缩放与平移 |
 | 框选 | 进入框选模式，拖出矩形后按[框选与缩放](#框选与缩放)的口径放大，操作一次即退出 |
 | 导出PNG | 导出当前页签，词云页签按主题批量导出 |
-| 导出CSV | 导出词表全量字段，`term, category, freq, total, logprob, loglift` |
+| 导出CSV | 导出当前这张图自己的数据，七张表口径见[导出CSV](#导出csv) |
 | A+ | 字号在标准1、放大1.28、紧凑0.8之间循环，默认1.45 |
 | 风格 / 配色 | 即时切换，不改变数据，不触发重排 |
 | 搜索词 | 过滤右栏词条，选中主题时仅在该主题内过滤 |
@@ -332,6 +334,33 @@ PNG按2倍像素合成，导出的图形仅保留标题、副标题与图形本�
 - 导出字号在屏幕档位基础上再放大1.5倍，标题与副标题均走`fontScale`；标题区高度按实际字号计算，副标题不会压覆图形
 - 图例的色点半径、文字起点、块宽与行距共用一个缩放因子`Math.min(fontScale, 1.6)`，仅缩放部分项会导致色点溢出块宽、占比数字侵入下一个主题；屏幕最多四行，导出最多五行，K=20时二十个主题均不缺失
 - 词云按主题各导出一张，命名`topic_<N>_wordcloud.png`，尺寸1400×980、2倍像素，正文区取正方形，图上标题写`主题 N 词云图`，副标是占比
+
+### 导出CSV
+
+导出CSV在每个页签都可用，点下去导的是当前这张图自己的数据，不再只导词表。文件名取页面上这张图的标题加视图名，如`主题气泡图_topic_terms.csv`、`层次聚类图_topic_cluster.csv`，标题含系统不允许的字符时替换为下划线。表头一律英文，值按RFC4180转义，含逗号、引号或换行的字段裹引号、引号翻倍。
+
+| 页签 | 文件名后缀 | 列 | 口径 |
+| --- | --- | --- | --- |
+| 气泡图 | `topic_terms` | term, category, freq, total, logprob, loglift | 与右栏词表同源；给了`coherence`时多一列`coherence_<度量>`，按主题取值 |
+| 主题相似度 | `topic_similarity` | 首列主题号，其余K列同为1到K的主题号 | K行K列宽表，格值是1减JS散度，对角线恒为1；距离可由`sqrt(1-sim)`还原 |
+| 层次聚类图 | `topic_cluster` | step, left, right, distance, size, members | 一步一行的合并表，`distance`是原始平均连接距离不是归一化高度；叶子记`T<主题号>`，内部节点从主题数起编记`C<步数>`，可在scipy或R里重建同一棵树 |
+| 文档分布 | `doc_topic` | doc_index, 每主题一列概率, dom_topic, confidence, x, y | 行数与图上的点一致，受`max_docs`抽样控制；`docmap_theta=False`时没有主题列，只导坐标与主导主题 |
+| 主题演变 | `topic_flow` | slice_index, slice, topic_id, chain, share, top_terms | 长表，一行是某段的一个主题，透视即成「主题×时间段」；主题号跨段不通用，认同一条演化链看`chain` |
+| 关键词共现 | `topic_cooccurrence` | subnet, source, target, npmi, cooccur, mix, cosine, cross_topic, source_freq, target_freq | 导下拉框当前选中的那一档，主题子网记`T<主题号>`，全局网记`global`；边里存的是节点下标，词名与频次已回填 |
+| 主题词云 | `topic_words` | topic_id, rank, term, weight | 一行一个词，`weight`是该词在主题内的概率，`rank`从1起 |
+
+气泡图那列一致性分数要在生成页面时算好，页面本身不跑Python：
+
+```python
+from pylda.vis import prepare_views, topic_coherence_scores
+
+scores = topic_coherence_scores(model=lda, corpus=corpus, texts=texts,
+                                dictionary=dictionary, coherence="c_v")
+views = prepare_views(ttd, dtd, vocab, tf, corpus=texts, coherence=scores)
+html = prepared_data_to_html(data, views=views)
+```
+
+分数只对同一语料、同一词典、同一`topn`可比，换语料或换K不要横向比。四个度量里`u_mass`最快但只吃corpus，`c_v`最常用但要分词文本。
 
 ### 图注与版式
 
@@ -464,6 +493,7 @@ print(flow["born"], flow["died"])
 8. 根包`__version__`与上游版本解耦，按本包节奏递增。
 9. 新增`pylda.vis`，将pyLDAvis 3.4.1的可视化模块整体纳入包内，导入路径改为相对导入，另加一个不依赖d3的canvas查看器与六张补充视图。`pylda.vis.__version__`仍为`3.4.1`，标示其所继承的内核版本。
 10. 新增`pylda.umap`，源码取自umap-learn 0.5.7，10个模块的相对导入已改写，`_compat.py`以`inspect.signature`将sklearn 1.3无法识别的`ensure_all_finite`转为`force_all_finite`，因此不依赖已安装的umap-learn版本。
+11. `models/coherencemodel.py`摘掉`c_w2v`这一支：它要词向量与`KeyedVectors`，本包只带LDA分支，留着也是调用即`ModuleNotFoundError`。`COHERENCE_MEASURES`、`SLIDING_WINDOW_BASED`、`SLIDING_WINDOW_SIZES`三张表各少一项，构造参数与其余四条路径不变；不支持的度量现在在入口处直接报`ValueError`，不再等到查窗口表时才抛`KeyError`。
 
 ## 性能优化与实测
 
