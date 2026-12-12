@@ -144,6 +144,26 @@ class TestStats(unittest.TestCase):
         self.assertLess(abs(grid['y'][peak[1]]), 250.0)
         self.assertGreater(grid['density'].max(), 0.0)
 
+    def test_getis_variance_matches_ord_getis(self):
+        # 四单元环形邻接，手算 Ord 与 Getis 1995 的解析方差
+        # 第一因子是 W_i(n - W_i) / (n^2 (n - 1))，分母写成 (n-1)(n-2)
+        # 会把 z 压低三倍以上，热点全部落进不显著
+        from scipy import sparse
+
+        w = sparse.csr_matrix(np.array([
+            [1.0, 1.0, 0.0, 1.0],
+            [1.0, 1.0, 1.0, 0.0],
+            [0.0, 1.0, 1.0, 1.0],
+            [1.0, 0.0, 1.0, 1.0],
+        ]))
+        x = np.array([1.0, 2.0, 4.0, 8.0])
+        out = geo.getis_ord_gi(x, w)
+        # n=4, wi=3, wi2=3, xsum=15, xsq=85
+        # base = 4*85/225 - 1, var = 3/(16*3) * base, sd = 0.17873
+        sd = np.sqrt((4 * 3 - 9) / (16 * 3) * (4 * 85 / 225.0 - 1))
+        expected = (np.array([11.0, 7.0, 14.0, 13.0]) / 15 - 0.75) / sd
+        self.assertTrue(np.allclose(out['z'], expected, atol=1e-6))
+
 
 class TestCluster(unittest.TestCase):
 
@@ -280,6 +300,26 @@ class TestViz(unittest.TestCase):
         self.assertEqual(labels[3], '不显著')
         self.assertEqual(labels[4], '极显著冷点')
         self.assertGreater(crit['crit'], 0)
+
+    def test_plot_outline(self):
+        fig, ax = geo.plot_outline(self.units)
+        self.assertGreater(len(ax.patches), 0)
+        self.assertEqual(fig, ax.figure)
+
+    def test_annotate_min_area_skips_small_cells(self):
+        # 每格面积 0.25，门槛抬到 0.3 时不该落任何数字
+        fig, ax = geo.plot_choropleth(self.table, self.units, 'topic_0',
+                                      annotate=True, annotate_min_area=0.3)
+        self.assertEqual(len([t for t in ax.texts if '%' not in t.get_text()
+                              and t.get_text()]), 0)
+
+    def test_panels_share_view_limits(self):
+        # 一个面板缺单元时视野仍要与其他面板一致，否则缩放差会被读成格局变化
+        partial = self.table.iloc[:2].copy()
+        fig, axes = geo.plot_panels({'A': self.table, 'B': partial},
+                                    self.units, 'topic_0')
+        self.assertAlmostEqual(axes[0].get_xlim()[0], axes[1].get_xlim()[0], places=6)
+        self.assertAlmostEqual(axes[0].get_ylim()[1], axes[1].get_ylim()[1], places=6)
 
 
 class TestIO(unittest.TestCase):

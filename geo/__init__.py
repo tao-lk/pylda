@@ -31,6 +31,7 @@ _EXPORTS = {
     'emerging_hotspot': 'trend',
     # 出图
     'plot_choropleth': 'viz',
+    'plot_outline': 'viz',
     'plot_kde': 'viz',
     'plot_hotspot': 'viz',
     'classify_hotspot': 'viz',
@@ -39,8 +40,13 @@ _EXPORTS = {
     'plot_sankey': 'viz',
     'plot_cube': 'viz',
     'use_chinese_font': 'viz',
+    'get_theme': 'viz',
+    'text_ink': 'viz',
     # 读写
     'read_units': 'io',
+    'fetch_units': 'io',
+    'cache_dir': 'io',
+    'unit_digest': 'io',
     'to_geojson': 'io',
     # 与现有对象对接
     'topics_from_model': 'adapters',

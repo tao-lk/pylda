@@ -23,6 +23,75 @@ CHINESE_FONTS = [
     'PingFang SC', 'WenQuanYi Zen Hei', 'Heiti SC',
 ]
 
+# 主题只管底板、墨色与字号，不改数据色。数据色由 cmap 决定，
+# 主题换掉 cmap 会让同一批数据在不同图里读出不同含义
+THEMES = {
+    'paper': {
+        'face': '#ffffff', 'ink': '#1a1a1a', 'muted': '#8a8a8a',
+        'font_scale': 1.0, 'frame': False,
+    },
+    'ink': {
+        'face': '#ffffff', 'ink': '#111111', 'muted': '#767676',
+        'font_scale': 1.0, 'frame': True,
+    },
+    'dark': {
+        'face': '#111820', 'ink': '#f2f2f2', 'muted': '#b6bfc8',
+        'font_scale': 1.0, 'frame': False,
+    },
+    'warm': {
+        'face': '#fbf7f0', 'ink': '#2b2018', 'muted': '#8d7a66',
+        'font_scale': 1.0, 'frame': False,
+    },
+}
+
+
+def get_theme(name='paper'):
+    """取主题配置，接受名字或直接传一份配置。
+
+    未知名字按 paper 处理并给出警告式的静默回退，出图脚本不该
+    因为主题名拼错就中断整条流程。
+    """
+    if isinstance(name, dict):
+        base = dict(THEMES['paper'])
+        base.update(name)
+        return base
+    return dict(THEMES.get(name or 'paper', THEMES['paper']))
+
+
+def _luminance(color):
+    """相对亮度，用来决定压在色块上的字用黑还是白。"""
+    colors_m = _colors()
+    try:
+        r, g, b = colors_m.to_rgb(color)[:3]
+    except ValueError:
+        return 1.0
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def text_ink(face, light='#ffffff', dark='#1a1a1a', cut=0.55):
+    """给定底色返回可读的字色，深底给白字，浅底给黑字。
+
+    写数值标注前先算一次，比固定灰字靠谱：深色格子里灰字几乎
+    看不见，是热力图最常见的可读性问题。
+    """
+    return dark if _luminance(face) > cut else light
+
+
+def _apply_theme(fig, ax, theme):
+    """把主题铺到画布上，返回配置供后续取墨色。"""
+    th = get_theme(theme)
+    fig.patch.set_facecolor(th['face'])
+    ax.set_facecolor(th['face'])
+    for side, spine in ax.spines.items():
+        spine.set_visible(th['frame'])
+        if th['frame']:
+            spine.set_color(th['muted'])
+            spine.set_linewidth(0.6)
+    ax.tick_params(colors=th['ink'], labelsize=8 * th['font_scale'])
+    for text in (ax.title, ax.xaxis.label, ax.yaxis.label):
+        text.set_color(th['ink'])
+    return th
+
 
 def use_chinese_font(family=None):
     """把中文字体放到 sans-serif 首位，解决图上中文变方框。
@@ -193,11 +262,50 @@ def _setup_map_axes(ax, bounds, aspect):
     ax.set_axis_off()
 
 
+def plot_outline(units, ax=None, facecolor='#f1f2f4', edgecolor='#9aa3ad',
+                 linewidth=0.7, theme=None, figsize=None, title=None,
+                 id_field=None, missing_color=None):
+    """只画轮廓的底图，供散点、气泡、缓冲图垫在下面。
+
+    不填数值时不走填色图，因为填色图要求每单元都有值；这里把
+    行政区当作背景板，边界线用来读点位落在哪个区。
+    """
+    plt = _plt()
+    patches = _patches()
+
+    uframe = _unit_frame(units, id_field)
+    if ax is None:
+        fig, ax = plt.subplots(figsize=figsize)
+    else:
+        fig = ax.figure
+    th = get_theme(theme)
+    if theme is not None:
+        th = _apply_theme(fig, ax, theme)
+
+    for _, row in uframe.iterrows():
+        geom = row['geometry']
+        for poly in _polygons_of(geom):
+            path = _rings_to_path(_polygon_rings(poly))
+            if path is None:
+                continue
+            ax.add_patch(patches.PathPatch(path, facecolor=facecolor,
+                                           edgecolor=edgecolor,
+                                           linewidth=linewidth, zorder=1))
+
+    _setup_map_axes(ax, _unit_bounds(uframe), 'equal')
+    if title:
+        ax.set_title(title, color=th['ink'], fontsize=11 * th['font_scale'])
+    return fig, ax
+
+
 def plot_choropleth(table, units, value_col, ax=None, cmap='viridis',
                     vmin=None, vmax=None, edgecolor='white', linewidth=0.4,
                     missing_color='#ececec', title=None, colorbar=True,
                     id_field=None, time=None, aspect='equal', figsize=None,
-                    label=None):
+                    label=None, theme=None, annotate=False,
+                    annotate_fmt='{:.2f}', annotate_fontsize=8,
+                    annotate_min_area=0.0, outline=None,
+                    outline_color='#8c96a0', outline_width=1.0, alpha=1.0):
     """单元填色图，用于单期主题占比、情感均值或热点分级。
 
     没有数值的单元用浅灰填充，和真实低值区分开；这比把空值当
@@ -225,6 +333,9 @@ def plot_choropleth(table, units, value_col, ax=None, cmap='viridis',
         fig, ax = plt.subplots(figsize=figsize)
     else:
         fig = ax.figure
+    th = get_theme(theme)
+    if theme is not None:
+        th = _apply_theme(fig, ax, theme)
 
     for _, row in uframe.iterrows():
         geom = row['geometry']
@@ -239,22 +350,56 @@ def plot_choropleth(table, units, value_col, ax=None, cmap='viridis',
                 continue
             ax.add_patch(patches.PathPatch(path, facecolor=face,
                                            edgecolor=edgecolor,
-                                           linewidth=linewidth))
+                                           linewidth=linewidth, alpha=alpha))
+        # 数值压在色块上，字色跟面走，深色块用白字，浅色块用黑字
+        if annotate and value is not None and np.isfinite(value):
+            if geom.area >= annotate_min_area:
+                point = geom.centroid
+                ax.text(point.x, point.y, annotate_fmt.format(value),
+                        ha='center', va='center',
+                        fontsize=annotate_fontsize * th['font_scale'],
+                        color=text_ink(face), zorder=6)
 
-    _setup_map_axes(ax, _unit_bounds(uframe), aspect)
+    # 底图只描边，叠在单元之上，格网越出行政区时能看出边界在哪
+    bounds = _unit_bounds(uframe)
+    if outline is not None:
+        pandas = require('pandas')
+        from .units import _normalize_units
+
+        _, out_geoms = _normalize_units(outline)
+        for geom in out_geoms:
+            for poly in _polygons_of(geom):
+                path = _rings_to_path(_polygon_rings(poly))
+                if path is None:
+                    continue
+                ax.add_patch(patches.PathPatch(path, facecolor='none',
+                                               edgecolor=outline_color,
+                                               linewidth=outline_width,
+                                               zorder=5))
+        # 视野取格网与底图的并集，否则底图被裁掉一半
+        ob = _unit_bounds(pandas.DataFrame({'unit_id': list(range(len(out_geoms))),
+                                            'geometry': out_geoms}))
+        bounds = (min(bounds[0], ob[0]), min(bounds[1], ob[1]),
+                  max(bounds[2], ob[2]), max(bounds[3], ob[3]))
+
+    _setup_map_axes(ax, bounds, aspect)
     if title:
-        ax.set_title(title)
+        ax.set_title(title, color=th['ink'], fontsize=11 * th['font_scale'])
 
     if colorbar:
         sm = plt.cm.ScalarMappable(norm=norm, cmap=cmap_obj)
         sm.set_array([])
-        fig.colorbar(sm, ax=ax, shrink=0.68, label=label or value_col)
+        cb = fig.colorbar(sm, ax=ax, shrink=0.68, label=label or value_col)
+        cb.ax.tick_params(colors=th['ink'], labelsize=8 * th['font_scale'])
+        cb.set_label(label or value_col, color=th['ink'],
+                     fontsize=8 * th['font_scale'])
 
     return fig, ax
 
 
 def plot_kde(grid, ax=None, cmap='magma', levels=12, title=None,
-             figsize=None, colorbar=True, linewidths=0.3, mask_ratio=0.0):
+             figsize=None, colorbar=True, linewidths=0.3, mask_ratio=0.0,
+             theme=None):
     """核密度等值线或热力，输入直接用 kde_grid 的结果。
 
     经纬度网格按度数画，不做投影变换，形状会随纬度有轻微拉伸；
@@ -289,6 +434,9 @@ def plot_kde(grid, ax=None, cmap='magma', levels=12, title=None,
         fig, ax = plt.subplots(figsize=figsize)
     else:
         fig = ax.figure
+    th = get_theme(theme)
+    if theme is not None:
+        th = _apply_theme(fig, ax, theme)
 
     mesh = ax.contourf(xx, yy, z, levels=levels, cmap=cmap)
     if linewidths and linewidths > 0:
@@ -298,9 +446,12 @@ def plot_kde(grid, ax=None, cmap='magma', levels=12, title=None,
     ax.set_aspect('equal', adjustable='box')
     ax.set_axis_off()
     if title:
-        ax.set_title(title)
+        ax.set_title(title, color=th['ink'], fontsize=11 * th['font_scale'])
     if colorbar:
-        fig.colorbar(mesh, ax=ax, shrink=0.68, label='点每平方公里')
+        cb = fig.colorbar(mesh, ax=ax, shrink=0.68, label='点每平方公里')
+        cb.ax.tick_params(colors=th['ink'], labelsize=8 * th['font_scale'])
+        cb.set_label('点每平方公里', color=th['ink'],
+                     fontsize=8 * th['font_scale'])
     return fig, ax
 
 
@@ -344,8 +495,14 @@ def classify_hotspot(z, alpha=0.05):
 def plot_hotspot(table, units, z_col='z', ax=None, alpha=0.05,
                  edgecolor='white', linewidth=0.4, title=None,
                  id_field=None, time=None, figsize=None, legend=True,
-                 aspect='equal'):
-    """按 Gi* 的 z 分数画七级热点图，图例固定颜色顺序。"""
+                 aspect='equal', theme=None, legend_outside=True,
+                 annotate=False, annotate_fontsize=7,
+                 annotate_min_area=0.0):
+    """按 Gi* 的 z 分数画七级热点图，图例固定颜色顺序。
+
+    图例默认挂在画布右侧外面：七档加一档无数据共八个条目，放在
+    图内要么压住边缘单元，要么缩成两列挤在角落，都看不清。
+    """
     plt = _plt()
     patches = _patches()
     colors_m = _colors()
@@ -364,6 +521,9 @@ def plot_hotspot(table, units, z_col='z', ax=None, alpha=0.05,
         fig, ax = plt.subplots(figsize=figsize)
     else:
         fig = ax.figure
+    th = get_theme(theme)
+    if theme is not None:
+        th = _apply_theme(fig, ax, theme)
 
     for _, row in uframe.iterrows():
         geom = row['geometry']
@@ -376,29 +536,50 @@ def plot_hotspot(table, units, z_col='z', ax=None, alpha=0.05,
             ax.add_patch(patches.PathPatch(path, facecolor=face,
                                            edgecolor=edgecolor,
                                            linewidth=linewidth))
+        if annotate and row['unit_id'] in vmap:
+            value = vmap[row['unit_id']]
+            # 中心城区面积小，标注会互相压住，按面积门槛略过
+            if (value is not None and np.isfinite(value)
+                    and float(geom.area) >= float(annotate_min_area)):
+                point = geom.centroid
+                ax.text(point.x, point.y, '%+.2f' % float(value),
+                        ha='center', va='center',
+                        fontsize=annotate_fontsize * th['font_scale'],
+                        color=text_ink(face), zorder=6)
 
     _setup_map_axes(ax, _unit_bounds(uframe), aspect)
     if title:
-        ax.set_title(title)
+        ax.set_title(title, color=th['ink'], fontsize=11 * th['font_scale'])
 
     if legend:
         handles = [mpatches.Patch(facecolor=c, edgecolor=edgecolor, label=n)
                    for n, c in HOTSPOT_COLORS]
-        handles.append(mpatches.Patch(facecolor='#ffffff', edgecolor=edgecolor,
+        handles.append(mpatches.Patch(facecolor='#e8e8e8', edgecolor='#bbbbbb',
                                       label='无数据'))
-        ax.legend(handles=handles, loc='lower left', frameon=False,
-                  fontsize=8, ncol=2)
+        if legend_outside:
+            ax.legend(handles=handles, loc='upper left',
+                      bbox_to_anchor=(1.01, 1.0), frameon=False,
+                      fontsize=8, ncol=1, borderaxespad=0.0)
+        else:
+            ax.legend(handles=handles, loc='lower left', frameon=False,
+                      fontsize=8, ncol=2)
     return fig, ax
 
 
 def plot_panels(tables, units, value_col, ncols=2, cmap='viridis',
                 vmin=None, vmax=None, titles=None, figsize=None,
                 edgecolor='white', linewidth=0.3, missing_color='#ececec',
-                id_field=None, suptitle=None, colorbar=True):
+                id_field=None, suptitle=None, colorbar=True,
+                theme=None, annotate=False, annotate_fontsize=7,
+                annotate_fmt='{:.2f}', annotate_min_area=0.0,
+                cbar_label=None, aspect='equal'):
     """多期并列面板，色标跨面板统一。
 
     统一色标是多期对比的前提，各图各自归一会让读者以为格局变了
     其实只是量级不同。vmin 与 vmax 不给时由全部面板一起决定。
+
+    视野也统一，四期若各自按自己的单元集合自适应，投影缩放会不一致，
+    读者会把缩放差误读成格局变化。
     """
     plt = _plt()
 
@@ -423,7 +604,8 @@ def plot_panels(tables, units, value_col, ncols=2, cmap='viridis',
     nrows = int(np.ceil(n / float(ncols)))
     if figsize is None:
         figsize = (4.2 * ncols, 3.6 * nrows)
-    fig, axes = plt.subplots(nrows, ncols, figsize=figsize, squeeze=False)
+    fig, axes = plt.subplots(nrows, ncols, figsize=figsize, squeeze=False,
+                             gridspec_kw={'wspace': 0.04, 'hspace': 0.10})
     axes = axes.ravel()
 
     for i, frame in enumerate(frames):
@@ -432,25 +614,47 @@ def plot_panels(tables, units, value_col, ncols=2, cmap='viridis',
         plot_choropleth(frame, units, value_col, ax=ax, cmap=cmap,
                         vmin=lo, vmax=hi, edgecolor=edgecolor,
                         linewidth=linewidth, missing_color=missing_color,
-                        id_field=id_field, title=ttl, colorbar=False)
+                        id_field=id_field, title=ttl, colorbar=False,
+                        theme=theme, annotate=annotate,
+                        annotate_fontsize=annotate_fontsize,
+                        annotate_fmt=annotate_fmt,
+                        annotate_min_area=annotate_min_area,
+                        aspect=aspect)
+
+    # 各格重新按同一视野锚定，避免某一期缺单元时被拉远拉近
+    ub = _unit_bounds(units)
+    for i in range(n):
+        _setup_map_axes(axes[i], ub, aspect)
+
     for j in range(n, axes.size):
         axes[j].set_axis_off()
 
+    th = get_theme(theme)
     if colorbar:
         colors_m = _colors()
         sm = plt.cm.ScalarMappable(norm=colors_m.Normalize(vmin=lo, vmax=hi),
                                    cmap=plt.get_cmap(cmap))
         sm.set_array([])
-        fig.colorbar(sm, ax=axes.tolist(), shrink=0.75, label=value_col)
+        cb = fig.colorbar(sm, ax=axes.tolist(), shrink=0.75,
+                          label=cbar_label or value_col)
+        cb.ax.tick_params(colors=th['ink'], labelsize=8 * th['font_scale'])
+        cb.set_label(cbar_label or value_col, color=th['ink'],
+                     fontsize=8 * th['font_scale'])
     if suptitle:
-        fig.suptitle(suptitle)
+        fig.suptitle(suptitle, color=th['ink'], fontsize=12 * th['font_scale'])
+    fig.patch.set_facecolor(th['face'])
     return fig, axes
 
 
 def plot_series(data, ax=None, x=None, cmap='tab10', marker=None,
                 title=None, ylabel=None, legend=True, figsize=None,
-                linewidth=1.8):
-    """时序折线，输入表按列画，或字典按主题画。"""
+                linewidth=1.8, theme=None, legend_outside=True,
+                colors=None, xticklabels=None):
+    """时序折线，输入表按列画，或字典按主题画。
+
+    colors 用来与堆叠带、桑基图共用一套类别色，同一份主题在多张图里
+    颜色一致，读者不用每次重对图例。
+    """
     plt = _plt()
 
     if isinstance(data, dict):
@@ -473,18 +677,31 @@ def plot_series(data, ax=None, x=None, cmap='tab10', marker=None,
         fig = ax.figure
 
     cmap_obj = plt.get_cmap(cmap)
+    seq = list(colors) if colors is not None else None
     for i, values in enumerate(series):
-        ax.plot(x, values, color=cmap_obj(i % cmap_obj.N),
+        color = seq[i % len(seq)] if seq else cmap_obj(i % cmap_obj.N)
+        ax.plot(x, values, color=color,
                 label=str(keys[i]), marker=marker, linewidth=linewidth)
+
+    if xticklabels is not None:
+        ax.set_xticks(list(x))
+        ax.set_xticklabels(list(xticklabels))
 
     ax.spines['top'].set_visible(False)
     ax.spines['right'].set_visible(False)
+    th = get_theme(theme)
+    if theme is not None:
+        th = _apply_theme(fig, ax, theme)
     if title:
-        ax.set_title(title)
+        ax.set_title(title, color=th['ink'], fontsize=11 * th['font_scale'])
     if ylabel:
-        ax.set_ylabel(ylabel)
+        ax.set_ylabel(ylabel, color=th['ink'], fontsize=9 * th['font_scale'])
     if legend:
-        ax.legend(frameon=False, fontsize=8)
+        if legend_outside:
+            ax.legend(loc='upper left', bbox_to_anchor=(1.01, 1.0),
+                      frameon=False, fontsize=8, borderaxespad=0.0)
+        else:
+            ax.legend(frameon=False, fontsize=8)
     if own_fig:
         fig.tight_layout()
     return fig, ax
@@ -505,7 +722,7 @@ def _stack_nodes(totals, gap):
 
 def plot_sankey(flows, ax=None, cmap='tab20', node_width=0.06, gap=0.015,
                 alpha=0.55, title=None, figsize=(9.0, 6.0), label=True,
-                fontsize=8, order=None):
+                fontsize=8, order=None, theme=None):
     """两阶段流向图，左列来源右列去向。
 
     只做两阶段是刻意的：三阶段以上该用 alluvial 或时间轴叠加，
@@ -557,6 +774,9 @@ def plot_sankey(flows, ax=None, cmap='tab20', node_width=0.06, gap=0.015,
         fig, ax = plt.subplots(figsize=figsize)
     else:
         fig = ax.figure
+    th = get_theme(theme)
+    if theme is not None:
+        th = _apply_theme(fig, ax, theme)
 
     cmap_obj = plt.get_cmap(cmap)
     node_color = {}
@@ -605,19 +825,19 @@ def plot_sankey(flows, ax=None, cmap='tab20', node_width=0.06, gap=0.015,
                                        edgecolor='none'))
         if label:
             ax.text(x0 - 0.01, y0 + h / 2.0, str(key), ha='right',
-                    va='center', fontsize=fontsize)
+                    va='center', fontsize=fontsize, color=th['ink'])
     for key, (y0, h) in right_pos.items():
         ax.add_patch(patches.Rectangle((x1, y0), node_width, h,
                                        facecolor='#888888', edgecolor='none'))
         if label:
             ax.text(x1 + node_width + 0.01, y0 + h / 2.0, str(key),
-                    ha='left', va='center', fontsize=fontsize)
+                    ha='left', va='center', fontsize=fontsize, color=th['ink'])
 
     ax.set_xlim(-0.18, 1.18)
     ax.set_ylim(-0.02, 1.02)
     ax.set_axis_off()
     if title:
-        ax.set_title(title)
+        ax.set_title(title, color=th['ink'], fontsize=11 * th['font_scale'])
     return fig, ax
 
 

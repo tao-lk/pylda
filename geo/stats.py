@@ -217,7 +217,11 @@ def getis_ord_gi(values, weights, permutations=0, seed=42):
     # 解析方差的第二因子必须是 n 倍平方和比减一。用 n-1 倍会得到
     # 负值，被截断后 z 全为零，热点判定整个失效。
     base = n * xsq / (xsum ** 2) - 1.0
-    var = (n * wi2 - wi ** 2) / ((n - 1) * (n - 2)) * base
+    # 第一因子是 Ord 与 Getis 1995 的 W_i(n - W_i) / (n^2 (n - 1))，
+    # 二值权重下 n W_i - W_i^2 即 n wi2 - wi^2。分母写成 (n-1)(n-2)
+    # 会把方差放大 n^2/(n-2) 倍，十二区县时接近十五倍，标准差偏大近四倍，
+    # z 全被压到临界值以内，热点图整片不显著。
+    var = (n * wi2 - wi ** 2) / (float(n) ** 2 * (n - 1)) * base
     var = np.maximum(var, 0.0)
     with np.errstate(divide='ignore', invalid='ignore'):
         z = np.where(var > 0, (gi - expected) / np.sqrt(var), 0.0)
