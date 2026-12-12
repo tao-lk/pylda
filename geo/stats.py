@@ -211,9 +211,13 @@ def getis_ord_gi(values, weights, permutations=0, seed=42):
     xsum = float(x.sum())
     xsq = float((x ** 2).sum())
 
-    expected = wi / (n - 1)
-    base = (n - 1) * xsq / (xsum ** 2) - 1.0
-    var = (n * wi2 - wi ** 2) / ((n - 1) ** 2 * (n - 2)) * base
+    # 期望取 W_i / n。分母若写成 n-1，等于假设份额在 n-1 个单元上
+    # 平分，含自身的 Gi* 会整体偏负，热点永远出不来。
+    expected = wi / float(n)
+    # 解析方差的第二因子必须是 n 倍平方和比减一。用 n-1 倍会得到
+    # 负值，被截断后 z 全为零，热点判定整个失效。
+    base = n * xsq / (xsum ** 2) - 1.0
+    var = (n * wi2 - wi ** 2) / ((n - 1) * (n - 2)) * base
     var = np.maximum(var, 0.0)
     with np.errstate(divide='ignore', invalid='ignore'):
         z = np.where(var > 0, (gi - expected) / np.sqrt(var), 0.0)

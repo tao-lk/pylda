@@ -254,11 +254,15 @@ def plot_choropleth(table, units, value_col, ax=None, cmap='viridis',
 
 
 def plot_kde(grid, ax=None, cmap='magma', levels=12, title=None,
-             figsize=None, colorbar=True, linewidths=0.3):
+             figsize=None, colorbar=True, linewidths=0.3, mask_ratio=0.0):
     """核密度等值线或热力，输入直接用 kde_grid 的结果。
 
     经纬度网格按度数画，不做投影变换，形状会随纬度有轻微拉伸；
     要严格等面积请先把坐标转成米制再调 kde_grid。
+
+    mask_ratio 低于峰值该比例的区域不填色。密度为零的格子如果
+    参加分级，会被涂成最低色，看起来像一块黑底，等值线也会在
+    空白处绕出与数据无关的轮廓。
     """
     plt = _plt()
 
@@ -273,6 +277,13 @@ def plot_kde(grid, ax=None, cmap='magma', levels=12, title=None,
         z = z.T
 
     xx, yy = np.meshgrid(x, y, indexing='ij')
+
+    peak = float(np.nanmax(z)) if z.size else 0.0
+    cut = peak * float(mask_ratio)
+    if cut > 0:
+        z = np.ma.masked_less_equal(z, cut)
+    else:
+        z = np.ma.masked_less_equal(z, 0.0)
 
     if ax is None:
         fig, ax = plt.subplots(figsize=figsize)
@@ -494,11 +505,15 @@ def _stack_nodes(totals, gap):
 
 def plot_sankey(flows, ax=None, cmap='tab20', node_width=0.06, gap=0.015,
                 alpha=0.55, title=None, figsize=(9.0, 6.0), label=True,
-                fontsize=8):
+                fontsize=8, order=None):
     """两阶段流向图，左列来源右列去向。
 
     只做两阶段是刻意的：三阶段以上该用 alluvial 或时间轴叠加，
     这个函数的任务是让主题构成的首末变化一眼可读，不是通用库。
+
+    order 给出节点名的先后时，两列都按它排，不在其中的排在末尾。
+    同一批主题比较首末份额时，若不指定顺序，两列各自按总量降序
+    会得到不同次序，连线大面积交叉。
     """
     plt = _plt()
     patches = _patches()
@@ -530,6 +545,11 @@ def plot_sankey(flows, ax=None, cmap='tab20', node_width=0.06, gap=0.015,
 
     left_order = sorted(left_total.items(), key=lambda kv: -kv[1])
     right_order = sorted(right_total.items(), key=lambda kv: -kv[1])
+    if order is not None:
+        rank = {key: i for i, key in enumerate(order)}
+        tail = len(rank)
+        left_order.sort(key=lambda kv: (rank.get(kv[0], tail), -kv[1]))
+        right_order.sort(key=lambda kv: (rank.get(kv[0], tail), -kv[1]))
     left_pos = _stack_nodes(left_order, gap)
     right_pos = _stack_nodes(right_order, gap)
 

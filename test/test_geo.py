@@ -55,6 +55,10 @@ class TestUnits(unittest.TestCase):
         buf = geo.buffer_units(coords, 500.0)
         self.assertEqual(len(buf), 2)
         self.assertIn('geometry', buf.columns)
+        # 半径按米给，纬度方向跨度应约为 2 * 500 米换算成度，
+        # 直接拿弧度当度会让缓冲面小五十多倍
+        minx, miny, maxx, maxy = buf.loc[0, 'geometry'].bounds
+        self.assertAlmostEqual(maxy - miny, 2 * 500.0 / 111320.0, places=3)
 
 
 class TestAggregate(unittest.TestCase):
@@ -129,6 +133,8 @@ class TestStats(unittest.TestCase):
         self.assertTrue(np.isclose(out['gi'].max(), out['gi'][12]))
         self.assertGreater(out['z'][12], out['z'][0])
         self.assertEqual(out['gi'].shape, (25,))
+        # 解析方差为负时整列 z 会被截成零，热点图全变不显著
+        self.assertGreater(float(np.abs(out['z']).max()), 0.0)
 
     def test_kde_peak_near_point(self):
         coords = np.array([[0.0, 0.0], [0.0, 0.0], [0.0, 0.0]])
@@ -233,6 +239,9 @@ class TestViz(unittest.TestCase):
         grid = geo.kde_grid(coords, cell_size=0.02, bandwidth_m=3000.0)
         fig, ax = geo.plot_kde(grid)
         self.assertEqual(fig, ax.figure)
+        # 零密度区不参与分级，否则整幅底色被涂成最低一级
+        fig2, ax2 = geo.plot_kde(grid, mask_ratio=0.2)
+        self.assertEqual(fig2, ax2.figure)
 
     def test_hotspot_plot(self):
         table = self.table.copy()
@@ -254,6 +263,15 @@ class TestViz(unittest.TestCase):
         flows = [('a', 'x', 3.0), ('a', 'y', 1.0), ('b', 'y', 2.0)]
         fig, ax = geo.plot_sankey(flows)
         self.assertGreaterEqual(len(ax.patches), 4)
+
+    def test_sankey_order_pins_both_columns(self):
+        # 同一批主题比较首末份额时，两列顺序必须一致，否则连线交叉
+        flows = [('a', 'a', 0.4), ('b', 'b', 0.3), ('b', 'b2', 0.2),
+                 ('a2', 'a', 0.1)]
+        fig, ax = geo.plot_sankey(flows, order=['a', 'b'])
+        labels = [t.get_text() for t in ax.texts]
+        self.assertEqual(labels[0], 'a')
+        self.assertEqual(labels[1], 'b')
 
     def test_classify_hotspot(self):
         labels, crit = geo.classify_hotspot(np.array([3.2, 2.2, 1.7, 0.0, -3.2]))

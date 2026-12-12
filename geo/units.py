@@ -212,8 +212,9 @@ def buffer_units(coords, radius_m, sides=64, prefix='b'):
 
     rows = []
     for i, (lon, lat) in enumerate(arr[:, :2]):
-        dlat = radius_m / earth_r
-        dlon = radius_m / (earth_r * max(np.cos(np.deg2rad(lat)), 1e-6))
+        # 半径先换成弧度，再转成度，直接拿弧度当度加会小 57 倍
+        dlat = np.rad2deg(radius_m / earth_r)
+        dlon = np.rad2deg(radius_m / (earth_r * max(np.cos(np.deg2rad(lat)), 1e-6)))
         ring = np.column_stack([lon + dlon * cos_a, lat + dlat * sin_a])
         rows.append({
             'unit_id': '%s%d' % (prefix, i),
