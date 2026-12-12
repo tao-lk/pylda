@@ -29,7 +29,7 @@
       termsTopic: '主题 {n} 的词',
       font: '切换字号',
       lam: 'λ 相关性',
-      lamNote: '左端偏独特性词，右端偏主题内概率高的词；拖动后右栏词表与气泡下方短标签同步重排',
+      lamNote: '左端偏独特性词，右端偏主题内概率高的词；未选主题时右端按语料频次。拖动后右栏词表与气泡下方短标签同步重排',
       search: '搜索词',
       png: '导出 PNG',
       csv: '导出 CSV',
@@ -38,14 +38,17 @@
       zout: '缩小',
       lang: 'EN',
       share: '占比',
+      shareTopic: '主题占比',
       freq: '词频',
       lift: '提升度',
+      tipTopic: '本主题内概率 {p}，期望计数 {c}，提升度 {l}',
+      tipGlobal: '语料频次 {c}，提升度 {l}',
       empty: '没有匹配的词',
       none: '未选择主题',
       unitGlobal: '语料频次',
       unitTopic: '本主题内概率',
       metaTopic: 'λ={lam}，取本主题前 {r} 词，数值为{unit}',
-      metaDefault: 'λ=1，按主题内概率跨主题取最多 {r} 词，数值为{unit}',
+      metaDefault: 'λ=1，按语料频次跨主题取最多 {r} 词，数值为{unit}',
       legendTitle: '主题 / 占比',
       styleLabel: '风格',
       themeLabel: '配色',
@@ -72,7 +75,7 @@
       termsTopic: 'Terms of topic {n}',
       font: 'cycle text size',
       lam: 'lambda relevance',
-      lamNote: 'left favours exclusive terms, right favours high within-topic probability; the term list and bubble labels re-rank as you drag',
+      lamNote: 'left favours exclusive terms, right favours high within-topic probability, or corpus count when no topic is selected; the term list and bubble labels re-rank as you drag',
       search: 'search terms',
       png: 'Export PNG',
       csv: 'Export CSV',
@@ -81,14 +84,17 @@
       zout: 'Zoom out',
       lang: '中文',
       share: 'share',
+      shareTopic: 'topic share',
       freq: 'freq',
       lift: 'lift',
+      tipTopic: 'within-topic probability {p}, expected count {c}, lift {l}',
+      tipGlobal: 'corpus count {c}, lift {l}',
       empty: 'no matching term',
       none: 'no topic selected',
       unitGlobal: 'corpus count',
       unitTopic: 'probability within topic',
       metaTopic: 'lambda={lam}, top {r} terms of the selected topic, value is {unit}',
-      metaDefault: 'lambda=1, at most {r} terms across topics by within-topic probability, value is {unit}',
+      metaDefault: 'lambda=1, at most {r} terms across topics by corpus count, value is {unit}',
       legendTitle: 'topic / share',
       styleLabel: 'Style',
       themeLabel: 'Colour',
@@ -1351,7 +1357,10 @@
   // 某个主题的词按给定 λ 排好序。右栏与悬停提示共用这一份，
   // 否则悬停按载荷里的固定行序取词，拖动 λ 后两张嘴说的不是一套
   Viewer.prototype.topicRows = function (idx, lam) {
-    var rows = (this.tinfo['Topic' + this.topics[idx]] || []).slice();
+    // 复制行对象：排序与打分只属于本次调用，写回 tinfo 会让其它读取方看到上一次 λ 的 relevance
+    var rows = (this.tinfo['Topic' + this.topics[idx]] || []).map(function (r) {
+      return Object.assign({}, r);
+    });
     // logprob 已是 ln φ，与 loglift 同处对数空间，λ 加权才有意义
     rows.forEach(function (r) {
       r.relevance = lam * r.logprob + (1 - lam) * r.loglift;
@@ -1391,7 +1400,7 @@
     var rows = this.rowsFor();
     var self = this;
     this.titleEl.textContent = this.selected >= 0
-      ? t.termsTopic.replace('{n}', this.topics[this.selected]) + ' · ' + t.share + ' ' +
+      ? t.termsTopic.replace('{n}', this.topics[this.selected]) + ' · ' + t.shareTopic + ' ' +
         this.shareOf(this.selected).toFixed(1) + '%'
       : t.termsAll;
     if (this.metaEl) {
@@ -1418,8 +1427,14 @@
       var pct = Math.max(2, (r.relevance - loRel) / relSpan * 100);
       var hot = r.loglift >= 0;
       var label = self.valueLabel(r, isTopic);
-      return '<div class="ldv-row" data-term="' + r.term + '" title="' + t.freq + ' ' +
-             Math.round(r.freq) + ' / ' + t.lift + ' ' + Number(r.loglift).toFixed(2) + '">' +
+      // 悬停给精确值：主题行写本次打分用的概率与期望计数，全局行写语料频次，两处都不取整
+      var tipLine = isTopic
+        ? t.tipTopic.replace('{p}', label)
+                     .replace('{c}', Number(r.freq).toFixed(2))
+                     .replace('{l}', Number(r.loglift).toFixed(2))
+        : t.tipGlobal.replace('{c}', Number(r.total).toFixed(2))
+                       .replace('{l}', Number(r.loglift).toFixed(2));
+      return '<div class="ldv-row" data-term="' + r.term + '" title="' + tipLine + '">' +
              '<span class="ldv-term">' + r.term + '</span>' +
              '<span class="ldv-track"><i class="' + (hot ? 'ldv-fill' : 'ldv-fill ldv-cold') +
              '" style="width:' + pct.toFixed(1) + '%"></i></span>' +
@@ -1549,7 +1564,7 @@
     c.fillStyle = this.S.legendInk;
     c.font = this.fnt('600', 14);
     var head = this.selected >= 0
-      ? t.termsTopic.replace('{n}', this.topics[this.selected]) + ' · ' + t.share + ' ' +
+      ? t.termsTopic.replace('{n}', this.topics[this.selected]) + ' · ' + t.shareTopic + ' ' +
         this.shareOf(this.selected).toFixed(1) + '%'
       : t.termsAll;
     c.fillText(this.ellipsize(c, head, w), x, y + 14 * k);
