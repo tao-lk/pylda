@@ -1517,7 +1517,9 @@
 
   Viewer.prototype.valueLabel = function (r, isTopic) {
     var v = this.rowValue(r, isTopic);
-    return isTopic ? v.toFixed(1) + '%' : String(Math.round(v));
+    if (!isTopic) { return String(Math.round(v)); }
+    // 主题内概率常常不足一个百分点，一位小数会把长尾词全部压成 0.0%
+    return (v >= 1 ? v.toFixed(1) : v.toFixed(2)) + '%';
   };
 
   Viewer.prototype.ellipsize = function (c, text, maxW) {
