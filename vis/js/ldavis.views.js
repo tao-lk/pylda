@@ -652,8 +652,14 @@
       var d = cy(p.lk[0] + 1, p.lk[2]) - cy(q.lk[0] + 1, q.lk[2]);
       return d || p.e - q.e;
     });
-    // 宽度只受源柱剩余高度约束：带宽合计等于源占比，柱子必须被流带占满。
-    // 目标柱装不下时让带子挤在柱底，宁可末端重叠也不让源柱留空
+    // 两端各自铺满自己的柱子。源端按源占比切，目标端要先按入边合计
+    // 归一再切：同一目标可能收到远大于自身占比的流入，若沿用源侧带宽，
+    // 目标柱装不下，带子会从柱底越出去压住下一个主题
+    var inTotal = {};
+    for (var q0 = 0; q0 < strand.length; q0++) {
+      var keyB = strand[q0].lk[0] + ':' + strand[q0].lk[2];
+      inTotal[keyB] = (inTotal[keyB] || 0) + strand[q0].lk[3];
+    }
     var drawn = [];
     for (var s1 = 0; s1 < strand.length; s1++) {
       var it = strand[s1];
@@ -672,9 +678,14 @@
     });
     for (var s2 = 0; s2 < drawn.length; s2++) {
       var it2 = drawn[s2];
-      var capB = Math.max(it2.B.h - 1, 0);
-      it2.yb = it2.B.y + Math.min(it2.B.inUse, capB);
-      it2.B.inUse += it2.w;
+      var k2 = it2.lk[0] + ':' + it2.lk[2];
+      var tot2 = inTotal[k2] || it2.lk[3];
+      var remain = Math.max(it2.B.h - it2.B.inUse, 0);
+      var wb2 = Math.min(it2.lk[3] / tot2 * it2.B.h, remain);
+      if (wb2 < 0.6) { wb2 = Math.min(0.6, remain); }
+      it2.wb = wb2;
+      it2.yb = it2.B.y + it2.B.inUse;
+      it2.B.inUse += wb2;
     }
     for (var e = 0; e < drawn.length; e++) {
       var st = drawn[e];
@@ -683,13 +694,14 @@
       var x0 = xi(lk[0]) + colW, x1 = xi(lk[0] + 1);
       var ya = st.ya;
       var yb = st.yb;
-      var w = st.w;
+      var wa = st.w;
+      var wb = st.wb;
       var mx = (x0 + x1) / 2;
       ctx.beginPath();
       ctx.moveTo(x0, ya);
       ctx.bezierCurveTo(mx, ya, mx, yb, x1, yb);
-      ctx.lineTo(x1, yb + w);
-      ctx.bezierCurveTo(mx, yb + w, mx, ya + w, x0, ya + w);
+      ctx.lineTo(x1, yb + wb);
+      ctx.bezierCurveTo(mx, yb + wb, mx, ya + wa, x0, ya + wa);
       ctx.closePath();
       // 带宽合计等于源柱高度，透明度过低时整根柱子像空的，看不出流向
       ctx.globalAlpha = 0.46;
