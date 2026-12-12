@@ -22,7 +22,35 @@ pip install pylda-topic
 pip install "pylda-topic[vis]"     # 出图另需pandas、scikit-learn、numba
 ```
 
-支持Python 3.8到3.12。3.9以上要求numpy 2.x，扩展用numpy 2编译。
+支持Python 3.8到3.12。各版本 wheel 的 numpy 依赖写在元数据里，装之前看 pip 的解析结果，不按 Python 版本号推断。
+
+## 先核对版本
+
+包名是`pylda-topic`，导入名是`pylda`，两个名字分开查。动手前先看当前解释器实际装的是哪一版：
+
+```bash
+python -c "import pylda,sys;print(pylda.__version__,sys.executable)"
+```
+
+再取 PyPI 的版本表，`info.version` 已排除预发布与 yanked，可直接比：
+
+```bash
+python -c "import json,urllib.request;d=json.load(urllib.request.urlopen('https://pypi.org/pypi/pylda-topic/json'));print(d['info']['version'])"
+```
+
+低于该版本才升级，相同就跳过。三种情况触发检查：首次安装、用户明确要求、当前版本低于 wheel 声明的最低支持版本。默认不联网，查不到时记下当前版本继续干活，不要反复重试。
+
+```bash
+pip install -U "pylda-topic[vis]"
+```
+
+升级后必须在新进程里复验，同进程的`import`命中模块缓存，重导拿到的还是旧对象：
+
+```bash
+python -c "import pylda;print(pylda.__version__)"
+```
+
+依赖以 wheel 元数据的`Requires-Dist`与`pip install`的解析结果为准。若升级要把 numpy 抬主版本，而当前环境还有包卡在旧版，先问用户，不要强装；解析冲突时把 pip 的原文给用户，建议在干净环境里装，不要`--force-reinstall`。
 
 ## 建模
 
