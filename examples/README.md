@@ -1,6 +1,6 @@
 # 示例
 
-九份 notebook，每份自带合成语料。前六份演示 `pylda.geo` 的空间分析，语料规模在 200 条以上，底图取成都真实区县边界，由 `geo.fetch_units` 按 adcode 下载并缓存到 `~/.pylda/cache/geo`，首次运行需要联网，之后离线可跑。后三份演示 `assess`、`construct`、`qca` 三个分析包，语料分别为 126 条、90 条、66 条，全部用固定种子生成，不依赖网络。出图写在 `figs/` 下。
+十份notebook，每份自带合成语料。前六份演示`pylda.geo`的空间分析，语料规模在200条以上，底图取成都真实区县边界，由`geo.fetch_units`按adcode下载并缓存到`~/.pylda/cache/geo`，首次运行需要联网，之后离线可跑。后四份演示`assess`、`construct`、`qca`三个分析包，语料分别为126条、90条、66条、432条，全部用固定种子生成，不依赖网络。出图写在`figs/`下。
 
 | 研究主题 | 方法组合 | 文件 | 主要出图 |
 | --- | --- | --- | --- |
@@ -13,15 +13,17 @@
 | 主题评价与优先级 | K 扫描 + 情感极性转写 + RF 加权排序 + 权重扰动 + 四象限 | `07_主题评价与优先级.ipynb` | `assess_kscan.png`、`assess_priority.png`、`assess_quadrant.png` |
 | 构念映射与案例画像 | 种子词典映射 + 映射质量核验 + 维度得分 + 案例聚合 | `08_构念映射与案例画像.ipynb` | `construct_mapping.png`、`construct_radar.png` |
 | 模糊集组态分析 | 三锚点校准 + 必要性 + 真值表 + 三解最小化 + 核心边缘条件 | `09_模糊集组态分析.ipynb` | `qca_xy.png`、`qca_solution.png` |
+| 情感结构与主题演化 | LDA + 主题情感构成 + 卡方残差 + 极化度 + 季度演化 | `10_情感结构与演化.ipynb` | `sentiment_cloud.png`、`sentiment_hist.png`、`sentiment_topic_pie.png`、`sentiment_diff.png`、`sentiment_trend.png`、`sentiment_polarization.png` |
 
 ## 依赖
 
 ```bash
 pip install pylda-topic[geo]
 pip install pylda-topic[analysis]
+pip install pylda-topic[sentiment]
 ```
 
-`geo` 装 `scipy`、`scikit-learn` 与 `shapely`。`analysis` 只补 `pandas`、`scipy`、`matplotlib`，三个分析包的顶层只依赖 pandas，scipy 仅权重扰动用到，matplotlib 只在出图时导入。
+`geo` 装 `scipy`、`scikit-learn` 与 `shapely`。`analysis` 只补 `pandas`、`scipy`、`matplotlib`，三个分析包的顶层只依赖 pandas，scipy 仅权重扰动用到，matplotlib 只在出图时导入。`sentiment` 在 analysis 基础上多一个 `wordcloud`，只服务第十份的词云图，另外五张情感图不需要它；缺这个大可跳过词云单元，其余单元照常出图。
 
 `scipy` 与 `scikit-learn` 随 `geo` 一起装上。主题对齐走 `geo.align_topics`，内部是 `scipy.optimize.linear_sum_assignment` 的全局最优分配；聚类走 `scipy.cluster.hierarchy` 与 `sklearn`。地理示例只调 `pylda.geo` 的入口，不直接依赖这两个包。
 
@@ -51,4 +53,6 @@ jupyter nbconvert --to notebook --execute --inplace "01_城市功能区识别.ip
 - 组态分析的方向性期望来自理论，库不会从数据推断。缺省时中间解静默退化成复杂解，必须看 diagnostics 里的纳入余项数。
 - 核心条件是同时出现在简约解与中间解里的条件，边缘条件只出现在中间解。只看一个解分不出来。
 - 校准锚点不要压在量表端点上。1 到 7 的量表取 1.5、4、6.5，端点会让 logit 发散，几乎所有样本挤到 0.5 附近。
-- 九个示例的语料都是合成的，叙事与数值只服务于方法演示，不能当作任何真实地区或真实产品的结论。
+- 净情感是正负占比之差，不是量表均值。三期滑动平均会削平单期振幅，读趋势看线，读起伏看观测点。
+- 极化度不是坏评率。净情感接近零时极化度可以很高，口碑差且意见分裂是两回事，散点右上角才是后者。
+- 十个示例的语料都是合成的，叙事与数值只服务于方法演示，不能当作任何真实地区或真实产品的结论。

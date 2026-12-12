@@ -59,7 +59,7 @@ class FlatBuildPy(build_py):
 
 setup(
     name='pylda-topic',
-    version='0.2.0',
+    version='0.2.1',
     description='Latent Dirichlet Allocation extracted from Gensim, drop-in for gensim.models.ldamodel',
     long_description=long_description,
     long_description_content_type='text/markdown',
@@ -142,6 +142,13 @@ setup(
             'pandas>=1.0.0',
             'scipy>=1.6.0',
             'matplotlib>=3.3.0',
+        ],
+        # 情感层只有词云图依赖 wordcloud，其余五图靠 matplotlib 即可
+        'sentiment': [
+            'pandas>=1.0.0',
+            'scipy>=1.6.0',
+            'matplotlib>=3.3.0',
+            'wordcloud>=1.8.0',
         ],
     },
     classifiers=[

@@ -45,7 +45,7 @@
 - 输出为单文件HTML，脚本与样式全部内联，可离线打开，无需网络与npm
 - 支持2倍像素PNG导出、按主题批量导出词云、七张图各自导出自己的数据CSV
 - 提供四套视觉风格、五套配色、中英双语与三档字号，可满足出版与汇报两类场景
-- `assess`把主题分布与情感标签交叉成R、P、F三项指标，做加权排序、权重扰动与重要性绩效象限，并给出K值扫描曲线
+- `assess`把主题分布与情感标签交叉成R、P、F三项指标，做加权排序、权重扰动与重要性绩效象限，并给出K值扫描曲线；情感层另有主题情感构成、卡方差异、极化度、时间演化与六张配套图
 - `construct`用种子词典把主题映射到理论构念，输出文档级与案例级得分、覆盖率与映射质量诊断
 - `qca`提供模糊集三锚点校准、必要性检验、真值表与复杂解、中间解、简约解三种布尔最小化，行为与R语言QCA包对齐
 
@@ -72,7 +72,7 @@
 ├── umap/                    精简移植的umap-learn
 ├── skills/pylda/            随包分发的agent skill，import时同步到用户主目录
 ├── test/                    移植自gensim的测试
-├── examples/                九份端到端示例与配图，合成语料
+├── examples/                十份端到端示例与配图，合成语料
 ├── images/                  README效果图
 ├── setup.py                 构建入口，扩展与打包元数据
 ├── pyproject.toml           构建后端与pytest配置
@@ -95,10 +95,11 @@ pip install "pylda-topic[geo]"                             # 地理分析，matp
 pip install "pylda-topic[geo3d]"                           # 地理分析的三维立方体，需要plotly
 pip install "pylda-topic[geoall]"                          # 上面两者合并
 pip install "pylda-topic[analysis]"                        # 评价、构念映射与模糊集比较
+pip install "pylda-topic[sentiment]"                       # 情感层词云，另含analysis档的全部依赖
 uv add pylda-topic                                        # uv读取同一个index
 ```
 
-地理分析按功能拆档，裸装`pylda`不会拉任何一个新依赖；`pylda.geo`的顶层不导入重依赖，缺包时在调用处给出带extras名的提示。`analysis`档装pandas、scipy与matplotlib，三个分析包的顶层只依赖pandas，scipy仅`weight_perturb`用到，matplotlib仅在出图时导入。
+地理分析按功能拆档，裸装`pylda`不会拉任何一个新依赖；`pylda.geo`的顶层不导入重依赖，缺包时在调用处给出带extras名的提示。`analysis`档装pandas、scipy与matplotlib，三个分析包的顶层只依赖pandas，scipy仅`weight_perturb`用到，matplotlib仅在出图时导入。`sentiment`档在`analysis`基础上多一个wordcloud，情感层的另外五张图不依赖它。
 
 国内网络可更换索引，腾讯云在实测中速度最快，阿里云可作为备用：
 
@@ -178,6 +179,8 @@ c_v在numpy 1.24、1.26、2.0、2.2四代下逐位一致，跨版本未观察到
 
 覆盖采用逐文件复制，使用者在该目录内自行添加的附件不会被删除，但同名`SKILL.md`会被包内版本覆盖。
 
+判据只有版本号，不看文件内容。改了`SKILL.md`却没有升版本时，已装过同版本号的机器不会覆盖，需要调`pylda._skill_install.install(pylda.__version__, force=True)`重写一次；维护本包时改文档与升版本要一起做。
+
 ## 使用示例
 
 训练与一致性计算，写法与gensim一致：
@@ -241,7 +244,7 @@ html = pylda.vis.prepared_data_to_html(data, lang="zh", views=views,
 
 ### 端到端示例
 
-`examples/`下九份notebook各自自带合成语料，按顺序执行即可复现全部结论与配图，图写在`examples/figs/`。
+`examples/`下十份notebook各自自带合成语料，按顺序执行即可复现全部结论与配图，图写在`examples/figs/`。
 
 | 主题 | 文件 | 用到的模块 |
 |---|---|---|
@@ -255,6 +258,7 @@ html = pylda.vis.prepared_data_to_html(data, lang="zh", views=views,
 | 主题评价与改进优先级 | `07_主题评价与优先级.ipynb` | `assess`K扫描、R/P/F排序、象限 |
 | 评论构念映射与案例画像 | `08_构念映射与案例画像.ipynb` | `construct`种子映射、案例聚合、雷达图 |
 | 景区高绩效的组态路径 | `09_模糊集组态分析.ipynb` | `qca`校准、必要性、三种解 |
+| 情感结构与主题演化 | `10_情感结构与演化.ipynb` | `assess`情感结构、卡方、演化与六图 |
 
 ## 可视化
 
@@ -570,15 +574,30 @@ stable = assess.weight_perturb(rf, n=23, topk=4)
 
 `theta`是文档主题分布，`polarity`是每文档的情感极性，取值1表示正向、-1表示负向、0表示中性。情感来源不设限，词典分、预训练概率、星级换算都可以，先用`polarity_from_score`把0到1的概率转成极性。
 
+情感标签还能喂进连续分数，此时先拿`assess.sentiment_profile`把每主题的构成算出来，再叠检验与演化：
+
+```python
+prof = assess.sentiment_profile(theta, polarity, topic_names=names)
+test = assess.sentiment_test(prof)
+trend = assess.sentiment_trend(theta, polarity, dates, topic_names=names, freq='Q')
+
+assess.plot_sentiment_cloud(texts_tokens, polarity)
+assess.plot_topic_pie(prof)
+assess.plot_sentiment_diff(prof, test=test)
+assess.plot_sentiment_trend(trend)
+```
+
 ### 公开函数
 
 | 环节 | 函数 |
 |---|---|
 | K寻优 | `k_scan`、`pick_k` |
 | 主题与情感交叉 | `sentiment_cross`、`polarity_from_score`、`polarity_profile` |
+| 情感结构 | `polarization`、`sentiment_profile`、`sentiment_test`、`sentiment_trend` |
 | 象限 | `quadrant`、`ipa` |
 | 三维指标与排序 | `rf_table`、`weighted_score`、`weight_perturb`、`classify` |
 | 出图 | `plot_kscan`、`plot_quadrant`、`plot_priority` |
+| 情感出图 | `plot_sentiment_cloud`、`plot_sentiment_hist`、`plot_topic_pie`、`plot_sentiment_diff`、`plot_sentiment_trend`、`plot_polarization` |
 
 ### 数值口径
 
@@ -587,6 +606,20 @@ stable = assess.weight_perturb(rf, n=23, topk=4)
 - `weighted_score`的min-max只在参与排序的主题之间做，加进新主题后旧分数不可直接沿用
 - `weight_perturb`在满足`w1 > w2 > w3`的权重网格上等距抽n组，网格是确定性的，同一输入必得同一组权重。Spearman只说明排序对权重不敏感，不说明指标有效
 - 不提供KANO。标准KANO靠正反向两道题交叉判定，用单条评论的星级分箱测出来的是满意度分布，套上Better与Worse公式会被误读成属性分类
+
+### 情感结构的口径
+
+- `polarization`是归一化熵乘2，分母固定取标签体系本身的类别数，不取样本里实际出现的类别数。否则某主题恰好没有中性样本时，二分类的熵会被错误地放大到1
+- `sentiment_profile`的净情感为正负占比之差，取值范围仍是-1到1。软权重下主题内的极化度没有定义，此时该列返回NaN，不填一个看起来合理的数
+- `sentiment_test`走卡方，同时给出Cramér's V与最小期望频数。期望频数小于5的格子超过两成时V会被高估，结论只当方向看
+- `sentiment_trend`的时间列可以是日期也可以是数值。日期按`freq`分箱，数值按等宽分箱并把期标签压成`P1`到`Pn`，原边界留在`attrs['bins']`里
+- 一维硬标签推断主题数时取`max+1`，时间切片里某期缺掉编号最大的主题会把主题数算少。分片调用时传`num_topics`显式定住
+
+### 出图取舍
+
+只做六张：正负词云对照、直方图叠概率拟合、主题内占比饼、堆叠条配标准化残差、净情感演化、净情感乘极化度散点。三维情感散点与二维散点重复且读不准，情感雷达与`construct`的雷达重叠，逐主题逐极性的十八宫格词云在小面板上看不清字，这三类不做。
+
+词云单独挂在`sentiment`这一档extras上，其余五图只要matplotlib。缺`wordcloud`时`plot_sentiment_cloud`抛带安装指引的ImportError，不静默返回空图。
 
 ## 构念映射
 
