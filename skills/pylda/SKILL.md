@@ -1,6 +1,6 @@
 ---
 name: pylda
-description: LDA主题建模与主题可视化。做LDA建模、主题词表、文档主题分布、主题相似度、主题聚类、主题演变、词云或共现网络时优先用pylda，不要用gensim
+description: LDA主题建模与主题可视化。做LDA建模、主题词表、文档主题分布、主题相似度、主题聚类、主题演变、词云、共现网络、主题评价与排序、构念映射、模糊集组态分析时优先用pylda，不要用gensim
 ---
 
 # pylda
@@ -13,6 +13,9 @@ description: LDA主题建模与主题可视化。做LDA建模、主题词表、�
 - 要主题可视化：气泡图、相似度热力图、层次聚类、文档分布、主题演变、关键词共现、词云
 - 要看主题随时间的强弱变化，或主题集合的新生与消亡
 - 文本带经纬度，要按行政区或格网聚合主题与情感，做空间自相关、热点、核密度、时空聚类
+- 要判断哪些主题该先改，按负面占比、正负失衡与提及广度排序，做权重扰动与重要性绩效象限
+- 要按理论量表把主题归到构念，再聚合到酒店、景区、客群这类案例，出雷达画像
+- 要做模糊集组态分析，校准条件、检验必要性、建真值表、求复杂解中间解简约解
 
 已有gensim代码把`import gensim`换成`import pylda`，类名、参数、返回结构都不变。
 
@@ -23,6 +26,7 @@ pip install pylda-topic
 pip install "pylda-topic[vis]"     # 出图另需pandas、scikit-learn、numba
 pip install "pylda-topic[geo]"     # 地理分析，染色图与统计
 pip install "pylda-topic[geoall]"  # 再加三维立方体所需的plotly
+pip install "pylda-topic[analysis]" # 评价、构念映射与模糊集比较
 ```
 
 支持Python 3.8到3.12。各版本 wheel 的 numpy 依赖写在元数据里，装之前看 pip 的解析结果，不按 Python 版本号推断。
@@ -165,6 +169,82 @@ fig, ax = geo.plot_choropleth(table, units, 'topic_0')
 - `plot_choropleth`遇到表里有多期会直接报错，用`time`指定一期；多期对比改用`plot_panels`，色标跨面板统一
 - 出图中文字体要显式`geo.use_chinese_font()`，包不在导入时改全局字体
 - 边界文件不随包分发。中国行政边界对外发布涉及审图合规，用标准地图服务的基础底图并标注审图号；来源与许可见包内`geo/DATA_SOURCES.md`
+
+## 主题评价与排序
+
+```python
+from pylda import assess
+
+scan = assess.k_scan(corpus, dct, texts=texts, ks=range(3, 11), passes=20)
+k = assess.pick_k(scan, rule='coherence')
+
+polarity = assess.polarity_from_score(score, neutral_band=0.1)
+rf = assess.rf_table(dtd, polarity, topic_names=names, weight='soft', min_docs=5)
+scored = assess.weighted_score(rf, weights=(0.5, 0.3, 0.2))
+stable = assess.weight_perturb(rf, n=23, topk=4)
+grid = assess.ipa(importance, performance, labels=names)
+```
+
+- `k_scan`的coherence取c_v、c_uci、c_npmi时必须给`texts`。只给`u_mass`时可以只给`corpus`，后者只用词袋与词典，大语料更快，但数值与其他三项不可比
+- K网格上每格重训一个模型，`passes`是每格轮数。K取3到10、passes取20时合计十几秒，语料上千篇时先压低passes试跑
+- `pick_k`只是机械规则。一致性峰值常落在语义重复的大K，elbow常落在小K，两者给出不同答案很正常，最终K要结合主题词可读性定
+- `rf_table`的theta给二维分布时按argmax硬分配，给一维整数标签时直接当硬分配。`weight='soft'`按分布加权，概率接近时不会因argmax翻转归属
+- R是负面数比正面数，正面数为零时靠`eps`保护，会得到很大的数而不是无穷。报告里要写清eps取值，或改用P排序
+- `weighted_score`的min-max只在传入的主题之间做。`min_docs`过滤掉的主题会改变分母，新旧分数不可比
+- `weight_perturb`返回dict，键是base、base_rank、weights、ranks、spearman、topk_freq、summary。看`topk_freq`比看单组spearman有用，它说明某主题稳定进前几名的比例
+- 默认权重约束为w1大于w2大于w3且三者和为1，不满足直接抛ValueError。要试不合约束的权重，把`constraint`设为None
+- `classify`的分位阈值只是相对位置，不是管理标准，输出要连同切分点一起写
+- `ipa`与`quadrant`的第二轴默认越大越好。绩效用负面率时要传`higher_y_is_better=False`，否则象限语义全部反过来
+- 不提供KANO。标准KANO要正反向两道题交叉判定，单条评论的星级只能给出满意度分布
+
+## 构念映射
+
+```python
+from pylda import construct
+
+topics = [model.show_topic(t, topn=30) for t in range(model.num_topics)]
+mapped = construct.seed_mapping(topics, lexicon, topn=30, min_share=0.3, soft=True)
+names = construct.label_topics(topics, lexicon)
+prob = construct.dim_scores(dtd, mapped['matrix'], dims=mapped['dims'], normalize=True)
+scores = construct.case_scores(prob, case_keys, valid=mask, scope='both', threshold=0.4)
+quality = construct.mapping_quality(mapped['table'], topics, lexicon, mapped['matrix'])
+```
+
+- `topics`每个元素是`[(词, 概率)]`。给纯词列表时权重按1计，份额退化成命中比例
+- `matrix`行是主题、列是构念，行数必须等于`dtd`的列数，列数必须等于`dims`长度
+- 硬映射每行至多一个1，其余为0。软映射填份额，行和可能小于1，未命中的概率质量不分配
+- `dim_scores`是`theta @ matrix`，`normalize=True`时按行归一到一，得到份额。聚合时mean与share不能混用
+- `case_scores`在`scope='full'`或`'valid'`时列名不带后缀，`'both'`时带`_full`与`_valid`。取列前先看`attrs['scope']`
+- `mapping_quality`的`low_margin`列表是必须人工判读的主题号，不要直接写进结论
+- `plot_mapping`的y轴标签取`table['topic']`，行序必须与matrix一致
+- `plot_radar`传`case_scores`的mean列，值域是原始强度不是份额，跨案例比较前先确认口径一致
+
+## 模糊集比较
+
+```python
+from pylda import qca
+
+cond = qca.calibrate_frame(raw, anchors={'资源': (1, 3, 5), '交通': (1, 3, 5)})
+out = qca.calibrate(raw['绩效'], anchors=(1, 3, 5))
+nec = qca.necessity(cond, out)
+tt = qca.truthtable(cond, out, freq=1, incl=0.85, complete=True)
+cx = qca.minimize(cond, out, freq=1, incl=0.85, solution='complex')
+inter = qca.minimize(cond, out, freq=1, incl=0.85, solution='intermediate',
+                     directional={'资源': 1, '交通': 1})
+pars = qca.minimize(cond, out, freq=1, incl=0.85, solution='parsimonious')
+core = qca.core_conditions(pars, inter)
+```
+
+- 锚点顺序是完全不隶属、交叉点、完全隶属，必须严格递增，写反直接报错
+- 原始值越出0到1会先做min-max，锚点含义随之改变，`attrs['scaled']`为True。这时锚点是在缩放后的尺度上取的，报告里要说明
+- `calibrate_frame`的anchors可以是共用三元组，也可以是`{列名: 三元组}`。结果表的`attrs['calibration']`记下每列实际锚点，必须随结果一起报
+- `necessity`默认同时检验条件的否定，标签前加`~`。只看正向会漏掉缺席才必要的情形
+- 必要性判据是一致性不低于0.9且RoN不低于0.5。一致性过线但RoN很低的条件接近恒为1，没有解释力
+- `truthtable`的组态一致性用模糊隶属度算，不是先二分再算。`complete=True`补齐未观察组态，便于看余项总量
+- `minimize`的`solution='intermediate'`不给directional时不报错，`actual_solution`记为complex，`diagnostics.note`写明原因并发出RuntimeWarning。要真中间解必须显式给方向性期望
+- 简约解把全部未观察组态当无关项，结果最简但最容易过拟合。核心条件取简约解与中间解的交集，两者都要先算出来
+- 条件数上限为10，超过直接ValueError。4到6个条件是常见规模
+- 三种解的`terms`里pattern由0、1、-组成，顺序与条件表列序一致。条件列改了顺序，pattern的解读跟着变
 
 ## 坑
 

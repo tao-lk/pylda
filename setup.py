@@ -137,6 +137,12 @@ setup(
             'matplotlib>=3.3.0',
             'plotly>=5.0.0',
         ],
+        # 评价、构念映射与模糊集比较三个包共用这一档
+        'analysis': [
+            'pandas>=1.0.0',
+            'scipy>=1.6.0',
+            'matplotlib>=3.3.0',
+        ],
     },
     classifiers=[
         'Development Status :: 3 - Alpha',

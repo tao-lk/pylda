@@ -24,6 +24,9 @@
 - [使用示例](#使用示例)
 - [可视化](#可视化)
 - [地理分析](#地理分析)
+- [评价与排序](#评价与排序)
+- [构念映射](#构念映射)
+- [模糊集比较](#模糊集比较)
 - [模块覆盖范围](#模块覆盖范围)
 - [与上游实现的差异](#与上游实现的差异)
 - [性能优化与实测](#性能优化与实测)
@@ -42,6 +45,9 @@
 - 输出为单文件HTML，脚本与样式全部内联，可离线打开，无需网络与npm
 - 支持2倍像素PNG导出、按主题批量导出词云、七张图各自导出自己的数据CSV
 - 提供四套视觉风格、五套配色、中英双语与三档字号，可满足出版与汇报两类场景
+- `assess`把主题分布与情感标签交叉成R、P、F三项指标，做加权排序、权重扰动与重要性绩效象限，并给出K值扫描曲线
+- `construct`用种子词典把主题映射到理论构念，输出文档级与案例级得分、覆盖率与映射质量诊断
+- `qca`提供模糊集三锚点校准、必要性检验、真值表与复杂解、中间解、简约解三种布尔最小化，行为与R语言QCA包对齐
 
 ## 包结构
 
@@ -66,6 +72,7 @@
 ├── umap/                    精简移植的umap-learn
 ├── skills/pylda/            随包分发的agent skill，import时同步到用户主目录
 ├── test/                    移植自gensim的测试
+├── examples/                九份端到端示例与配图，合成语料
 ├── images/                  README效果图
 ├── setup.py                 构建入口，扩展与打包元数据
 ├── pyproject.toml           构建后端与pytest配置
@@ -87,10 +94,11 @@ pip install "pylda-topic[vis]"                             # 出图另需pandas�
 pip install "pylda-topic[geo]"                             # 地理分析，matplotlib静态图
 pip install "pylda-topic[geo3d]"                           # 地理分析的三维立方体，需要plotly
 pip install "pylda-topic[geoall]"                          # 上面两者合并
+pip install "pylda-topic[analysis]"                        # 评价、构念映射与模糊集比较
 uv add pylda-topic                                        # uv读取同一个index
 ```
 
-地理分析按功能拆档，裸装`pylda`不会拉任何一个新依赖；`pylda.geo`的顶层不导入重依赖，缺包时在调用处给出带extras名的提示。
+地理分析按功能拆档，裸装`pylda`不会拉任何一个新依赖；`pylda.geo`的顶层不导入重依赖，缺包时在调用处给出带extras名的提示。`analysis`档装pandas、scipy与matplotlib，三个分析包的顶层只依赖pandas，scipy仅`weight_perturb`用到，matplotlib仅在出图时导入。
 
 国内网络可更换索引，腾讯云在实测中速度最快，阿里云可作为备用：
 
@@ -230,6 +238,23 @@ html = pylda.vis.prepared_data_to_html(data, lang="zh", views=views,
 ```
 
 `corpus`可以是分词后的词列表，也可以是BoW，后者须同时提供`id2word`。不传`views`时页面不出现页签栏，与旧版行为一致。
+
+### 端到端示例
+
+`examples/`下九份notebook各自自带合成语料，按顺序执行即可复现全部结论与配图，图写在`examples/figs/`。
+
+| 主题 | 文件 | 用到的模块 |
+|---|---|---|
+| 从切词到主题图谱 | `quickstart.ipynb` | `corpora`、`models`、`vis` |
+| 城市功能区识别 | `01_城市功能区识别.ipynb` | `geo`聚类与格网填色 |
+| 公众议题地域差异 | `02_公众议题地域差异.ipynb` | `geo`区县聚合与层次聚类 |
+| 公众议题时空演化 | `03_公众议题时空演化.ipynb` | 分片重训、`geo`堆叠带与趋势检验 |
+| 学术主题空间分布 | `04_学术主题空间分布.ipynb` | 分区建模、主题对齐、矩阵与气泡图 |
+| 游客感知意象 | `05_游客感知意象.ipynb` | `geo`缓冲区、核密度与情感聚合 |
+| 政策文本地理响应 | `06_政策文本地理响应.ipynb` | `geo`Moran与Gi*、多期面板 |
+| 主题评价与改进优先级 | `07_主题评价与优先级.ipynb` | `assess`K扫描、R/P/F排序、象限 |
+| 评论构念映射与案例画像 | `08_构念映射与案例画像.ipynb` | `construct`种子映射、案例聚合、雷达图 |
+| 景区高绩效的组态路径 | `09_模糊集组态分析.ipynb` | `qca`校准、必要性、三种解 |
 
 ## 可视化
 
