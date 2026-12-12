@@ -1,0 +1,502 @@
+# -*- coding: utf-8 -*-
+"""情感结构、差异与演化的六张图。
+
+配色沿用评价层的红绿灰三分：正面绿、负面红、中性灰。词云依赖
+wordcloud，其余只依赖 matplotlib。所有函数都接受现成的 ax，方便
+拼版；不给 ax 时各自建画布并返回坐标轴，词云与差异图返回的是多轴
+数组，调用方按返回值决定后续操作。
+"""
+
+import os
+
+import numpy as np
+
+POS = '#4C9A6A'
+NEG = '#C0504D'
+NEU = '#9AA0A6'
+
+
+def _plt():
+    from ._plot import _plt as base
+
+    return base()
+
+
+def _cjk_font_path():
+    """给词云找一个能显示中文的字体文件，找不到就返回 None 交给默认字体。"""
+    candidates = [
+        r'C:\Windows\Fonts\simhei.ttf',
+        r'C:\Windows\Fonts\msyh.ttc',
+        r'C:\Windows\Fonts\msyhbd.ttc',
+        r'C:\Windows\Fonts\simsun.ttc',
+        '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
+        '/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc',
+    ]
+    for path in candidates:
+        if os.path.exists(path):
+            return path
+    return None
+
+
+def _word_freq(token_lists, topn=None):
+    freq = {}
+    for tokens in token_lists:
+        for w in tokens:
+            w = str(w).strip()
+            if len(w) < 2:
+                continue
+            freq[w] = freq.get(w, 0) + 1
+    if topn:
+        freq = dict(sorted(freq.items(), key=lambda kv: kv[1], reverse=True)[:topn])
+    return freq
+
+
+def _cloud_cmap(hex_color, pale=0.45):
+    """由单色生成同色系的深浅色阶。
+
+    直接给 colormap 名时浅端接近白色，落在白底上等于消失，所以把浅端
+    与白色混合的比例压到 pale，保证最小号词也看得清。
+    """
+    from matplotlib.colors import LinearSegmentedColormap, to_rgb
+
+    base = np.array(to_rgb(hex_color))
+    light = 1.0 - (1.0 - base) * pale
+    return LinearSegmentedColormap.from_list('pylda_shade', [base, light])
+
+
+def _cloud_panel(ax, freq, title, color, font_path, max_words, seed):
+    # 词云是可选依赖，缺库时只说模块名，用户不知道该装哪一档
+    try:
+        from wordcloud import WordCloud
+    except ImportError as exc:
+        raise ImportError(
+            '词云图需要 wordcloud，装不上时改用 plot_sentiment_diff 或 '
+            'plot_topic_pie 也能看正负构成，需要词云则 pip install '
+            'pylda-topic[sentiment]'
+        ) from exc
+
+    ax.set_title(title, fontsize=11, pad=8)
+    ax.axis('off')
+    if not freq:
+        ax.text(0.5, 0.5, '无样本', ha='center', va='center',
+                transform=ax.transAxes, color='#999999', fontsize=10)
+        return
+
+    # 画布 1100x740，字号上限收到 84，布局四周留白，避免长词贴边被裁
+    wc = WordCloud(width=1100, height=740, background_color='white',
+                   font_path=font_path, max_words=max_words,
+                   max_font_size=84, min_font_size=9, margin=14,
+                   prefer_horizontal=1.0, random_state=seed,
+                   relative_scaling=0.22, colormap=_cloud_cmap(color))
+    wc.generate_from_frequencies(freq)
+    arr = wc.to_array()
+    ax.imshow(arr, interpolation='bilinear', aspect='auto')
+    # 四周各留 28 像素白边，词云本身不会把词放到画布外，但贴边时会被裁得难看
+    ax.set_xlim(-28, arr.shape[1] + 28)
+    ax.set_ylim(arr.shape[0] + 28, -28)
+
+
+def plot_sentiment_cloud(tokenized, labels, positive=1, negative=-1, neutral=0,
+                         panels=('neg', 'pos'), max_words=80, font_path=None,
+                         figsize=None, seed=42):
+    """正负样本的高频词对照词云。
+
+    Parameters
+    ----------
+    tokenized : list of list of str
+        与标签等长的分词结果，每个元素是一篇文档的词列表。
+    labels : array_like
+        情感极性标签。中性面板只有标签里真实存在中性样本时才出图，
+        二分类标签不需要把中性套话混进两侧。
+    neutral : int
+        中性标签取值。
+    panels : tuple
+        要画的面板，取值为 'pos'、'neg'、'neu' 的任意组合。
+    max_words : int, default 80
+        每面板最大词数，取高频前若干。
+    font_path : str, optional
+        中文字体路径，缺省自动探测系统字体。
+
+    Returns
+    -------
+    numpy.ndarray
+        一维坐标轴数组。
+    """
+    plt = _plt()
+    lab = np.asarray(labels).ravel()
+    if len(tokenized) != len(lab):
+        raise ValueError('分词结果 %d 与标签 %d 长度不一致' % (len(tokenized), len(lab)))
+    if not panels:
+        raise ValueError('panels 不能为空')
+
+    font_path = font_path or _cjk_font_path()
+    mask_map = {'pos': lab == positive, 'neg': lab == negative, 'neu': lab == neutral}
+    title_map = {'pos': '正面样本词云', 'neg': '负面样本词云', 'neu': '中性样本词云'}
+    color_map = {'pos': POS, 'neg': NEG, 'neu': NEU}
+
+    n = len(panels)
+    if figsize is None:
+        figsize = (5.6 * n, 3.9)
+    fig, axes = plt.subplots(1, n, figsize=figsize)
+    axes = np.atleast_1d(axes)
+
+    for ax, key in zip(axes, panels):
+        if key not in mask_map:
+            raise ValueError("panels 只接受 'pos'、'neg'、'neu'，收到 %r" % (key,))
+        mask = mask_map[key]
+        sel = [tk for tk, m in zip(tokenized, mask) if m]
+        freq = _word_freq(sel, topn=max_words * 3)
+        _cloud_panel(ax, freq, title_map[key] + '  n=%d' % len(sel), color_map[key],
+                     font_path, max_words, seed)
+
+    fig.tight_layout()
+    return axes
+
+
+def plot_sentiment_hist(score, bins=24, fit='beta', neutral_band=0.0, ax=None,
+                        figsize=(6.4, 3.8), color='#3B6EA5'):
+    """情感分直方图叠加参数分布拟合曲线。
+
+    Parameters
+    ----------
+    score : array_like
+        0 到 1 的连续情感分。
+    fit : {'beta', 'normal', None}
+        beta 在有界区间上更合适，normal 只用于对照。
+    neutral_band : float
+        中性带的半宽，画成灰色竖向阴影区间。
+
+    Returns
+    -------
+    matplotlib.axes.Axes
+        拟合参数与 KS 检验结果写入 ``ax._pylda_fit`` 字典。
+    """
+    plt = _plt()
+    from scipy import stats
+
+    s = np.asarray(score, dtype=float).ravel()
+    s = s[np.isfinite(s)]
+    if s.size == 0:
+        raise ValueError('情感分为空')
+    if s.min() < 0 or s.max() > 1:
+        raise ValueError('情感分必须落在 0 到 1')
+
+    if ax is None:
+        _, ax = plt.subplots(figsize=figsize)
+
+    ax.hist(s, bins=bins, density=True, color=color, alpha=0.35,
+            edgecolor='white', linewidth=0.6, label='观测分布')
+
+    info = {'fit': fit, 'n': int(s.size)}
+    if fit == 'beta':
+        # 全 0 或全 1 时 beta 拟合退化，直接跳过曲线而不是给出假曲线
+        if s.min() > 0 and s.max() < 1:
+            a, b, loc, scale = stats.beta.fit(s, floc=0, fscale=1)
+            xs = np.linspace(1e-4, 1 - 1e-4, 400)
+            ax.plot(xs, stats.beta.pdf(xs, a, b, loc, scale), color=NEG,
+                    linewidth=1.8, label='Beta 拟合')
+            info.update({'a': float(a), 'b': float(b),
+                         'ks_p': float(stats.kstest(s, 'beta', args=(a, b, 0, 1)).pvalue)})
+        else:
+            info['skip'] = '端点堆叠，beta 拟合退化'
+    elif fit == 'normal':
+        mu, sigma = float(s.mean()), float(s.std(ddof=1)) if s.size > 1 else 0.0
+        if sigma > 0:
+            xs = np.linspace(0, 1, 400)
+            ax.plot(xs, stats.norm.pdf(xs, mu, sigma), color=NEG, linewidth=1.8,
+                    label='正态拟合')
+            info.update({'mu': mu, 'sigma': sigma,
+                         'ks_p': float(stats.kstest(s, 'norm', args=(mu, sigma)).pvalue)})
+    elif fit is not None:
+        raise ValueError("fit 只接受 'beta'、'normal' 或 None")
+
+    if neutral_band and neutral_band > 0:
+        ax.axvspan(0.5 - neutral_band, 0.5 + neutral_band, color=NEU, alpha=0.18,
+                   linewidth=0)
+    ax.axvline(float(np.mean(s)), color='#555555', linestyle='--', linewidth=1)
+    ax.axvline(float(np.median(s)), color='#555555', linestyle=':', linewidth=1)
+    ax.text(float(np.mean(s)), 0.95, ' 均值 %.3f' % np.mean(s), transform=ax.get_xaxis_transform(),
+            va='top', fontsize=8, color='#555555')
+    if 'ks_p' in info:
+        ax.text(0.02, 0.95, 'KS p=%.3f' % info['ks_p'], transform=ax.transAxes,
+                va='top', fontsize=8, color='#777777')
+    ax.set_xlim(0, 1)
+    ax.set_xlabel('情感分')
+    ax.set_ylabel('概率密度')
+    ax.grid(True, linestyle=':', alpha=0.4)
+    ax.legend(fontsize=8, frameon=False, loc='upper right')
+    ax._pylda_fit = info
+    return ax
+
+
+def plot_topic_pie(profile, min_docs=1, ax=None, figsize=None, title=True):
+    """主题内情感占比的小多图饼。
+
+    样本不足的主题照样出面板，但在标题里标出文档数，避免把空饼当成
+    无情感。主题数超过六个时列数固定为三，行数自适应。
+    """
+    plt = _plt()
+    table = profile.reset_index(drop=True)
+    k = len(table)
+    if k == 0:
+        raise ValueError('profile 为空')
+
+    cols = 3 if k > 4 else k
+    rows = int(np.ceil(k / cols))
+    if figsize is None:
+        figsize = (3.1 * cols, 3.0 * rows)
+    fig, axes = plt.subplots(rows, cols, figsize=figsize, squeeze=False)
+
+    for i in range(rows * cols):
+        ax_i = axes[i // cols][i % cols]
+        if i >= k:
+            ax_i.axis('off')
+            continue
+        r = table.iloc[i]
+        vals = [max(float(r['pos']), 0.0), max(float(r['neu']), 0.0), max(float(r['neg']), 0.0)]
+        if sum(vals) <= 0:
+            ax_i.text(0.5, 0.5, '无样本', ha='center', va='center',
+                      transform=ax_i.transAxes, color='#999999', fontsize=9)
+            ax_i.axis('off')
+            continue
+        wedges, _txt = ax_i.pie(vals, colors=[POS, NEU, NEG], startangle=90,
+                                counterclock=False,
+                                wedgeprops=dict(width=0.42, edgecolor='white', linewidth=1.2))
+        net = r['net'] if np.isfinite(r['net']) else 0.0
+        ax_i.text(0, 0, '%+.2f' % net, ha='center', va='center', fontsize=10,
+                  color=POS if net >= 0 else NEG)
+        if title:
+            ax_i.set_title('%s  n=%.0f' % (r['name'], r['n']), fontsize=9,
+                           pad=4, color='#444444')
+        else:
+            ax_i.set_title('n=%.0f' % r['n'], fontsize=8, pad=4, color='#666666')
+
+    from matplotlib.patches import Patch as _Patch
+
+    handles = [_Patch(facecolor=POS, label='正面'), _Patch(facecolor=NEU, label='中性'),
+               _Patch(facecolor=NEG, label='负面')]
+    fig.legend(handles=handles, loc='lower center', ncol=3, fontsize=9, frameon=False,
+               bbox_to_anchor=(0.5, -0.01))
+    # 顶部留出 4% 给总标题，否则总标题会压住第一行的面板标题
+    fig.tight_layout(rect=(0, 0.03, 1, 0.955))
+    return axes
+
+
+def plot_sentiment_diff(profile, test=None, sort_by='net', figsize=(11.0, 4.6)):
+    """主题间情感构成差异：左侧百分比堆叠条，右侧标准化残差热力图。
+
+    Parameters
+    ----------
+    profile : pandas.DataFrame
+        sentiment_profile 的输出。
+    test : pandas.Series, optional
+        sentiment_test 的输出。缺省时由本函数重新计算，两者都要求
+        主题数不少于二、情感类别不少于二。
+
+    Returns
+    -------
+    tuple
+        (fig, (ax_bar, ax_heat))
+    """
+    plt = _plt()
+    from scipy import stats
+
+    table = profile.reset_index(drop=True).copy()
+    if sort_by and sort_by in table.columns:
+        table = table.sort_values(sort_by, ascending=False).reset_index(drop=True)
+
+    cols = ['pos', 'neu', 'neg']
+    obs = table[cols].to_numpy(dtype=float)
+    totals = obs.sum(axis=1, keepdims=True)
+    share = np.divide(obs, totals, out=np.zeros_like(obs), where=totals > 0) * 100
+
+    fig, (ax_bar, ax_heat) = plt.subplots(1, 2, figsize=figsize,
+                                          gridspec_kw={'width_ratios': [1.0, 1.0]})
+
+    names = table['name'].astype(str).tolist()
+    left = np.zeros(len(table))
+    for j, (key, color) in enumerate(zip(cols, [POS, NEU, NEG])):
+        ax_bar.barh(names, share[:, j], left=left, color=color, height=0.62,
+                    label=['正面', '中性', '负面'][j])
+        left += share[:, j]
+    for i, v in enumerate(table['n'].to_numpy()):
+        ax_bar.text(101.0, i, 'n=%.0f' % v, va='center', fontsize=8, color='#666666')
+    ax_bar.invert_yaxis()
+    ax_bar.set_xlim(0, 112)
+    ax_bar.set_xlabel('情感构成 百分比')
+    ax_bar.grid(True, axis='x', linestyle=':', alpha=0.35)
+    ax_bar.legend(fontsize=8, frameon=False, ncol=3, loc='lower center',
+                  bbox_to_anchor=(0.5, -0.26))
+
+    keep = totals.ravel() > 0
+    col_keep = obs.sum(axis=0) > 0
+    obs2 = obs[np.ix_(keep, col_keep)]
+    used_cols = [c for c, kp in zip(cols, col_keep) if kp]
+    label_cols = [{'pos': '正面', 'neu': '中性', 'neg': '负面'}[c] for c in used_cols]
+    if obs2.shape[0] < 2 or obs2.shape[1] < 2:
+        ax_heat.axis('off')
+        ax_heat.text(0.5, 0.5, '非空主题或情感类别不足两个', ha='center', va='center',
+                     transform=ax_heat.transAxes, color='#999999')
+        return fig, (ax_bar, ax_heat)
+
+    if test is not None:
+        chi2 = float(test['chi2'])
+        p = float(test['p'])
+        v = float(test['cramers_v'])
+        expected = stats.chi2_contingency(obs2, correction=False)[3]
+    else:
+        chi2, p, dof, expected = stats.chi2_contingency(obs2, correction=False)
+        n = obs2.sum()
+        v = float(np.sqrt(chi2 / (n * min(obs2.shape[0] - 1, obs2.shape[1] - 1))))
+
+    resid = (obs2 - expected) / np.sqrt(expected)
+
+    vmax = float(np.nanmax(np.abs(resid))) if resid.size else 1.0
+    im = ax_heat.imshow(resid, cmap='RdBu_r', vmin=-vmax, vmax=vmax, aspect='auto')
+    labels_keep = [n for n, kp in zip(names, keep) if kp]
+    ax_heat.set_xticks(range(len(used_cols)))
+    ax_heat.set_xticklabels(label_cols, fontsize=9)
+    ax_heat.set_yticks(range(len(labels_keep)))
+    ax_heat.set_yticklabels(labels_keep, fontsize=8)
+    for i in range(resid.shape[0]):
+        for j in range(resid.shape[1]):
+            val = resid[i, j]
+            ax_heat.text(j, i, '%.1f' % val, ha='center', va='center', fontsize=8,
+                         color='white' if abs(val) > vmax * 0.55 else '#333333')
+    ax_heat.set_title('标准化残差  χ²=%.1f  p=%.3f  V=%.2f' % (chi2, p, v), fontsize=10)
+    ax_heat.set_xlabel('情感')
+    cb = fig.colorbar(im, ax=ax_heat, fraction=0.046, pad=0.03)
+    cb.set_label('残差', labelpad=6)
+    cb.outline.set_linewidth(0.4)
+
+    fig.tight_layout()
+    return fig, (ax_bar, ax_heat)
+
+
+def plot_sentiment_trend(trend, names=None, key='net', ax=None, figsize=(8.0, 4.8),
+                         min_n=1, rolling=0, show_points=True):
+    """主题情感净值随时间的曲线。
+
+    Parameters
+    ----------
+    trend : pandas.DataFrame
+        sentiment_trend 的输出。
+    key : {'net', 'pos_rate', 'neg_rate'}
+        纵轴指标。net 是正负占比之差，最直观。
+    min_n : int, default 1
+        样本量低于该值的期不连线，避免单篇文档造成的锯齿。
+    rolling : int, default 0
+        中心滑动平均的窗口，大于 1 时实线走平滑值，原始观测退为淡色点。
+        每期样本只有十几条时，单季净值的抽样波动可达正负 0.3，不平滑
+        就看不到方向。
+    show_points : bool, default True
+        是否保留原始观测点。
+
+    Returns
+    -------
+    matplotlib.axes.Axes
+    """
+    plt = _plt()
+    from pandas import Series
+
+    if trend is None or len(trend) == 0:
+        raise ValueError('trend 为空')
+    if key not in trend.columns:
+        raise ValueError('key 必须是 net、pos_rate 或 neg_rate')
+
+    if ax is None:
+        _, ax = plt.subplots(figsize=figsize)
+
+    periods = list(dict.fromkeys(trend['period'].astype(str).tolist()))
+    x = {p: i for i, p in enumerate(periods)}
+    cmap = plt.get_cmap('tab10') if hasattr(plt, 'get_cmap') else plt.cm.tab10
+
+    for idx, (t, sub) in enumerate(trend.groupby('topic', sort=True)):
+        sub = sub.sort_values('period')
+        xs, ys = [], []
+        for _, r in sub.iterrows():
+            if r['n'] < min_n or not np.isfinite(r[key]):
+                continue
+            xs.append(x[str(r['period'])])
+            ys.append(float(r[key]))
+        if not xs:
+            continue
+        name = names[int(t)] if names is not None else str(sub['name'].iloc[0])
+        color = cmap(idx % 10)
+        if rolling and int(rolling) > 1 and len(xs) >= int(rolling):
+            # min_periods 取 2，端点用两期均值，曲线才能覆盖全部期
+            smooth = Series(ys).rolling(int(rolling), center=True,
+                                        min_periods=2).mean()
+            ax.plot(smooth.index, smooth.to_numpy(), '-', linewidth=1.9, color=color,
+                    label=name, alpha=0.95, zorder=3)
+            if show_points:
+                ax.plot(xs, ys, 'o', markersize=3.8, color=color, alpha=0.34,
+                        markeredgewidth=0, zorder=2)
+        else:
+            ax.plot(xs, ys, 'o-', markersize=4.5, linewidth=1.6, color=color,
+                    label=name, alpha=0.92)
+
+    ax.axhline(0, color='#888888', linewidth=0.9, linestyle='--')
+    ax.set_xticks(range(len(periods)))
+    ax.set_xticklabels(periods, fontsize=8, rotation=30, ha='right')
+    ax.set_ylabel({'net': '净情感', 'pos_rate': '正面占比',
+                   'neg_rate': '负面占比'}[key], labelpad=10)
+    ax.set_xlabel('时间')
+    ax.grid(True, linestyle=':', alpha=0.4)
+    ax.legend(fontsize=8, frameon=False, ncol=2, loc='upper center',
+              bbox_to_anchor=(0.5, -0.28))
+    fig = ax.figure
+    fig.tight_layout()
+    return ax
+
+
+def plot_polarization(profile, ax=None, figsize=(6.4, 4.4), label=True):
+    """净情感与极化度的联合分布，点大小表示文档量。
+
+    横轴越右说明口碑越正，纵轴越高说明内部意见越撕裂。右上角是
+    「好评但争议大」，通常是服务标准化不足的信号；左上角是「差评且
+    分裂」，往往是需求分层而非整体质量差。
+    """
+    plt = _plt()
+    table = profile[profile['enough']].reset_index(drop=True)
+    if len(table) == 0:
+        raise ValueError('没有样本量达标的主题')
+    table = table[np.isfinite(table['polar']) & np.isfinite(table['net'])]
+    if len(table) == 0:
+        raise ValueError('极化度在软分配下无定义，请用 hard 权重重算 profile')
+
+    if ax is None:
+        _, ax = plt.subplots(figsize=figsize)
+
+    # 按净情感排序后再画，相邻主题的标签上下交替，避免两点挨近时文字叠在一起
+    table = table.sort_values('net').reset_index(drop=True)
+    sizes = 40 + 260 * (table['n'] / max(float(table['n'].max()), 1e-9))
+    colors = [POS if v >= 0 else NEG for v in table['net']]
+    ax.scatter(table['net'], table['polar'], s=sizes, c=colors, alpha=0.78,
+               edgecolors='white', linewidths=1.1, zorder=3)
+
+    ax.axvline(0, color='#888888', linestyle='--', linewidth=0.9)
+    ax.axhline(float(table['polar'].mean()), color='#BBBBBB', linestyle=':', linewidth=0.9)
+
+    if label:
+        for i, r in table.iterrows():
+            dy = 12 if i % 2 == 0 else -17
+            ax.annotate(str(r['name']), (r['net'], r['polar']),
+                        xytext=(0, dy), textcoords='offset points',
+                        fontsize=8, ha='center', va='bottom' if dy > 0 else 'top',
+                        zorder=4,
+                        bbox=dict(facecolor='white', edgecolor='none', alpha=0.7, pad=1.0))
+
+    ax.set_xlabel('净情感 正负占比之差')
+    ax.set_ylabel('极化度 归一化熵')
+    # 极化度是有界量，下界不压到 0，留出数据下方的空白，避免三点挤在顶端
+    low = max(0.0, float(table['polar'].min()) - 0.15)
+    ax.set_ylim(low, 1.06)
+    ax.margins(x=0.16)
+    ax.grid(True, linestyle=':', alpha=0.4)
+    return ax
+
+
+
+
+

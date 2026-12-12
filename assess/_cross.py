@@ -57,7 +57,7 @@ def polarity_profile(labels, positive=1, negative=-1, neutral=0):
 
 
 def sentiment_cross(doc_topic, labels, topic_names=None, positive=1, negative=-1,
-                    neutral=0, weight='hard'):
+                    neutral=0, weight='hard', num_topics=None):
     """主题与情感极性的交叉表。
 
     Parameters
@@ -73,6 +73,9 @@ def sentiment_cross(doc_topic, labels, topic_names=None, positive=1, negative=-1
     weight : {'hard', 'soft'}
         hard 按主导主题计数，soft 按主题分布加权，后者在文档主题概率
         接近时不会因为 argmax 的细微差别翻转归属。
+    num_topics : int, optional
+        主题总数。一维硬标签的分组子集可能缺掉编号最大的主题，按
+        ``max + 1`` 推断会把主题数算少，时间切片之类的场景要显式传入。
 
     Returns
     -------
@@ -84,7 +87,10 @@ def sentiment_cross(doc_topic, labels, topic_names=None, positive=1, negative=-1
 
     if theta.ndim == 1:
         hard = theta.astype(int)
-        k = int(hard.max()) + 1 if hard.size else 0
+        if num_topics is not None:
+            k = int(num_topics)
+        else:
+            k = int(hard.max()) + 1 if hard.size else 0
         theta = None
     elif theta.ndim == 2:
         hard = theta.argmax(axis=1)

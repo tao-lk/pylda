@@ -107,3 +107,93 @@ def test_k_scan_runs_on_tiny_corpus():
     assert len(table) == 2
     assert (table['perplexity'] > 0).all()
     assert table['coherence'].notna().all()
+
+
+def test_polarization_bounds():
+    assert assess.polarization([1, 1, 1]) == pytest.approx(0.0)
+    assert assess.polarization([1, -1, 1, -1]) == pytest.approx(1.0)
+    assert assess.polarization([1, -1, 0]) == pytest.approx(1.0)
+    # 二分类样本缺一类时，熵不能被错误放大到 1
+    assert assess.polarization([1, 1, -1]) == pytest.approx(0.918, abs=1e-3)
+
+
+def test_sentiment_profile_columns_and_net():
+    theta = np.array([[1.0, 0.0], [1.0, 0.0], [0.0, 1.0], [0.0, 1.0]])
+    labels = np.array([1, 1, -1, -1])
+    prof = assess.sentiment_profile(theta, labels, topic_names=['a', 'b'],
+                                    scores=np.array([0.9, 0.8, 0.2, 0.1]))
+    row = prof.set_index('name')
+    assert row.loc['a', 'net'] == pytest.approx(1.0)
+    assert row.loc['b', 'net'] == pytest.approx(-1.0)
+    assert row.loc['a', 'mean_score'] == pytest.approx(0.85)
+    assert row.loc['a', 'enough']
+
+
+def test_sentiment_profile_soft_polar_is_nan():
+    theta = np.array([[0.6, 0.4], [0.3, 0.7]])
+    prof = assess.sentiment_profile(theta, np.array([1, -1]), topic_names=['a', 'b'],
+                                    weight='soft')
+    assert prof['polar'].isna().all()
+
+
+def test_sentiment_test_detects_dependence():
+    prof = pd.DataFrame({
+        'pos': [40, 5], 'neu': [0, 0], 'neg': [5, 40],
+    })
+    out = assess.sentiment_test(prof)
+    assert out['p'] < 1e-6
+    assert out['cramers_v'] > 0.7
+
+
+def test_sentiment_test_independence_is_large_p():
+    prof = pd.DataFrame({
+        'pos': [20, 20], 'neu': [0, 0], 'neg': [20, 20],
+    })
+    out = assess.sentiment_test(prof)
+    assert out['p'] == pytest.approx(1.0)
+    assert out['cramers_v'] == pytest.approx(0.0)
+
+
+def test_sentiment_trend_numeric_and_datetime():
+    theta = np.array([[1.0, 0.0]] * 4 + [[0.0, 1.0]] * 4)
+    labels = np.array([1, 1, -1, -1, 1, -1, -1, -1])
+    num = assess.sentiment_trend(theta, labels, np.arange(8) + 1,
+                                 topic_names=['a', 'b'], bins=2)
+    assert num.attrs['periods'] == ['P1', 'P2']
+    assert set(num['period']) == {'P1', 'P2'}
+
+    times = pd.date_range('2024-01-01', periods=8, freq='MS')
+    dt = assess.sentiment_trend(theta, labels, times, topic_names=['a', 'b'], freq='Q')
+    periods = sorted(dt['period'].unique())
+    assert len(dt) == 2 * len(periods)
+    assert all(p.startswith('2024Q') for p in periods)
+
+
+def test_sentiment_plots_smoke():
+    import matplotlib
+    matplotlib.use('Agg')
+
+    theta = np.array([[1.0, 0.0], [1.0, 0.0], [0.0, 1.0], [0.0, 1.0]])
+    labels = np.array([1, 1, -1, -1])
+    scores = np.array([0.9, 0.85, 0.15, 0.2])
+    prof = assess.sentiment_profile(theta, labels, topic_names=['a', 'b'], scores=scores)
+
+    axes = assess.plot_sentiment_cloud([['干净', '安静'], ['吵', '脏'], ['好'], ['差']],
+                                       labels, neutral=0, max_words=10)
+    assert len(axes) == 2
+
+    ax = assess.plot_sentiment_hist(scores, fit='beta')
+    assert ax._pylda_fit['fit'] == 'beta'
+
+    grid = assess.plot_topic_pie(prof)
+    assert grid.shape[0] >= 1
+
+    fig, (ax_bar, ax_heat) = assess.plot_sentiment_diff(prof)
+    assert fig is not None
+
+    trend = assess.sentiment_trend(theta, labels, np.arange(4), topic_names=['a', 'b'], bins=2)
+    ax2 = assess.plot_sentiment_trend(trend, rolling=2)
+    assert ax2 is not None
+
+    ax3 = assess.plot_polarization(prof)
+    assert ax3 is not None
