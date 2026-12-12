@@ -75,6 +75,9 @@ setup(
         'pylda.umap',
         'pylda.vis',
         'pylda.geo',
+        'pylda.assess',
+        'pylda.construct',
+        'pylda.qca',
     ],
     package_dir={'pylda': '.'},
     package_data={

@@ -22,6 +22,7 @@ __version__ = '0.1.0'
 import logging
 
 from pylda import corpora, matutils, interfaces, models, utils  # noqa:F401
+from pylda import assess, construct, qca  # noqa:F401
 
 
 logger = logging.getLogger('pylda')

@@ -59,6 +59,10 @@
 ├── _matutils_np1.c          按numpy 1.x预生成的C，供装不到numpy 2的解释器
 ├── vis/                     七页签查看器，前端源码在vis/js
 ├── geo/                     地理聚合、空间统计与出图，全部延迟导入
+├── assess/                  主题评价、R/P/F加权、象限与权重扰动
+├── construct/               主题到理论构念的映射与案例聚合
+├── qca/                     模糊集校准、必要性、真值表与布尔最小化
+├── paper/                   方法依据文献，不随wheel分发
 ├── umap/                    精简移植的umap-learn
 ├── skills/pylda/            随包分发的agent skill，import时同步到用户主目录
 ├── test/                    移植自gensim的测试
@@ -525,6 +529,109 @@ table = geo.unit_table(topic_matrix,
 ### 兼容
 
 `pylda.geo`是纯增量：不改`models`、`vis`、`corpora`的任何文件，`install_requires`一行未动，新依赖只进`geo`、`geo3d`、`geoall`三个extras。删掉整个`geo`目录即回到0.0.19的行为。
+
+## 评价与排序
+
+### 最小流程
+
+```python
+from pylda import assess
+
+scan = assess.k_scan(corpus, dictionary, texts=texts, ks=range(3, 11))
+rf = assess.rf_table(theta, polarity, topic_names=names)
+scored = assess.weighted_score(rf, weights=(0.5, 0.3, 0.2))
+stable = assess.weight_perturb(rf, n=23, topk=4)
+```
+
+`theta`是文档主题分布，`polarity`是每文档的情感极性，取值1表示正向、-1表示负向、0表示中性。情感来源不设限，词典分、预训练概率、星级换算都可以，先用`polarity_from_score`把0到1的概率转成极性。
+
+### 公开函数
+
+| 环节 | 函数 |
+|---|---|
+| K寻优 | `k_scan`、`pick_k` |
+| 主题与情感交叉 | `sentiment_cross`、`polarity_from_score`、`polarity_profile` |
+| 象限 | `quadrant`、`ipa` |
+| 三维指标与排序 | `rf_table`、`weighted_score`、`weight_perturb`、`classify` |
+| 出图 | `plot_kscan`、`plot_quadrant`、`plot_priority` |
+
+### 数值口径
+
+- 困惑度取`log_perplexity`的负指数。它衡量的是每词似然下界，换语料或换词典后绝对值不可比，只能在同一批语料内比较
+- `R`为负面数比正面数，正负失衡的尖锐度。`P`为负面占比，`F`为主题文档占比。`R`是本库组合出来的指标，依据是负面偏差与服务失败研究，不是现成量表
+- `weighted_score`的min-max只在参与排序的主题之间做，加进新主题后旧分数不可直接沿用
+- `weight_perturb`在满足`w1 > w2 > w3`的权重网格上等距抽n组，网格是确定性的，同一输入必得同一组权重。Spearman只说明排序对权重不敏感，不说明指标有效
+- 不提供KANO。标准KANO靠正反向两道题交叉判定，用单条评论的星级分箱测出来的是满意度分布，套上Better与Worse公式会被误读成属性分类
+
+## 构念映射
+
+### 最小流程
+
+```python
+from pylda import construct
+
+mapped = construct.seed_mapping(topics, lexicon, topn=30, min_share=0.3)
+prob = construct.dim_scores(theta, mapped['matrix'], dims=mapped['dims'])
+scores = construct.case_scores(prob, case_keys, valid=valid_mask, scope='both')
+quality = construct.mapping_quality(mapped['table'], topics, lexicon, mapped['matrix'])
+```
+
+`topics`是每个主题的词表，元素可以是`(词, 概率)`也可以是纯词。`lexicon`是`{构念名: [种子词]}`，对应PERVAL一类理论量表的操作化。
+
+### 公开函数
+
+| 环节 | 函数 |
+|---|---|
+| 映射 | `seed_mapping`、`label_topics`、`merge_topics` |
+| 文档级得分 | `dim_scores` |
+| 案例级聚合 | `case_scores`、`coverage` |
+| 映射质量 | `mapping_quality` |
+| 出图 | `plot_mapping`、`plot_radar` |
+
+### 数值口径
+
+- 份额按主题词的概率质量算，不是词频计数。不同构念的种子词数量差别大，所以份额先跨主题做z值，再取最大值，避免种子多的构念变成兜底类
+- 硬映射的矩阵是0与1，软映射用份额。`dim_scores`是`theta @ matrix`，`normalize=True`时每篇文档的构念得分归一到一
+- `case_scores`一次给三套：`mean`是构念强度的均值，`share`是文档内归一后的均值，`cov`是构念得分达到阈值的文档比例。`scope='both'`时`full`与`valid`两套并存，列名带后缀
+- 映射本质是内容效度的操作化，不是统计推断。`margin`小于阈值的主题必须人工判读，`mapping_quality`只负责把它们挑出来
+
+## 模糊集比较
+
+### 最小流程
+
+```python
+from pylda import qca
+
+cond = qca.calibrate_frame(raw_conditions)
+out = qca.calibrate(raw_outcome)
+nec = qca.necessity(cond, out)
+tt = qca.truthtable(cond, out, freq=1, incl=0.9)
+complex_sol = qca.minimize(cond, out, freq=1, incl=0.9, solution='complex')
+inter_sol = qca.minimize(cond, out, freq=1, incl=0.9, solution='intermediate',
+                         directional={'教育价值': 1, '社会价值': 1})
+pars_sol = qca.minimize(cond, out, freq=1, incl=0.9, solution='parsimonious')
+core = qca.core_conditions(pars_sol, inter_sol)
+```
+
+### 公开函数
+
+| 环节 | 函数 |
+|---|---|
+| 校准 | `calibrate`、`calibrate_frame` |
+| 必要性 | `necessity` |
+| 真值表 | `truthtable` |
+| 布尔最小化 | `minimize`、`core_conditions`、`solution_membership` |
+| 出图 | `plot_xy`、`plot_solution` |
+
+### 数值口径
+
+- 直接校准走Ragin 2008的三锚点法，在对数几率尺度上以交叉点为0.5分段线性接1与0，与R语言QCA包的`calibrate`默认行为一致。缺省锚点取样本的5、50、95分位数
+- 必要条件一致性为`Σmin(X,Y)/ΣX`，覆盖度为`Σmin(X,Y)/ΣY`，`RoN`为`Σ(1-X)/Σ(1-min(X,Y))`。`RoN`低说明条件接近恒为1，一致性过得去但没有解释力
+- 真值表的组态隶属度取该组案例各条件的最小值，不是把案例二分化之后再算
+- 复杂解只用赋值为1的观察组态。简约解把全部未观察组态当作无关项。中间解只纳入与方向性期望兼容的余项
+- 中间解不给`directional`时不会报错，行为与R包一致：照常输出，但内容等于复杂解。返回值里`actual_solution`为`complex`，`diagnostics.note`写明原因，同时发出`RuntimeWarning`。这是R包的静默陷阱，本实现把它变成可见提示，需要真正的中间解必须显式给方向性期望
+- 核心条件指同时出现在简约解与中间解中的条件，只出现在中间解中的是边缘条件
+- 条件数上限为10，超过直接拒绝。真值表行数与素蕴含项数量随条件数指数增长
 
 ## 模块覆盖范围
 
