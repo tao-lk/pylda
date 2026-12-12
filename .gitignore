@@ -20,3 +20,7 @@ dist/
 # 本地构建输出
 /dist_check/
 
+# paper 下两份的页面声明允许个人使用但限制再分发，不入公开仓库
+/paper/pdf/Roder2015_TopicCoherence.pdf
+/paper/pdf/Baumeister2001_NegativityBias.pdf
+
