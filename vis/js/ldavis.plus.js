@@ -13,8 +13,8 @@
     zh: {
       title: '主题气泡图',
       subtitle: '圆面积表示主题在语料中的占比，位置由主题间 Jensen-Shannon 距离降维得到',
-      caption: '注：左侧为主题地图，点击气泡查看该主题的高频词；右侧词表随 λ 变化，λ=1 只看词频，λ=0 只看独特性',
-      legendSize: '面积 ∝ 主题占比',
+      caption: '注：左侧为主题地图，点击气泡查看该主题的词；右侧词表随 λ 变化，λ=1 只看主题内概率，λ=0 只看独特性',
+      legendSize: '面积 ∝ 主题占比，极小主题按最小半径显示',
       legendColor: '颜色区分主题',
       legendHint: '滚轮缩放，拖空白平移，拖气泡移动单点，Shift 拖动或点框选拉框放大',
       legendHintPlot: '滚轮缩放，拖空白平移，Shift 拖动或点框选拉框放大',
@@ -23,13 +23,13 @@
       netTopic: '主题 ',
       box: '框选',
       boxTip: '在图上拖出矩形，松开后整块按同一比例放大并居中，气泡与文字一起放大；一次放大后自动退出',
-      termsDefault: '全部主题的高频词',
+      termsDefault: '全部主题的词',
       termsAll: '全部主题的词',
-      metaAll: 'λ={lam}，按 λ 相关度跨主题取前 {r} 词，数值为{unit}',
-      termsTopic: '主题 {n} 的高频词',
+      metaAll: 'λ={lam}，按 λ 相关度跨主题取最多 {r} 词，数值为{unit}',
+      termsTopic: '主题 {n} 的词',
       font: '切换字号',
       lam: 'λ 相关性',
-      lamNote: '左端偏独特性词，右端偏高频词；拖动后右栏词表与气泡下方短标签同步重排',
+      lamNote: '左端偏独特性词，右端偏主题内概率高的词；拖动后右栏词表与气泡下方短标签同步重排',
       search: '搜索词',
       png: '导出 PNG',
       csv: '导出 CSV',
@@ -43,8 +43,9 @@
       empty: '没有匹配的词',
       none: '未选择主题',
       unitGlobal: '语料频次',
-      unitTopic: '该主题内占比',
-      metaLine: 'λ={lam}，每主题 {r} 词，数值为{unit}',
+      unitTopic: '本主题内概率',
+      metaTopic: 'λ={lam}，取本主题前 {r} 词，数值为{unit}',
+      metaDefault: 'λ=1，按主题内概率跨主题取最多 {r} 词，数值为{unit}',
       legendTitle: '主题 / 占比',
       styleLabel: '风格',
       themeLabel: '配色',
@@ -55,8 +56,8 @@
     en: {
       title: 'Topic Bubble Map',
       subtitle: 'Bubble area encodes topic prevalence; positions come from Jensen-Shannon distance reduction',
-      caption: 'Note: click a bubble to inspect its top terms. The term list follows lambda; lambda=1 ranks by frequency, lambda=0 by exclusivity',
-      legendSize: 'area ∝ prevalence',
+      caption: 'Note: click a bubble to inspect its terms. The term list follows lambda; lambda=1 ranks by probability within the topic, lambda=0 by exclusivity',
+      legendSize: 'area ∝ prevalence, tiny topics use a minimum radius',
       legendColor: 'colour = topic',
       legendHint: 'wheel to zoom, drag canvas to pan, drag a bubble to move it, Shift+drag to box zoom',
       legendHintPlot: 'wheel to zoom, drag canvas to pan, Shift+drag to box zoom',
@@ -65,13 +66,13 @@
       netTopic: 'Topic ',
       box: 'Box',
       boxTip: 'drag a rectangle to magnify that region by a single scale, bubbles and labels grow together; exits after one zoom',
-      termsDefault: 'Top terms across all topics',
+      termsDefault: 'Terms across all topics',
       termsAll: 'Terms across all topics',
-      metaAll: 'lambda={lam}, top {r} terms across topics by lambda relevance, value is {unit}',
-      termsTopic: 'Top terms of topic {n}',
+      metaAll: 'lambda={lam}, at most {r} terms across topics by lambda relevance, value is {unit}',
+      termsTopic: 'Terms of topic {n}',
       font: 'cycle text size',
       lam: 'lambda relevance',
-      lamNote: 'left favours exclusive terms, right favours frequent ones; the term list and bubble labels re-rank as you drag',
+      lamNote: 'left favours exclusive terms, right favours high within-topic probability; the term list and bubble labels re-rank as you drag',
       search: 'search terms',
       png: 'Export PNG',
       csv: 'Export CSV',
@@ -85,8 +86,9 @@
       empty: 'no matching term',
       none: 'no topic selected',
       unitGlobal: 'corpus count',
-      unitTopic: 'share within topic',
-      metaLine: 'lambda={lam}, {r} terms per topic, value is {unit}',
+      unitTopic: 'probability within topic',
+      metaTopic: 'lambda={lam}, top {r} terms of the selected topic, value is {unit}',
+      metaDefault: 'lambda=1, at most {r} terms across topics by within-topic probability, value is {unit}',
       legendTitle: 'topic / share',
       styleLabel: 'Style',
       themeLabel: 'Colour',
@@ -1346,19 +1348,28 @@
     }
   };
 
+  // 某个主题的词按给定 λ 排好序。右栏与悬停提示共用这一份，
+  // 否则悬停按载荷里的固定行序取词，拖动 λ 后两张嘴说的不是一套
+  Viewer.prototype.topicRows = function (idx, lam) {
+    var rows = (this.tinfo['Topic' + this.topics[idx]] || []).slice();
+    // logprob 已是 ln φ，与 loglift 同处对数空间，λ 加权才有意义
+    rows.forEach(function (r) {
+      r.relevance = lam * r.logprob + (1 - lam) * r.loglift;
+    });
+    rows.sort(function (a, b) { return b.relevance - a.relevance; });
+    return rows;
+  };
+
   Viewer.prototype.rowsFor = function () {
     var lam = this.lam;
     var rows;
     if (this.selected >= 0) {
-      rows = (this.tinfo['Topic' + this.topics[this.selected]] || []).slice();
-      rows.forEach(function (r) {
-        r.relevance = lam * r.logprob + (1 - lam) * r.loglift;
-      });
+      rows = this.topicRows(this.selected, lam);
     } else {
       // 未选主题时右栏也要跟着 λ 走，否则拖动滑杆只有气泡标签在变，看着像没生效
       rows = this.globalRows(lam);
+      rows.sort(function (a, b) { return b.relevance - a.relevance; });
     }
-    rows.sort(function (a, b) { return b.relevance - a.relevance; });
     if (this.searchText) {
       rows = rows.filter(function (r) {
         return String(r.term).toLowerCase().indexOf(this.searchText) >= 0;
@@ -1382,10 +1393,11 @@
     this.titleEl.textContent = this.selected >= 0
       ? t.termsTopic.replace('{n}', this.topics[this.selected]) + ' · ' + t.share + ' ' +
         this.shareOf(this.selected).toFixed(1) + '%'
-      : (this.lam < 0.995 ? t.termsAll : t.termsDefault);
+      : t.termsAll;
     if (this.metaEl) {
-      // 未选主题且 λ 拉离 1 时，排序口径不再是纯词频，口径行要跟着换，避免标题与实际不符
-      var line = (this.selected < 0 && this.lam < 0.995) ? t.metaAll : t.metaLine;
+      // 三个分支各说各的口径：选中主题、全局按相关度、全局按主题内概率
+      var line = this.selected >= 0 ? t.metaTopic
+               : (this.lam < 0.995 ? t.metaAll : t.metaDefault);
       this.metaEl.textContent = line.replace('{lam}', this.lam.toFixed(2))
                                      .replace('{r}', this.R)
                                      .replace('{unit}', this.selected >= 0 ? t.unitTopic : t.unitGlobal);
@@ -1396,12 +1408,14 @@
       return;
     }
     var isTopic = this.selected >= 0;
-    var maxVal = Math.max.apply(null, rows.map(function (r) {
-      return self.rowValue(r, isTopic);
-    })) || 1;
+    // 条形长度跟着排序键走，λ 怎么拖都不会出现上位短条压住下位长条；
+    // 右侧数字另表本主题内概率，两个通道各管一件事
+    var rels = rows.map(function (r) { return r.relevance; });
+    var hiRel = Math.max.apply(null, rels);
+    var loRel = Math.min.apply(null, rels);
+    var relSpan = (hiRel - loRel) || 1;
     this.rowsEl.innerHTML = rows.map(function (r) {
-      // 条形长度与右侧数字同源，避免出现"数字更大但条形更短"的矛盾
-      var pct = Math.max(2, self.rowValue(r, isTopic) / maxVal * 100);
+      var pct = Math.max(2, (r.relevance - loRel) / relSpan * 100);
       var hot = r.loglift >= 0;
       var label = self.valueLabel(r, isTopic);
       return '<div class="ldv-row" data-term="' + r.term + '" title="' + t.freq + ' ' +
@@ -1418,7 +1432,7 @@
     if (i < 0) { this.hideTip(); return; }
     var t = I18N[this.lang];
     var pct = this.shareOf(i).toFixed(1);
-    var top = (this.tinfo['Topic' + this.topics[i]] || []).slice(0, 5).map(function (r) {
+    var top = this.topicRows(i, this.lam).slice(0, 5).map(function (r) {
       return r.term;
     }).join('、');
     this.tip.innerHTML = '<b>' + t.termsTopic.replace('{n}', this.topics[i]) + '</b>' +
@@ -1495,10 +1509,10 @@
     this.draw();
   };
 
-  // 词条数值口径与侧栏一致：主题视图给该主题内的词频占比，全局视图给语料出现次数。
-  // 条形长度也按这个值归一化，保证条形与数字同源。
+  // 右侧数字：主题视图给该词在本主题内的概率，全局视图给语料出现次数。
+  // 条形长度不跟这个值走，改跟 relevance，两个通道各管一件事。
   Viewer.prototype.rowValue = function (r, isTopic) {
-    return (isTopic && r.total) ? (r.freq / r.total * 100) : r.freq;
+    return isTopic ? Math.exp(r.logprob) * 100 : r.freq;
   };
 
   Viewer.prototype.valueLabel = function (r, isTopic) {
@@ -1521,11 +1535,12 @@
     var isTopic = this.selected >= 0;
     // 右栏字号有个上限：再大就只剩两三个字加一条挤不下的短条，反而信息更少
     var k = Math.min(this.fontScale, 2.2);
-    var maxVal = 0;
+    var hiRel = -Infinity, loRel = Infinity;
     for (var n = 0; n < rows.length; n++) {
-      maxVal = Math.max(maxVal, this.rowValue(rows[n], isTopic));
+      hiRel = Math.max(hiRel, rows[n].relevance);
+      loRel = Math.min(loRel, rows[n].relevance);
     }
-    maxVal = maxVal || 1;
+    var relSpan = (hiRel - loRel) || 1;
 
     c.textAlign = 'left';
     c.textBaseline = 'middle';
@@ -1534,15 +1549,16 @@
     var head = this.selected >= 0
       ? t.termsTopic.replace('{n}', this.topics[this.selected]) + ' · ' + t.share + ' ' +
         this.shareOf(this.selected).toFixed(1) + '%'
-      : t.termsDefault;
+      : t.termsAll;
     c.fillText(this.ellipsize(c, head, w), x, y + 14 * k);
 
-    // 表头补口径：排序用的 λ、每主题词数、数字单位，否则同一张图换个 λ 就不可复现。
+    // 表头补口径：排序用的 λ、取词上限、数字单位，否则同一张图换个 λ 就不可复现。
     // 口径行按宽度折行，宁可占两行也不要截断成看不懂的半句
     var unit = isTopic ? t.unitTopic : t.unitGlobal;
-    var meta = t.metaLine.replace('{lam}', this.lam.toFixed(2))
-                         .replace('{r}', this.R)
-                         .replace('{unit}', unit);
+    var metaLine = isTopic ? t.metaTopic : (this.lam < 0.995 ? t.metaAll : t.metaDefault);
+    var meta = metaLine.replace('{lam}', this.lam.toFixed(2))
+                       .replace('{r}', this.R)
+                       .replace('{unit}', unit);
     var fsMeta = 11 * k;
     c.fillStyle = this.S.muted;
     c.font = this.fntPx('400', fsMeta);
@@ -1596,7 +1612,7 @@
       var tx = x + termW + 6;
       c.fillStyle = this.S.track;
       c.fillRect(tx, cy - trackH / 2, trackW, trackH);
-      var frac = Math.max(this.rowValue(r, isTopic) / maxVal, 0.02);
+      var frac = Math.max((r.relevance - loRel) / relSpan, 0.02);
       c.fillStyle = r.loglift >= 0 ? this.S.bar : this.S.muted;
       c.fillRect(tx, cy - trackH / 2, trackW * frac, trackH);
 
@@ -1747,28 +1763,38 @@
   };
 
   // 主题号在数据里从 1 起，数组下标从 0 起，这里统一换算，对不上给 -1
+  // 载荷里的主题号是 'Topic3' 这种字符串，也可能是 3 这种数字，两种都要认。
+  // 返回的是展示下标：this.topics 已按占比重排，下标不等于模型主题号
   Viewer.prototype.topicIndex = function (tid) {
-    var i = this.topics.indexOf(Number(tid));
+    var num = typeof tid === 'string' ? Number(tid.replace(/^Topic/, '')) : Number(tid);
+    var i = this.topics.indexOf(num);
     if (i >= 0) { return i; }
-    i = Number(tid) - 1;
+    i = num - 1;
     return (i >= 0 && i < this.topics.length) ? i : -1;
   };
 
   Viewer.prototype.csv_bubble = function () {
     var co = (this.views && this.views.coherence) || null;
     var per = co && co.perTopic ? co.perTopic : null;
-    var head = ['term', 'category', 'freq', 'total', 'logprob', 'loglift'];
+    // prob 由 logprob 还原，直接可读；logprob 与 loglift 保留对数原件供复算
+    var head = ['term', 'category', 'freq', 'total', 'prob', 'logprob', 'loglift'];
     // 在 prepare_views 里给了 coherence 就多一列，词表能同时看出这张图值不值得信
     if (per) { head.push('coherence_' + (co.measure || 'score')); }
     var rows = [head];
     var info = this.data.tinfo || {};
     var n = (info.Term || []).length;
+    // Default 行是全局视图的占位，不属于任何主题，混进来会让主题行与占位行同表异口径
+    var base = Math.min.apply(null, this.topics);
     for (var i = 0; i < n; i++) {
+      if (info.Category[i] === 'Default') { continue; }
       var row = [info.Term[i], info.Category[i], info.Freq[i], info.Total[i],
+                 Number(Math.exp(info.logprob[i]).toFixed(6)),
                  info.logprob[i], info.loglift[i]];
       if (per) {
+        // 一致性分数按模型主题号索引，主题号从 base 起，减掉才是数组下标
         var ti = this.topicIndex(info.Category[i]);
-        row.push(ti >= 0 && ti < per.length ? per[ti] : '');
+        var mid = ti >= 0 ? this.topics[ti] - base : -1;
+        row.push(mid >= 0 && mid < per.length ? per[mid] : '');
       }
       rows.push(row);
     }

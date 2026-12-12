@@ -755,9 +755,11 @@ def prepare_views(topic_term_dists, doc_topic_dists, vocab, term_frequency=None,
         flow = topic_flow(stage_models, stage_corpora=stage_corpora,
                           stage_shares=stage_shares, labels=stage_labels,
                           threshold=match_threshold)
-    # jensenshannon 返回的距离是 JS 散度开方，这里还原成散度再取补，相似度落回 0 到 1：
-    # 0 为两分布完全不重叠，1 为同一分布。按本图最大值归一化会让极差很小的多主题
-    # 全部挤到 0 附近，刻度随数据变，跨图不可比，所以不做相对化。
+    # jensenshannon 返回的距离是 JS 散度开方，这里还原成散度再取补：
+    # 0 为两分布同一，越大越不同；自然对数下散度上限是 ln2 约 0.693，
+    # 所以相似度下界是 1 减 ln2 约 0.307，到不了 0。
+    # 按本图最大值归一化会让极差很小的多主题全部挤到 0 附近，刻度随数据变，
+    # 跨图不可比，所以不做相对化。
     sim = np.clip(1.0 - dist ** 2, 0.0, 1.0)
     out = {
         "similarity": {

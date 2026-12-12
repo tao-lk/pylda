@@ -16,7 +16,7 @@ import numpy as np
 
 from pylda.models import LdaModel, CoherenceModel
 from pylda.test.utils import common_corpus, common_dictionary, common_texts
-from pylda.vis import prepare_views, topic_coherence_scores
+from pylda.vis import prepare, prepare_views, topic_coherence_scores
 from pylda.vis.gensim_models import _extract_data
 
 try:
@@ -88,6 +88,24 @@ class TestViewsPayload(unittest.TestCase):
         """c_w2v 依赖本包没有的 Word2Vec，入口处就该报不支持，而不是深层 import 崩。"""
         with self.assertRaises(ValueError):
             CoherenceModel(model=self.model, texts=common_texts, coherence='c_w2v')
+
+    def test_topic_info_logprob_is_log_probability(self):
+        """logprob 要存概率的对数，λ 加权才能与 loglift 同处对数空间。
+
+        存成概率本身时 λ=1 的排序不变，但 λ=0.5 的加权会被量级更大的
+        提升度项吞掉。这里用两条能区分两种存法的断言交叉验证。
+        """
+        raw = self.raw
+        data = prepare(raw['topic_term_dists'], raw['doc_topic_dists'],
+                       raw['doc_lengths'], raw['vocab'], raw['term_frequency'], R=10)
+        st = data.sorted_terms(topic=1, _lambda=0.5)
+        # 概率取对数后不会为正，存概率本身则会
+        self.assertTrue((st['logprob'] <= 0).all())
+        # relevance 就是两项按 λ 加权，实现改成别的量这里立刻对不上
+        rel = 0.5 * st['logprob'] + 0.5 * st['loglift']
+        np.testing.assert_allclose(st['relevance'].to_numpy(), rel.to_numpy(), atol=1e-9)
+        top = data.sorted_terms(topic=1, _lambda=1.0)
+        self.assertEqual(list(top['logprob']), sorted(top['logprob'], reverse=True))
 
 
 if __name__ == '__main__':

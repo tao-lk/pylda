@@ -594,9 +594,9 @@
     var th = (fl.threshold || 0).toFixed(2);
     // 柱下两行标签：片段名与篇数；页脚接在标签之后，先把两块高度算出来再定柱高
     var capText = L(v, '分阶段各训一个模型，按主题高频词余弦对齐，相似度≥' + th + '才连线；'
-                       + '柱内是占比，柱外是主题前两词；只有出边为消亡，只有入边为新生，虚线框标出',
+                       + '柱内是占比，柱外是主题前两词；无入边为新生，无出边为消亡，虚线框标出',
                       'Stages trained separately, topics aligned by cosine over top terms; '
-                      + 'links below ' + th + ' are deaths or births, dashed boxes mark them');
+                      + 'no incoming link is a birth, no outgoing link a death, dashed boxes mark both');
     var cap = capBox(v, capText, 66);
     var labH = 15 * v.fontScale + 16;
     // 右边界留出短标签的位置，最后一列的标签也挂右侧，五列口径一致
@@ -1247,11 +1247,13 @@
     var meta = (views && views.meta) || {};
     if (kind === 'sim') {
       return zh ? '格子数值是 1 减去两主题词分布的 JS 散度，对角线是同一主题，恒为 1。'
-                + 'JS 散度取 0 到 1，0 表示两个分布完全不重叠，1 表示完全一致，'
-                + '所以格子值越大两个主题越同义。散度对概率分布定义，只看方向不看配比的余弦不适合这里。'
+                + '载荷里存的距离是散度的平方根，图上先平方还原成散度。散度越小两个主题越像，'
+                + '自然对数下上限约 0.693，所以格子值不会低于约 0.307。'
+                + '散度对概率分布定义，只看方向不看配比的余弦不适合这里。'
                 : 'Cell value is 1 minus the Jensen-Shannon divergence of two topic-term distributions; '
-                + 'the diagonal is 1 by construction. JS divergence runs 0 to 1, so larger cells mean '
-                + 'closer wording on the whole probability vector, not just its direction.';
+                + 'the payload stores its square root, so the grid squares it back. With natural logs '
+                + 'the divergence tops out near 0.693, hence cells never fall below about 0.307. '
+                + 'Larger cells mean closer wording on the whole probability vector.';
     }
     if (kind === 'cluster') {
       return zh ? '平均连接层次聚类，横轴是归一化合并高度。并合点越靠右，说明两类主题'
@@ -1275,32 +1277,35 @@
       }
       var th = (((views && views.meta && views.meta.threshold) || 0)).toFixed(2);
       return zh ? '每段单独训练一个模型，主题号跨段没有意义，所以按主题高频词的余弦相似度重新对齐，'
-                + '相似度≥' + th + '才连线。只有出边的主题在下段消亡，只有入边的是新生，虚线框标出这两类；'
-                + '一个主题连出两条线是分裂，两条并进一条是合并。'
+                + '相似度≥' + th + '才连线。没有入边的主题是本段新生，没有出边的主题到此消亡，'
+                + '虚线框标出这两类；一个主题连出两条线是分裂，两条并进一条是合并。'
                 : 'Each stage is a separate model; topics are realigned by cosine similarity over their top terms. '
-                + 'Dashed boxes mark deaths and births.';
+                + 'No incoming link means a birth, no outgoing link a death; dashed boxes mark both.';
     }
     if (kind === 'network') {
       var nw = views && views.network;
       var nT = nw && nw.topics ? nw.topics.length : 0;
       var nG = nw && nw.global ? nw.global.nodes.length : 0;
-      return zh ? '共 ' + nT + ' 个主题子网，每网取该主题的高概率词；全局网络取频次与排他度混合靠前的 '
-                + nG + ' 词，跨主题的边加深，用来找桥接词。节点大小按语料频次，'
+      return zh ? '共 ' + nT + ' 个主题子网，每网取该主题的高概率词；全局网络取 ' + nG + ' 词，'
+                + '其中七成按频次与排他度的混合分，混合分是频次乘 0.4 加排他度乘 0.6，'
+                + '其余位置按纯频次补齐，跨主题的边加深，用来找桥接词。节点大小按语料频次，'
                 + '图注里的密度是实际边数除以可能边数，越低说明这个词网越松。'
                 + '边权先算文档级 NPMI，即实际同现比独立假设多多少取对数，再除以 -log p(a,b) 归一；'
                 + '全局网络再叠一层 PPMI-SVD 词向量余弦，按共现五成五、语义四成五融合，'
                 + '余弦低于门限的边直接略去。共现只说明一起出现，余弦才说明意思是否相近。'
-                : nT + ' topic subnets plus one global view. Node size follows corpus frequency; '
-                + 'density is edges over possible edges; global edge width blends NPMI with '
-                + 'PPMI-SVD cosine.';
+                : nT + ' topic subnets plus one global view. The global net keeps ' + nG + ' terms: '
+                + 'seventy percent by a frequency-exclusivity mix, the rest by pure frequency. '
+                + 'Node size follows corpus frequency; density is edges over possible edges; '
+                + 'global edge width blends NPMI with PPMI-SVD cosine.';
     }
     if (kind === 'cloud') {
       var terms = (views && views.cloud && views.cloud.terms) || 0;
-      return zh ? '每个主题一格，取主题内概率最高的 ' + terms + ' 个词。字号由概率经对数换算，'
+      return zh ? '每个主题一格，最多取主题内概率最高的 ' + terms + ' 个词；屏上还会按格子面积与排版'
+                + '再截一次，画布越小显示的词越少。字号由概率经对数换算，'
                 + '权重越大字越大、也越靠中心；形状在工具栏下拉框切换。'
                 + '导出时每个主题单独出一张图，不是拼在一起。'
-                : 'One cell per topic, top ' + terms + ' terms by probability. '
-                + 'Size follows weight; export writes one PNG per topic.';
+                : 'One cell per topic, up to ' + terms + ' terms by probability, further trimmed '
+                + 'to fit the cell area and layout. Size follows weight; export writes one PNG per topic.';
     }
     return '';
   };
