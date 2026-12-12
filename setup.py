@@ -74,11 +74,13 @@ setup(
         'pylda.topic_coherence',
         'pylda.umap',
         'pylda.vis',
+        'pylda.geo',
     ],
     package_dir={'pylda': '.'},
     package_data={
         'pylda': ['skills/pylda/*', 'vis/js/*.js', 'vis/js/*.css', '*.c', '*.pyx', 'corpora/*.c', 'corpora/*.pyx'],
         'pylda.test': ['test_data/*', 'test_data/DTM/*'],
+        'pylda.geo': ['*.md'],
     },
 
     url='https://github.com/tao-lk/pylda',
@@ -114,6 +116,23 @@ setup(
             'funcy>=1.5',
             'tqdm>=4.30',
             'threadpoolctl>=3.1',
+        ],
+        # 地理分析按功能拆三档，裸装 pylda 不拉任何一个
+        'geo': [
+            'pandas>=1.0.0',
+            'scikit-learn>=0.24.0',
+            'shapely>=1.8.0',
+            'matplotlib>=3.3.0',
+        ],
+        'geo3d': [
+            'plotly>=5.0.0',
+        ],
+        'geoall': [
+            'pandas>=1.0.0',
+            'scikit-learn>=0.24.0',
+            'shapely>=1.8.0',
+            'matplotlib>=3.3.0',
+            'plotly>=5.0.0',
         ],
     },
     classifiers=[

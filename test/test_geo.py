@@ -1,0 +1,301 @@
+# -*- coding: utf-8 -*-
+"""geo 子包的接口与数值性质测试。
+
+只覆盖新增模块：不触碰 models 与 vis 的既有断言。数值断言取
+可解析的守恒式与符号关系，避免把具体实现细节写死成回归基线。
+"""
+
+import json
+import os
+import tempfile
+import unittest
+
+import numpy as np
+
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+
+import pylda.geo as geo
+
+
+def _grid_points(nx=4, ny=4):
+    xs, ys = np.meshgrid(np.arange(nx), np.arange(ny))
+    return np.column_stack([xs.ravel(), ys.ravel()]).astype('float64')
+
+
+class TestUnits(unittest.TestCase):
+
+    def test_grid_and_assign(self):
+        units = geo.grid_units((0.0, 0.0, 1.0, 1.0), 0.5, prefix='t')
+        self.assertEqual(len(units), 4)
+        self.assertIn('unit_id', units.columns)
+
+        coords = np.array([[0.1, 0.1], [0.6, 0.6], [0.9, 0.9]])
+        out = geo.assign_units(coords, units)
+        self.assertEqual(len(out), 3)
+        self.assertTrue(out['matched'].all())
+        self.assertEqual(out['unit_id'].nunique(), 2)
+
+    def test_assign_keeps_unit_ids_from_frame(self):
+        units = geo.grid_units((0.0, 0.0, 1.0, 1.0), 0.5, prefix='k')
+        coords = np.array([[0.1, 0.1]])
+        out = geo.assign_units(coords, units)
+        self.assertIn(out['unit_id'].iloc[0], set(units['unit_id']))
+
+    def test_centroids_align_with_units(self):
+        units = geo.grid_units((0.0, 0.0, 1.0, 1.0), 0.5)
+        cen = geo.unit_centroids(units)
+        self.assertEqual(len(cen), len(units))
+        self.assertEqual(set(cen['unit_id']), set(units['unit_id']))
+        self.assertEqual(set(np.round(cen['x'].unique(), 6)), {0.25, 0.75})
+
+    def test_buffer_units(self):
+        coords = np.array([[105.0, 30.0], [105.1, 30.1]])
+        buf = geo.buffer_units(coords, 500.0)
+        self.assertEqual(len(buf), 2)
+        self.assertIn('geometry', buf.columns)
+
+
+class TestAggregate(unittest.TestCase):
+
+    def setUp(self):
+        self.topic = np.array([[0.7, 0.3], [0.2, 0.8], [0.5, 0.5], [0.9, 0.1]])
+        self.unit = np.array(['a', 'a', 'b', None], dtype=object)
+        self.senti = np.array([0.5, -0.2, 0.1, 0.9])
+
+    def test_unit_table_columns_and_counts(self):
+        table = geo.unit_table(self.topic, self.unit, sentiment=self.senti)
+        self.assertEqual(table['n'].sum(), 3)
+        self.assertEqual(table.attrs['dropped'], 1)
+        for col in ('topic_0', 'topic_1', 'sentiment_mean',
+                    'sentiment_pos_share', 'sentiment_neg_share'):
+            self.assertIn(col, table.columns)
+
+    def test_zero_sample_units_stay_empty(self):
+        table = geo.unit_table(self.topic, self.unit, sentiment=self.senti,
+                               all_units=['a', 'b', 'c'])
+        self.assertEqual(len(table), 3)
+        self.assertTrue(np.isnan(table.loc['c', 'n']))
+        self.assertTrue(np.isnan(table.loc['c', 'topic_0']))
+
+    def test_time_grouping(self):
+        time = np.array(['T1', 'T2', 'T1', 'T1'])
+        table = geo.unit_table(self.topic, self.unit, time=time)
+        self.assertEqual(len(table), 3)
+        self.assertIn('time', table.index.names)
+
+
+class TestStats(unittest.TestCase):
+
+    def test_weights_knn_shape(self):
+        coords = _grid_points()
+        w = geo.weights_knn(coords, k=3, metric='euclidean')
+        self.assertEqual(w.shape, (16, 16))
+        self.assertTrue((np.asarray(w.sum(axis=1)).ravel() == 3).all())
+        self.assertTrue((w.diagonal() == 0).all())
+
+    def test_row_standardize(self):
+        coords = _grid_points()
+        w = geo.row_standardize(geo.weights_knn(coords, k=3, metric='euclidean'))
+        sums = np.asarray(w.sum(axis=1)).ravel()
+        self.assertTrue(np.allclose(sums, 1.0))
+
+    def test_morans_expected_value(self):
+        coords = _grid_points()
+        w = geo.weights_knn(coords, k=4, metric='euclidean')
+        values = coords[:, 0]
+        out = geo.morans_i(values, w)
+        self.assertAlmostEqual(out['EI'], -1.0 / 15.0, places=10)
+        self.assertGreater(out['I'], 0.3)
+        self.assertEqual(out['n'], 16)
+
+    def test_morans_permutation_p(self):
+        coords = _grid_points()
+        w = geo.weights_knn(coords, k=4, metric='euclidean')
+        out = geo.morans_i(coords[:, 0], w, permutations=99)
+        self.assertIn('p_sim', out)
+        self.assertGreaterEqual(out['p_sim'], 0.0)
+        self.assertLessEqual(out['p_sim'], 1.0)
+
+    def test_getis_flags_center(self):
+        coords = _grid_points(5, 5)
+        w = geo.weights_knn(coords, k=4, metric='euclidean')
+        values = np.ones(25, dtype='float64')
+        values[12] = 100.0
+        out = geo.getis_ord_gi(values, w)
+        # 高值点自身计入 Gi*，其局部统计量应取到全场最大值，
+        # 紧邻它的几个点共享同一批邻居，会并列，不要求唯一
+        self.assertTrue(np.isclose(out['gi'].max(), out['gi'][12]))
+        self.assertGreater(out['z'][12], out['z'][0])
+        self.assertEqual(out['gi'].shape, (25,))
+
+    def test_kde_peak_near_point(self):
+        coords = np.array([[0.0, 0.0], [0.0, 0.0], [0.0, 0.0]])
+        grid = geo.kde_grid(coords, cell_size=100.0, bandwidth_m=300.0)
+        peak = np.unravel_index(np.argmax(grid['density']), grid['density'].shape)
+        self.assertLess(abs(grid['x'][peak[0]]), 250.0)
+        self.assertLess(abs(grid['y'][peak[1]]), 250.0)
+        self.assertGreater(grid['density'].max(), 0.0)
+
+
+class TestCluster(unittest.TestCase):
+
+    def setUp(self):
+        rng = np.random.default_rng(3)
+        block = np.eye(3)
+        self.topic = np.vstack([
+            block[i] + rng.normal(0, 0.05, (20, 3)) for i in range(3)
+        ])
+        self.topic = np.clip(self.topic, 0, None)
+        self.topic = self.topic / self.topic.sum(axis=1, keepdims=True)
+        self.coords = np.vstack([
+            np.column_stack([np.full(20, 0.01 * i), np.zeros(20)]) for i in range(3)
+        ])
+
+    def test_cluster_topics(self):
+        out = geo.cluster_topics(self.topic, k=3)
+        self.assertEqual(len(out['labels']), 60)
+        self.assertEqual(out['centers'].shape, (3, 3))
+        self.assertEqual(len(set(out['labels'])), 3)
+
+    def test_cluster_topics_hierarchical(self):
+        out = geo.cluster_topics(self.topic, k=3, method='hierarchical')
+        self.assertEqual(len(out['labels']), 60)
+        self.assertEqual(max(set(out['labels'])), 2)
+
+    def test_cluster_spatiotemporal(self):
+        out = geo.cluster_spatiotemporal(self.coords, self.topic, eps=20000.0,
+                                         min_samples=3)
+        self.assertEqual(out['labels'].shape, (60,))
+        self.assertGreaterEqual(out['n_clusters'], 1)
+        self.assertGreaterEqual(out['noise_ratio'], 0.0)
+
+
+class TestTrend(unittest.TestCase):
+
+    def test_mann_kendall_increasing(self):
+        out = geo.mann_kendall([1.0, 1.2, 1.5, 1.9, 2.2, 2.6])
+        self.assertEqual(out['trend'], 'increasing')
+        self.assertLess(out['p'], 0.05)
+        self.assertGreater(out['tau'], 0.9)
+
+    def test_mann_kendall_no_trend(self):
+        out = geo.mann_kendall([1.0, 1.1, 0.9, 1.05, 0.95, 1.0])
+        self.assertEqual(out['trend'], 'no trend')
+
+    def test_emerging_hotspot_labels(self):
+        z = np.array([
+            [3.0, 2.6, -2.8, 0.2],
+            [3.2, 0.1, -0.2, 0.3],
+        ])
+        out = geo.emerging_hotspot(z)
+        self.assertEqual(out['labels'].tolist(),
+                         ['持续热点', '衰减热点', '衰减冷点', '不显著'])
+
+    def test_emerging_hotspot_all_mode(self):
+        z = np.array([
+            [3.0, 3.0],
+            [3.0, 0.0],
+            [3.0, 3.0],
+        ])
+        out = geo.emerging_hotspot(z, mode='all')
+        self.assertEqual(out['labels'].tolist(), ['持续热点', '不显著'])
+
+
+class TestViz(unittest.TestCase):
+
+    def setUp(self):
+        self.units = geo.grid_units((0.0, 0.0, 1.0, 1.0), 0.5, prefix='v')
+        self.topic = np.array([[0.7, 0.3], [0.2, 0.8], [0.5, 0.5], [0.9, 0.1]])
+        self.unit_ids = np.array(['v0_0', 'v0_1', 'v1_0', 'v1_1'], dtype=object)
+        self.table = geo.unit_table(self.topic, self.unit_ids,
+                                    sentiment=np.array([0.5, -0.2, 0.1, 0.6]))
+
+    def tearDown(self):
+        plt.close('all')
+
+    def test_choropleth(self):
+        fig, ax = geo.plot_choropleth(self.table, self.units, 'topic_0')
+        self.assertGreater(len(ax.patches), 0)
+        self.assertEqual(fig, ax.figure)
+
+    def test_choropleth_rejects_multiple_periods(self):
+        time = np.array(['T1', 'T1', 'T2', 'T2'])
+        table = geo.unit_table(self.topic, self.unit_ids, time=time)
+        with self.assertRaises(ValueError):
+            geo.plot_choropleth(table, self.units, 'topic_0')
+        fig, ax = geo.plot_choropleth(table, self.units, 'topic_0', time='T1')
+        self.assertGreater(len(ax.patches), 0)
+
+    def test_kde_plot(self):
+        coords = np.array([[0.2, 0.2], [0.2, 0.2], [0.8, 0.8]])
+        grid = geo.kde_grid(coords, cell_size=0.02, bandwidth_m=3000.0)
+        fig, ax = geo.plot_kde(grid)
+        self.assertEqual(fig, ax.figure)
+
+    def test_hotspot_plot(self):
+        table = self.table.copy()
+        table['z'] = [3.0, -2.5, 0.5, 1.8]
+        fig, ax = geo.plot_hotspot(table, self.units, z_col='z')
+        self.assertGreater(len(ax.patches), 0)
+
+    def test_panels(self):
+        fig, axes = geo.plot_panels({'A': self.table, 'B': self.table},
+                                    self.units, 'topic_0')
+        self.assertEqual(len(axes), 2)
+        self.assertIsNotNone(fig)
+
+    def test_series(self):
+        fig, ax = geo.plot_series({'a': [1, 2, 3], 'b': [3, 2, 1]})
+        self.assertEqual(len(ax.lines), 2)
+
+    def test_sankey_shapes(self):
+        flows = [('a', 'x', 3.0), ('a', 'y', 1.0), ('b', 'y', 2.0)]
+        fig, ax = geo.plot_sankey(flows)
+        self.assertGreaterEqual(len(ax.patches), 4)
+
+    def test_classify_hotspot(self):
+        labels, crit = geo.classify_hotspot(np.array([3.2, 2.2, 1.7, 0.0, -3.2]))
+        self.assertEqual(labels[0], '极显著热点')
+        self.assertEqual(labels[2], '边缘热点')
+        self.assertEqual(labels[3], '不显著')
+        self.assertEqual(labels[4], '极显著冷点')
+        self.assertGreater(crit['crit'], 0)
+
+
+class TestIO(unittest.TestCase):
+
+    def test_roundtrip_keeps_properties(self):
+        units = geo.grid_units((0.0, 0.0, 1.0, 1.0), 0.5, prefix='r')
+        topic = np.array([[0.7, 0.3], [0.2, 0.8], [0.5, 0.5], [0.9, 0.1]])
+        table = geo.unit_table(topic, np.array(['r0_0', 'r0_1', 'r1_0', 'r1_1'],
+                                               dtype=object))
+        payload = geo.to_geojson(table, units, value_cols=['topic_0', 'n'])
+
+        path = os.path.join(tempfile.mkdtemp(prefix='geo_io_'), 'units.geojson')
+        with open(path, 'w', encoding='utf-8') as fh:
+            json.dump(payload, fh, ensure_ascii=False)
+
+        back = geo.read_units(path, as_frame=True)
+        self.assertIn('topic_0', back.columns)
+        self.assertIn('geometry', back.columns)
+        self.assertEqual(len(back), 4)
+        self.assertTrue(np.allclose(np.sort(back['topic_0'].values),
+                                    np.sort(table['topic_0'].values)))
+
+
+class TestPackageSurface(unittest.TestCase):
+
+    def test_all_exports_resolve(self):
+        for name in geo.__all__:
+            self.assertTrue(callable(getattr(geo, name)), name)
+
+    def test_geo_not_imported_by_package(self):
+        import pylda
+        self.assertTrue(hasattr(pylda, '__version__'))
+        self.assertNotIn('pylda.geo', pylda.__dict__)
+
+
+if __name__ == '__main__':
+    unittest.main()
