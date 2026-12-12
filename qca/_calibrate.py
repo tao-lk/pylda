@@ -69,6 +69,7 @@ def calibrate(x, anchors=None, method='direct'):
         return result
 
     scaled = False
+    lo = hi = None
     if values.min() < 0.0 or values.max() > 1.0:
         lo, hi = float(values.min()), float(values.max())
         if hi > lo:
@@ -79,6 +80,17 @@ def calibrate(x, anchors=None, method='direct'):
         if anchors is None:
             warnings.warn('原始值越出 0 到 1，已先做 min-max 缩放，锚点改为在缩放后的尺度上取分位数',
                           RuntimeWarning, stacklevel=2)
+
+    anchors_original = None
+    if anchors is not None:
+        anchors_original = tuple(float(a) for a in anchors)
+        # 原始值和锚点同尺度时，锚点必须跟着一起缩放。只缩放数值而不动锚点，
+        # 会让 logit 截断到同一点，上段与下段的斜率分母同时为零。
+        if scaled and (max(anchors_original) > 1.0 or min(anchors_original) < 0.0):
+            if hi > lo:
+                anchors = tuple((a - lo) / (hi - lo) for a in anchors_original)
+            else:
+                anchors = (0.5, 0.5, 0.5)
 
     if anchors is None:
         non, cross, full = np.percentile(values, [5, 50, 95])
@@ -104,8 +116,9 @@ def calibrate(x, anchors=None, method='direct'):
     result.attrs.update({
         'method': 'direct',
         'anchors': (non, cross, full),
+        'anchors_original': anchors_original,
         'scaled': scaled,
-        'scale_range': (float(values.min()), float(values.max())),
+        'scale_range': (lo, hi) if scaled else (float(values.min()), float(values.max())),
     })
     return result
 

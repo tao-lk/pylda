@@ -86,8 +86,10 @@ def truthtable(conditions, outcome, freq=1, incl=0.9, pri=None, complete=False, 
         mask = codes == code
         x = cond_values[mask]
         yy = y[mask]
-        # 组态隶属度取组内每个案例各条件的最小值，再对案例求一致性
-        group = x.min(axis=1)
+        # 组态隶属度按赋值方向取各条件的隶属度，条件为 0 时取补集，
+        # 再对案例取最小值，最后对案例求一致性
+        lit = np.where(x >= 0.5, x, 1.0 - x)
+        group = lit.min(axis=1)
         sum_group = float(group.sum())
         row_incl = float(np.minimum(group, yy).sum()) / sum_group if sum_group > 0 else 0.0
         row_pri = _pri(group, yy)

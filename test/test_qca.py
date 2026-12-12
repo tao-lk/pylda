@@ -124,3 +124,29 @@ def test_minimize_rejects_too_many_conditions():
     cond = pd.DataFrame(np.zeros((4, 11)), columns=['C%d' % i for i in range(11)])
     with pytest.raises(ValueError):
         qca.minimize(cond, np.zeros(4), max_conditions=10)
+
+
+def test_calibrate_scales_anchors_with_out_of_range_values():
+    # 1 到 7 的量表配同尺度锚点，锚点必须跟着 min-max 一起缩，
+    # 否则 logit 截断到同一点，上下两段的分母同时为零
+    x = pd.Series([1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0])
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore', RuntimeWarning)
+        out = qca.calibrate(x, anchors=(1.5, 4.0, 6.5))
+    assert out.attrs['scaled'] is True
+    assert out.attrs['anchors_original'] == (1.5, 4.0, 6.5)
+    values = out.to_numpy()
+    assert np.isfinite(values).all()
+    assert values.min() < 0.1 and values.max() > 0.9
+    assert np.all(np.diff(values) > 0)
+
+
+def test_truthtable_membership_respects_literal_direction():
+    # 组态 01 的隶属度是 min(1 减 A, B)。若直接拿原值取最小，分母会落到 0，
+    # 一致性被压成 0，正例会全判成负例
+    cond = pd.DataFrame({'A': [0.0], 'B': [1.0]})
+    y = np.array([1.0])
+    table = qca.truthtable(cond, y, freq=1, incl=0.9)
+    row = table[table['pattern'] == '01'].iloc[0]
+    assert row['incl'] == pytest.approx(1.0)
+    assert row['outcome'] == 1

@@ -25,7 +25,13 @@ def plot_mapping(table, matrix, dims, ax=None, cmap='YlGnBu', annotate=True):
         figsize = (max(4.2, 0.62 * len(dims) + 2.0), max(3.0, 0.32 * len(table) + 1.4))
         _, ax = plt.subplots(figsize=figsize)
 
-    im = ax.imshow(m, aspect='auto', cmap=cmap, vmin=0.0, vmax=max(1.0, float(m.max())))
+    # 软映射的最大值常远小于 1，固定 vmax 为 1 会把所有格子压成同一片浅色
+    vmax = 1.0 if float(m.max()) >= 0.999 else max(float(m.max()), 1e-9)
+    # 没有命中的格子留白，才看得出哪里是空的
+    masked = np.ma.masked_where(m <= 0, m)
+    palette = plt.get_cmap(cmap).copy()
+    palette.set_bad('white')
+    im = ax.imshow(masked, aspect='auto', cmap=palette, vmin=0.0, vmax=vmax)
     ax.set_xticks(range(len(dims)))
     ax.set_xticklabels(dims, rotation=30, ha='right', fontsize=9)
     ax.set_yticks(range(len(table)))
@@ -37,7 +43,15 @@ def plot_mapping(table, matrix, dims, ax=None, cmap='YlGnBu', annotate=True):
                 v = m[i, j]
                 if v > 0:
                     ax.text(j, i, '%.2f' % v if v < 1 else '1', ha='center', va='center',
-                            fontsize=7, color='white' if v > 0.6 * m.max() else '#333333')
+                            fontsize=7, color='white' if v > 0.6 * vmax else '#333333')
+
+    # 相邻非零格会连成一片，白色网格线把单元格边界分出来
+    ax.set_xticks(np.arange(-0.5, len(dims), 1.0), minor=True)
+    ax.set_yticks(np.arange(-0.5, len(table), 1.0), minor=True)
+    ax.grid(which='minor', color='white', linewidth=1.4)
+    ax.tick_params(which='minor', length=0)
+    cb = ax.figure.colorbar(im, ax=ax, fraction=0.035, pad=0.02)
+    cb.set_label('构念份额', labelpad=8)
     ax.set_xlabel('构念')
     ax.set_ylabel('主题')
     return ax
@@ -81,6 +95,13 @@ def plot_radar(scores, dims=None, labels=None, ax=None, cmap=None):
 
     ax.set_xticks(angles[:-1])
     ax.set_xticklabels(dims, fontsize=9)
-    ax.set_ylim(0, max(1e-9, float(np.nanmax(s))))
+    rmax = max(1e-9, float(np.nanmax(s))) * 1.08
+    ax.set_ylim(0, rmax)
+    # 只留三条参考圆，刻度数字挪到两轴之间，避免压住轴标签
+    ticks = [rmax / 3.0, rmax * 2.0 / 3.0, rmax]
+    ax.set_yticks(ticks)
+    ax.set_yticklabels(['%.2f' % t for t in ticks], fontsize=7, color='#8A8A8A')
+    ax.set_rlabel_position(90)
+    ax.grid(color='#D5D5D5', linewidth=0.7)
     ax.legend(fontsize=8, frameon=False, loc='upper right', bbox_to_anchor=(1.18, 1.10))
     return ax
