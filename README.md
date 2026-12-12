@@ -23,6 +23,7 @@
 - [安装](#安装)
 - [使用示例](#使用示例)
 - [可视化](#可视化)
+- [地理分析](#地理分析)
 - [模块覆盖范围](#模块覆盖范围)
 - [与上游实现的差异](#与上游实现的差异)
 - [性能优化与实测](#性能优化与实测)
@@ -57,6 +58,7 @@
 ├── _matutils.pyx            Cython扩展源码
 ├── _matutils_np1.c          按numpy 1.x预生成的C，供装不到numpy 2的解释器
 ├── vis/                     七页签查看器，前端源码在vis/js
+├── geo/                     地理聚合、空间统计与出图，全部延迟导入
 ├── umap/                    精简移植的umap-learn
 ├── skills/pylda/            随包分发的agent skill，import时同步到用户主目录
 ├── test/                    移植自gensim的测试
@@ -78,8 +80,13 @@ PyPI上的项目名为`pylda-topic`，导入名仍为`pylda`。`pylda`一名在P
 ```bash
 pip install pylda-topic
 pip install "pylda-topic[vis]"                             # 出图另需pandas、scikit-learn、numba等
+pip install "pylda-topic[geo]"                             # 地理分析，matplotlib静态图
+pip install "pylda-topic[geo3d]"                           # 地理分析的三维立方体，需要plotly
+pip install "pylda-topic[geoall]"                          # 上面两者合并
 uv add pylda-topic                                        # uv读取同一个index
 ```
+
+地理分析按功能拆档，裸装`pylda`不会拉任何一个新依赖；`pylda.geo`的顶层不导入重依赖，缺包时在调用处给出带extras名的提示。
 
 国内网络可更换索引，腾讯云在实测中速度最快，阿里云可作为备用：
 
@@ -446,7 +453,7 @@ print(flow["born"], flow["died"])
 - 字号按词在主题内的概率取对数后映射，公式为`minFs + (maxFs - minFs) * (1 - t) ** 1.25`。指数大于1用于拉开前几个词的差距，权重分布尾部较厚，线性映射会使最大词不够突出
 - 字号由格子边长决定，不乘界面档位：词云字号本身在编码权重，随档位放大会溢出格子。`fnt`内部会乘`fontScale`，调用前须先除回
 - 落位使用4像素占位网格，形状外的格子先标记占用，每放置一个词即标记其覆盖的格子，候选点自中心按半径步长`max(2.5, 词高 * 0.55)`向外扫描，角步长按周长计算，外圈自动加密。矩形两两比较在中文短词上已足够，词数增多时效率下降，网格可一次查询一片
-- 每个主题一格，格头标注主题号与占比，格子按`ceil(sqrt(K))`切分。格子较小时按面积限制词数，约每1600平方像素一个词、最少12个，字号下限同步抬高；否则60个词置于186像素见方的格子中，每个字仅八九像素，不可辨读
+- 每个主题一格，格头标注主题号与占比，格子按`ceil(sqrt(K))`切分。格子较小时按画布面积与最小字号共同限词，约每1600平方像素一个词、最少12个，字号下限同步抬高；实测按面积算出的上限常高于实际绘制数，碰撞占位与形状裁切会再压掉一批。否则60个词置于186像素见方的格子中，每个字仅八九像素，不可辨读
 
 ### 可视化自检
 
@@ -456,6 +463,65 @@ print(flow["born"], flow["died"])
 - `verify_vis.py`采集控制台错误、渲染耗时与交互结果，`check_views.py`逐个打开七个页签并截图
 - `check_caps.py`读回图注与绘图区坐标检查越界，`check_export_no_caption.py`检查六个页签导出图底部残留
 - `check_cloud_*`覆盖词云截图与分主题导出，`check_style*`与`check_lambda_rows.py`覆盖风格切换与λ拖动后的重排
+
+## 地理分析
+
+`pylda.geo`把文档级的主题分布落到空间单元，再做空间统计与出图。它只消费已有对象：主题分布来自`LdaModel`或`vis`的中间结果，坐标与情感由调用方提供。本包不做分词、不做情感推断，也不改`models`与`vis`的任何接口。
+
+### 最小流程
+
+```python
+import pylda.geo as geo
+
+units = geo.read_units('boundary.geojson', as_frame=True)
+hit = geo.assign_units(coords, units)          # coords为n行2列，经度在前
+table = geo.unit_table(topic_matrix,
+                       hit['unit_id'].values,
+                       sentiment=senti,        # 每条文档的情感得分
+                       time=labels,            # 可选的时期标签
+                       all_units=units['unit_id'].tolist())
+```
+
+`topic_matrix`可由`geo.topics_from_model(model, corpus)`或`geo.topics_from_prepared(prepared)`直接取得，两处都返回矩阵与主题编号，不必自己拆`get_document_topics`的生成器。
+
+`unit_table`的输出以`unit_id`为索引，主题列给均值，情感列给均值与正负占比，`n`为样本量。没有样本的单元保留空值而不是填0，因为后续的Moran与核密度会把0当成真实低值；剔除的无归属文档数量记在`attrs['dropped']`。
+
+### 公开函数
+
+| 组 | 函数 |
+| --- | --- |
+| 单元化 | `assign_units`、`grid_units`、`buffer_units`、`unit_centroids` |
+| 聚合 | `unit_table` |
+| 空间统计 | `weights_knn`、`weights_radius`、`row_standardize`、`morans_i`、`getis_ord_gi`、`kde_grid` |
+| 聚类 | `cluster_topics`、`cluster_spatiotemporal` |
+| 时序 | `mann_kendall`、`emerging_hotspot` |
+| 出图 | `plot_choropleth`、`plot_kde`、`plot_hotspot`、`plot_panels`、`plot_series`、`plot_sankey`、`plot_cube`、`classify_hotspot`、`use_chinese_font` |
+| 读写 | `read_units`、`to_geojson` |
+| 与现有对象对接 | `topics_from_model`、`topics_from_prepared` |
+
+### 数值口径
+
+- 全局Moran's I按`I = n / S0 * z'Wz / z'z`计算，期望值`-1 / (n-1)`，方差含`S1`、`S2`两项，可给解析p值与置换p值。权重未行标准化时按原矩阵算，需要时显式调用`row_standardize`
+- `getis_ord_gi`是Gi*，含当前单元自身，权重对角不足1时补到1。解析方差按Ord与Getis的形式，`permutations`大于0时另给经验p值
+- `kde_grid`的`cell_size`与输入坐标同单位，经纬度即度，内部按111320米每度换算；`bandwidth_m`始终按米。返回的`density`单位为点每平方公里
+- `emerging_hotspot`默认只比首末两期，`mode='all'`时要求全期显著才算持续热点，中途转出不显著即判为衰减
+- `cluster_spatiotemporal`把坐标保持米制，主题向量标准化后按`topic_scale`折成米，所以`eps`是可解释的距离而非标准差单位
+
+### 出图
+
+静态图一律走matplotlib，返回`fig`与`ax`，可注入已有Axes；不调`show`，也不改全局`rcParams`。行政区带飞地或湖泊时按外环正向、内环反向拼Path，不会整块填死。
+
+交互与三维走plotly的`choropleth`与`scatter_3d`，不碰mapbox底图，因此不需要token；巨大网格或需要旋转查看时用`plot_cube`，没有plotly则回退matplotlib的3D散点。
+
+中文字体不在导入时改全局设置，需要时显式调用`geo.use_chinese_font()`，它只把可用中文字体放到`sans-serif`首位并关掉负号字形替换。
+
+### 边界数据
+
+边界文件不随包分发。包内只负责读取与校验，数据由使用者自备，来源、精度与许可见`geo/DATA_SOURCES.md`。原因有三：中国行政边界的公开使用涉及审图合规，商业数据源多数禁止再分发，PyPI单文件上限也放不下全国县级数据。
+
+### 兼容
+
+`pylda.geo`是纯增量：不改`models`、`vis`、`corpora`的任何文件，`install_requires`一行未动，新依赖只进`geo`、`geo3d`、`geoall`三个extras。删掉整个`geo`目录即回到0.0.19的行为。
 
 ## 模块覆盖范围
 
