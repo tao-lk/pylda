@@ -12,6 +12,7 @@ description: LDA主题建模与主题可视化。做LDA建模、主题词表、�
 - 中英文语料跑LDA，要主题词表与文档主题分布
 - 要主题可视化：气泡图、相似度热力图、层次聚类、文档分布、主题演变、关键词共现、词云
 - 要看主题随时间的强弱变化，或主题集合的新生与消亡
+- 文本带经纬度，要按行政区或格网聚合主题与情感，做空间自相关、热点、核密度、时空聚类
 
 已有gensim代码把`import gensim`换成`import pylda`，类名、参数、返回结构都不变。
 
@@ -20,6 +21,8 @@ description: LDA主题建模与主题可视化。做LDA建模、主题词表、�
 ```bash
 pip install pylda-topic
 pip install "pylda-topic[vis]"     # 出图另需pandas、scikit-learn、numba
+pip install "pylda-topic[geo]"     # 地理分析，染色图与统计
+pip install "pylda-topic[geoall]"  # 再加三维立方体所需的plotly
 ```
 
 支持Python 3.8到3.12。各版本 wheel 的 numpy 依赖写在元数据里，装之前看 pip 的解析结果，不按 Python 版本号推断。
@@ -135,6 +138,33 @@ print(flow["born"], flow["died"])
 - 显式写`aligned`却没给分段模型，抛`ValueError`
 - 分阶段训练本身有漂移，K、阈值、种子都会改变生灭结论；换几个种子复核，只报稳定出现的生灭
 - 演变匹配用的是主题前60个高频词的余弦，不是全词表
+
+## 地理分析
+
+文本自带经纬度与情感得分时，用`pylda.geo`把文档级结果落到空间单元再统计。它不推断情感、不做地理编码，坐标与情感都要调用方给。
+
+```python
+import pylda.geo as geo
+
+units = geo.read_units('boundary.geojson', as_frame=True)
+hit = geo.assign_units(coords, units)          # coords为n行2列，经度在前
+topic = geo.topics_from_model(model, corpus)[0]
+table = geo.unit_table(topic, hit['unit_id'].values,
+                       sentiment=senti, all_units=units['unit_id'].tolist())
+
+w = geo.weights_knn(geo.unit_centroids(units)[['x', 'y']].values, k=6)
+print(geo.morans_i(table['topic_0'].values, w, permutations=999))
+fig, ax = geo.plot_choropleth(table, units, 'topic_0')
+```
+
+- 空间统计的对象是单元，不是原始点位。先`unit_centroids`取代表点再建权重，拿文档坐标直接建权重会和单元表行数对不上
+- `unit_table`里没有样本的单元是空值不是`0`，Moran与核密度会把`0`当真实低值。送进统计前自行决定是剔除还是插补
+- `morans_i`的`I`与`getis_ord_gi`的`z`口径不同：前者是全局一个数，后者是每单元一个数。热点图用后者，别拿`I`画分级
+- `getis_ord_gi`是Gi*，含自身；权重对角会被补到`1`。`k`不要接近样本量，否则局部统计量退化成全局平均
+- `kde_grid`的`cell_size`与坐标同单位，经纬度就给度；`bandwidth_m`始终按米
+- `plot_choropleth`遇到表里有多期会直接报错，用`time`指定一期；多期对比改用`plot_panels`，色标跨面板统一
+- 出图中文字体要显式`geo.use_chinese_font()`，包不在导入时改全局字体
+- 边界文件不随包分发。中国行政边界对外发布涉及审图合规，用标准地图服务的基础底图并标注审图号；来源与许可见包内`geo/DATA_SOURCES.md`
 
 ## 坑
 

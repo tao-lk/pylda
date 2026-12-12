@@ -296,6 +296,13 @@ class TestPackageSurface(unittest.TestCase):
         self.assertTrue(hasattr(pylda, '__version__'))
         self.assertNotIn('pylda.geo', pylda.__dict__)
 
+    def test_missing_dependency_names_the_extra(self):
+        from pylda.geo import _deps
+
+        with self.assertRaises(ImportError) as ctx:
+            _deps.require('definitely_absent_module_xyz', extra='geo3d')
+        self.assertIn('pylda-topic[geo3d]', str(ctx.exception))
+
 
 if __name__ == '__main__':
     unittest.main()
