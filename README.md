@@ -491,13 +491,16 @@ table = geo.unit_table(topic_matrix,
 | 组 | 函数 |
 | --- | --- |
 | 单元化 | `assign_units`、`grid_units`、`buffer_units`、`unit_centroids` |
-| 聚合 | `unit_table` |
+| 聚合 | `unit_table`、`topic_shares` |
+| 主题编号对齐 | `topic_vectors`、`align_topics`、`match_topics`、`similarity` |
 | 空间统计 | `weights_knn`、`weights_radius`、`row_standardize`、`morans_i`、`getis_ord_gi`、`kde_grid` |
 | 聚类 | `cluster_topics`、`cluster_spatiotemporal` |
 | 时序 | `mann_kendall`、`emerging_hotspot` |
-| 出图 | `plot_choropleth`、`plot_kde`、`plot_hotspot`、`plot_panels`、`plot_series`、`plot_sankey`、`plot_cube`、`classify_hotspot`、`use_chinese_font` |
-| 读写 | `read_units`、`to_geojson` |
+| 出图 | `plot_choropleth`、`plot_labels`、`plot_matrix`、`plot_stack`、`plot_kde`、`plot_hotspot`、`plot_panels`、`plot_series`、`plot_sankey`、`plot_cube`、`classify_hotspot`、`use_chinese_font` |
+| 读写 | `read_units`、`fetch_units`、`cache_dir`、`unit_digest`、`to_geojson` |
 | 与现有对象对接 | `topics_from_model`、`topics_from_prepared` |
+
+`unit_table`给组内均值，主题列加起来不一定是一，适合空间统计；`topic_shares`给份额，每行归一到一，还接`mapping`把跨期主题列重排到同一套编号，适合堆叠带与构成对比。
 
 ### 数值口径
 
