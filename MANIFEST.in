@@ -1,0 +1,18 @@
+include README.md LICENSE
+include _matutils.c
+include _matutils_np1.c
+include corpora/_mmreader.c
+include corpora/_mmreader_np1.c
+
+recursive-include test/test_data *
+recursive-include geo *.md
+recursive-include skills *
+recursive-include examples *.ipynb *.md
+
+# 文献 PDF 与示例图不入包：前者有版权约束，后者可由 notebook 重新生成
+prune paper
+prune examples/figs
+prune build
+prune dist
+prune dist_prev
+prune dist_check

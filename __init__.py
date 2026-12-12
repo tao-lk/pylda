@@ -17,7 +17,7 @@ The exceptions to that rule, and the modules left behind, are listed in README.m
 
 """
 
-__version__ = '0.1.0'
+__version__ = '0.2.0'
 
 import logging
 
@@ -37,3 +37,4 @@ try:
     _install_skill(__version__)
 except Exception:  # noqa: BLE001
     pass
+
