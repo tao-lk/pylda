@@ -631,19 +631,59 @@
 
     // 先画带子再画柱子，柱子的实色压住带子的毛边
     var links = fl.links || [];
-    for (var e = 0; e < links.length; e++) {
-      var lk = links[e];
-      var A = cols[lk[0]] && cols[lk[0]][lk[1]];
-      var B = cols[lk[0] + 1] && cols[lk[0] + 1][lk[2]];
-      if (!A || !B) { continue; }
-      // 宽度只受源柱剩余高度约束：带宽合计等于源占比，柱子必须被流带占满。
-      // 目标柱装不下时让带子挤在柱底，宁可末端重叠也不让源柱留空
-      var w = Math.min(lk[3] * b.h, A.h - A.outUse);
-      if (w <= 0.3) { continue; }
+    // 两端各自排序再切高度：源侧按目标节点的纵坐标排，目标侧按源节点的
+    // 纵坐标排。按边的原始顺序切会让去上方目标的带子占到源柱下沿，
+    // 与去下方的带子交叉，同源分流看起来互相压住
+    var cy = function (col, idx) {
+      var nd = cols[col] && cols[col][idx];
+      return nd ? nd.y + nd.h / 2 : 0;
+    };
+    var strand = [];
+    for (var e0 = 0; e0 < links.length; e0++) {
+      var lk0 = links[e0];
+      var A0 = cols[lk0[0]] && cols[lk0[0]][lk0[1]];
+      var B0 = cols[lk0[0] + 1] && cols[lk0[0] + 1][lk0[2]];
+      if (!A0 || !B0) { continue; }
+      strand.push({ e: e0, lk: lk0, A: A0, B: B0, ya: 0, yb: 0, w: 0 });
+    }
+    strand.sort(function (p, q) {
+      if (p.lk[0] !== q.lk[0]) { return p.lk[0] - q.lk[0]; }
+      if (p.lk[1] !== q.lk[1]) { return p.lk[1] - q.lk[1]; }
+      var d = cy(p.lk[0] + 1, p.lk[2]) - cy(q.lk[0] + 1, q.lk[2]);
+      return d || p.e - q.e;
+    });
+    // 宽度只受源柱剩余高度约束：带宽合计等于源占比，柱子必须被流带占满。
+    // 目标柱装不下时让带子挤在柱底，宁可末端重叠也不让源柱留空
+    var drawn = [];
+    for (var s1 = 0; s1 < strand.length; s1++) {
+      var it = strand[s1];
+      var w1 = Math.min(it.lk[3] * b.h, it.A.h - it.A.outUse);
+      if (w1 <= 0.3) { continue; }
+      it.w = w1;
+      it.ya = it.A.y + it.A.outUse;
+      it.A.outUse += w1;
+      drawn.push(it);
+    }
+    drawn.sort(function (p, q) {
+      if (p.lk[0] !== q.lk[0]) { return p.lk[0] - q.lk[0]; }
+      if (p.lk[2] !== q.lk[2]) { return p.lk[2] - q.lk[2]; }
+      var d = cy(p.lk[0], p.lk[1]) - cy(q.lk[0], q.lk[1]);
+      return d || p.e - q.e;
+    });
+    for (var s2 = 0; s2 < drawn.length; s2++) {
+      var it2 = drawn[s2];
+      var capB = Math.max(it2.B.h - 1, 0);
+      it2.yb = it2.B.y + Math.min(it2.B.inUse, capB);
+      it2.B.inUse += it2.w;
+    }
+    for (var e = 0; e < drawn.length; e++) {
+      var st = drawn[e];
+      var A = st.A;
+      var lk = st.lk;
       var x0 = xi(lk[0]) + colW, x1 = xi(lk[0] + 1);
-      var ya = A.y + A.outUse;
-      var yb = B.y + Math.min(B.inUse, Math.max(B.h - 1, 0));
-      A.outUse += w; B.inUse += w;
+      var ya = st.ya;
+      var yb = st.yb;
+      var w = st.w;
       var mx = (x0 + x1) / 2;
       ctx.beginPath();
       ctx.moveTo(x0, ya);
