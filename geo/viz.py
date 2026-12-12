@@ -298,13 +298,29 @@ def plot_outline(units, ax=None, facecolor='#f1f2f4', edgecolor='#9aa3ad',
     return fig, ax
 
 
+def _annotate_mode(flag):
+    """把 annotate 的几种写法统一成 value / name / both / none。
+
+    布尔是旧接口，True 等价 value，保持默认行为不变；字符串是增量，
+    区名与数值两行压在同一格里时用 both。
+    """
+    if flag is True:
+        return 'value'
+    if not flag:
+        return 'none'
+    text = str(flag).lower()
+    if text in ('value', 'name', 'both', 'none'):
+        return text
+    raise ValueError('annotate 只接受 True、False、value、name、both')
+
+
 def plot_choropleth(table, units, value_col, ax=None, cmap='viridis',
                     vmin=None, vmax=None, edgecolor='white', linewidth=0.4,
                     missing_color='#ececec', title=None, colorbar=True,
                     id_field=None, time=None, aspect='equal', figsize=None,
                     label=None, theme=None, annotate=False,
                     annotate_fmt='{:.2f}', annotate_fontsize=8,
-                    annotate_min_area=0.0, outline=None,
+                    annotate_min_area=0.0, annotate_stroke=False, outline=None,
                     outline_color='#8c96a0', outline_width=1.0, alpha=1.0):
     """单元填色图，用于单期主题占比、情感均值或热点分级。
 
@@ -351,14 +367,29 @@ def plot_choropleth(table, units, value_col, ax=None, cmap='viridis',
             ax.add_patch(patches.PathPatch(path, facecolor=face,
                                            edgecolor=edgecolor,
                                            linewidth=linewidth, alpha=alpha))
-        # 数值压在色块上，字色跟面走，深色块用白字，浅色块用黑字
-        if annotate and value is not None and np.isfinite(value):
-            if geom.area >= annotate_min_area:
+        # 文字压在色块上，字色跟面走，深色块用白字，浅色块用黑字
+        mode = _annotate_mode(annotate)
+        if mode != 'none' and geom.area >= annotate_min_area:
+            parts = []
+            if mode in ('value', 'both') and value is not None and np.isfinite(value):
+                parts.append(annotate_fmt.format(value))
+            if mode in ('name', 'both'):
+                parts.append(str(row['unit_id']))
+            if parts:
                 point = geom.centroid
-                ax.text(point.x, point.y, annotate_fmt.format(value),
+                ink = text_ink(face)
+                extra = {}
+                if annotate_stroke:
+                    # 描边只能配深色字，白字加白边会糊成一团；
+                    # 白描边同时把黑字从色块里拎出来，深红块上也读得清
+                    peff = require('matplotlib.patheffects', extra='geo')
+                    ink = '#1a1a1a'
+                    extra['path_effects'] = [
+                        peff.withStroke(linewidth=2.4, foreground='white')]
+                ax.text(point.x, point.y, '\n'.join(parts),
                         ha='center', va='center',
                         fontsize=annotate_fontsize * th['font_scale'],
-                        color=text_ink(face), zorder=6)
+                        color=ink, zorder=6, **extra)
 
     # 底图只描边，叠在单元之上，格网越出行政区时能看出边界在哪
     bounds = _unit_bounds(uframe)
@@ -563,6 +594,224 @@ def plot_hotspot(table, units, z_col='z', ax=None, alpha=0.05,
         else:
             ax.legend(handles=handles, loc='lower left', frameon=False,
                       fontsize=8, ncol=2)
+    return fig, ax
+
+
+def plot_labels(units, ax=None, id_field=None, fontsize=8, color='#1a1a1a',
+                theme=None, stroke=True, fmt=None, values=None):
+    """在单元代表点上写名字，可选带数值。
+
+    填色会盖住底图上的地名，文字必须单独叠一层；白描边让名字压在
+    深色块上也读得清。底图与格网同时出现时用这个，不必在调用方
+    再写一遍逐行 text。
+    """
+    plt = _plt()
+
+    uframe = _unit_frame(units, id_field)
+    if ax is None:
+        fig, ax = plt.subplots()
+    else:
+        fig = ax.figure
+    th = get_theme(theme)
+    if theme is not None:
+        th = _apply_theme(fig, ax, theme)
+
+    vmap = {}
+    if values is not None:
+        if hasattr(values, 'items'):
+            vmap = dict(values)
+        else:
+            vmap = dict(zip(uframe['unit_id'], values))
+
+    for _, row in uframe.iterrows():
+        geom = row['geometry']
+        if geom is None:
+            continue
+        point = geom.representative_point()
+        parts = []
+        if fmt is not None:
+            v = vmap.get(row['unit_id'])
+            if v is not None and np.isfinite(v):
+                parts.append(fmt.format(v))
+        parts.append(str(row['unit_id']))
+        extra = {}
+        if stroke:
+            peff = require('matplotlib.patheffects', extra='geo')
+            extra['path_effects'] = [
+                peff.withStroke(linewidth=2.4, foreground='white')]
+        ax.text(point.x, point.y, '\n'.join(parts), ha='center', va='center',
+                fontsize=fontsize * th['font_scale'], color=color, zorder=7,
+                **extra)
+    return fig, ax
+
+
+def plot_matrix(values, row_labels=None, col_labels=None, ax=None,
+                cmap='YlGnBu', vmin=None, vmax=None, annotate=True,
+                annotate_fmt='{:.2f}', annotate_fontsize=9, title=None,
+                cbar_label=None, colorbar=True, theme=None, figsize=None,
+                linewidth=1.4, gridcolor='white', aspect='auto'):
+    """矩阵热力图，行是单元或分组，列是主题、议题或年份。
+
+    与填色图共用一套标注口径：数值压格，字色按底色反色。行列标签
+    与色标文案一起收进来，区县乘议题、校区乘年份这类表不用每次
+    手写一遍 imshow 加双重循环。
+    """
+    plt = _plt()
+    colors_m = _colors()
+
+    vals = np.asarray(values, dtype='float64')
+    if vals.ndim != 2:
+        raise ValueError('values 需要二维')
+    ny, nx = vals.shape
+    finite = vals[np.isfinite(vals)]
+    if finite.size == 0:
+        raise ValueError('没有可画的数值')
+    lo = float(finite.min()) if vmin is None else float(vmin)
+    hi = float(finite.max()) if vmax is None else float(vmax)
+    if hi <= lo:
+        hi = lo + 1e-9
+    norm = colors_m.Normalize(vmin=lo, vmax=hi)
+    cmap_obj = plt.get_cmap(cmap)
+
+    if ax is None:
+        fig, ax = plt.subplots(figsize=figsize)
+    else:
+        fig = ax.figure
+    th = get_theme(theme)
+    if theme is not None:
+        th = _apply_theme(fig, ax, theme)
+
+    # pcolormesh 能直接给格子描边，比 imshow 再画白线省事
+    mesh = ax.pcolormesh(np.arange(nx + 1), np.arange(ny + 1),
+                         np.ma.masked_invalid(vals), cmap=cmap,
+                         vmin=lo, vmax=hi, edgecolors=gridcolor,
+                         linewidth=linewidth)
+    mesh.set_clim(lo, hi)
+    ax.set_xlim(0, nx)
+    ax.set_ylim(ny, 0)
+
+    if col_labels is not None:
+        ax.set_xticks(np.arange(nx) + 0.5)
+        ax.set_xticklabels([str(c) for c in col_labels])
+    else:
+        ax.set_xticks([])
+    if row_labels is not None:
+        ax.set_yticks(np.arange(ny) + 0.5)
+        ax.set_yticklabels([str(r) for r in row_labels])
+    else:
+        ax.set_yticks([])
+    ax.tick_params(length=0, colors=th['ink'], labelsize=9 * th['font_scale'])
+    ax.set_aspect(aspect)
+    for side in ('top', 'right', 'left', 'bottom'):
+        ax.spines[side].set_visible(False)
+
+    if annotate:
+        for i in range(ny):
+            for j in range(nx):
+                v = vals[i, j]
+                if not np.isfinite(v):
+                    continue
+                ax.text(j + 0.5, i + 0.5, annotate_fmt.format(v),
+                        ha='center', va='center',
+                        fontsize=annotate_fontsize * th['font_scale'],
+                        color=text_ink(cmap_obj(norm(v))))
+
+    if colorbar:
+        cb = fig.colorbar(mesh, ax=ax, shrink=0.8)
+        cb.ax.tick_params(colors=th['ink'], labelsize=8 * th['font_scale'])
+        if cbar_label:
+            # 窄图的竖排 label 会被 tight bbox 裁掉半截，改成横排压在色标顶端
+            cb.ax.set_title(cbar_label, color=th['ink'], fontsize=8 * th['font_scale'],
+                            pad=6)
+    if title:
+        ax.set_title(title, color=th['ink'], fontsize=11 * th['font_scale'])
+    return fig, ax
+
+
+def plot_stack(shares, ax=None, colors=None, cmap='tab10', x=None,
+               xticklabels=None, annotate=True, annotate_min=0.10,
+               annotate_fmt='{:.0f}%', annotate_fontsize=8, title=None,
+               ylabel='份额', theme=None, legend_outside=True,
+               figsize=None, alpha=0.92):
+    """百分百堆叠带，行是横轴位置，列是构成类别。
+
+    份额此消彼长不是流量，所以用堆叠带不用桑基：桑基要求两端守恒，
+    拿它画份额变化会长出大量交叉带，读起来像个体在类别间迁移。
+    每行先归一到一，段内标百分比，首末两期文字向内对齐。
+    """
+    plt = _plt()
+
+    if hasattr(shares, 'columns'):
+        names = [str(c) for c in shares.columns]
+        vals = np.asarray(shares, dtype='float64')
+    else:
+        vals = np.asarray(shares, dtype='float64')
+        if vals.ndim != 2:
+            raise ValueError('shares 需要二维')
+        names = ['s%d' % i for i in range(vals.shape[1])]
+
+    totals = vals.sum(axis=1, keepdims=True)
+    vals = vals / np.where(totals > 0, totals, 1.0)
+
+    if x is None:
+        x = np.arange(vals.shape[0])
+    x = np.asarray(x, dtype='float64')
+
+    if ax is None:
+        fig, ax = plt.subplots(figsize=figsize)
+    else:
+        fig = ax.figure
+    th = get_theme(theme)
+    if theme is not None:
+        th = _apply_theme(fig, ax, theme)
+
+    if colors is None:
+        cmap_obj = plt.get_cmap(cmap)
+        colors = [cmap_obj(i % cmap_obj.N) for i in range(vals.shape[1])]
+
+    ax.stackplot(x, [vals[:, j] for j in range(vals.shape[1])],
+                 labels=names, colors=colors, alpha=alpha)
+
+    if annotate:
+        cum = np.cumsum(vals, axis=1)
+        last = vals.shape[0] - 1
+        # 首末文字要落在色带内，贴边会让白字压到白底上看不见
+        pad = 0.03 * (x[-1] - x[0]) if x.size > 1 else 0.0
+        for j in range(vals.shape[1]):
+            for i in range(vals.shape[0]):
+                v = vals[i, j]
+                if v < annotate_min:
+                    continue
+                bottom = cum[i, j - 1] if j else 0.0
+                ha = 'left' if i == 0 else 'right' if i == last else 'center'
+                xx = x[i] + pad if i == 0 else x[i] - pad if i == last else x[i]
+                ax.text(xx, bottom + v / 2.0, annotate_fmt.format(v * 100.0),
+                        ha=ha, va='center',
+                        fontsize=annotate_fontsize * th['font_scale'],
+                        color='white', fontweight='600', zorder=5)
+
+    ax.set_ylim(0.0, 1.0)
+    ax.set_yticks([0.0, 0.25, 0.5, 0.75, 1.0])
+    ax.set_yticklabels(['0', '25%', '50%', '75%', '100%'])
+    if xticklabels is not None:
+        ax.set_xticks(list(x))
+        ax.set_xticklabels([str(t) for t in xticklabels])
+    ax.tick_params(length=0, colors=th['ink'])
+    if ylabel:
+        ax.set_ylabel(ylabel, color=th['ink'], fontsize=9 * th['font_scale'])
+    for side in ('top', 'right', 'left', 'bottom'):
+        ax.spines[side].set_visible(False)
+    # 首末两期留边，文字才有地方落脚
+    if x.size > 1:
+        ax.set_xlim(x[0] - 0.22, x[-1] + 0.22)
+
+    if legend_outside:
+        ax.legend(loc='upper left', bbox_to_anchor=(1.01, 1.0), frameon=False,
+                  fontsize=8, ncol=1, borderaxespad=0.0)
+    else:
+        ax.legend(frameon=False, fontsize=8)
+    if title:
+        ax.set_title(title, color=th['ink'], fontsize=11 * th['font_scale'])
     return fig, ax
 
 

@@ -16,6 +16,12 @@ _EXPORTS = {
     'unit_centroids': 'units',
     # 聚合
     'unit_table': 'aggregate',
+    'topic_shares': 'aggregate',
+    # 主题编号对齐
+    'topic_vectors': 'topics',
+    'align_topics': 'topics',
+    'match_topics': 'topics',
+    'similarity': 'topics',
     # 空间统计
     'weights_knn': 'stats',
     'weights_radius': 'stats',
@@ -32,11 +38,14 @@ _EXPORTS = {
     # 出图
     'plot_choropleth': 'viz',
     'plot_outline': 'viz',
+    'plot_labels': 'viz',
     'plot_kde': 'viz',
     'plot_hotspot': 'viz',
     'classify_hotspot': 'viz',
     'plot_panels': 'viz',
     'plot_series': 'viz',
+    'plot_matrix': 'viz',
+    'plot_stack': 'viz',
     'plot_sankey': 'viz',
     'plot_cube': 'viz',
     'use_chinese_font': 'viz',

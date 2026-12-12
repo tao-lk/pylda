@@ -96,3 +96,46 @@ def unit_table(doc_topic, unit_ids, sentiment=None, time=None, topic_names=None,
     out.attrs['dropped'] = dropped
     out.attrs['topics'] = names
     return out
+
+
+def topic_shares(doc_topic, keys=None, mapping=None, topic_names=None):
+    """按分组算主题份额，每行归一到一。
+
+    与 unit_table 的分工：unit_table 给组内均值，主题之间加起来不
+    一定是一，适合空间统计；份额表每行加起来是一，适合堆叠带与构成
+    对比。mapping 给了就先按它把主题列重排到基准编号，跨期跨区的
+    份额才能按同一列比较。
+    """
+    pandas = require('pandas')
+
+    arr, names = _as_matrix(doc_topic)
+    if topic_names is not None:
+        if len(topic_names) != arr.shape[1]:
+            raise ValueError('topic_names 数量与主题数不一致')
+        names = [str(n) for n in topic_names]
+
+    if mapping is not None:
+        order = [int(t) for t in mapping]
+        aligned = np.zeros((arr.shape[0], len(order)))
+        for j, tgt in enumerate(order):
+            aligned[:, tgt] = arr[:, j]
+        arr = aligned
+        if len(names) == len(order):
+            renamed = list(names)
+            for j, tgt in enumerate(order):
+                renamed[tgt] = names[j]
+            names = renamed
+
+    if keys is None:
+        frame = pandas.DataFrame([arr.mean(axis=0)], index=['all'],
+                                 columns=names)
+    else:
+        labels = np.asarray(keys, dtype=object)
+        if labels.shape[0] != arr.shape[0]:
+            raise ValueError('keys 与 doc_topic 行数不一致')
+        rows = {label: arr[labels == label].mean(axis=0)
+                for label in pandas.unique(labels)}
+        frame = pandas.DataFrame(rows, index=names).T
+
+    total = frame.sum(axis=1).replace(0.0, np.nan)
+    return frame.div(total, axis=0)
