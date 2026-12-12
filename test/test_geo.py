@@ -362,5 +362,92 @@ class TestPackageSurface(unittest.TestCase):
         self.assertIn('pylda-topic[geo3d]', str(ctx.exception))
 
 
+class TestTopicHelpers(unittest.TestCase):
+
+    def _model(self):
+        class _M(object):
+            num_topics = 3
+
+            def show_topic(self, t, topn=10):
+                words = [['污水', '空气', '河道'], ['拥堵', '地铁', '班次'],
+                         ['公积金', '电梯', '房价']][t]
+                return [(w, 1.0 / (i + 1)) for i, w in enumerate(words[:topn])]
+        return _M()
+
+    def test_topic_vectors_shape(self):
+        vecs = geo.topic_vectors(self._model(), topn=2)
+        self.assertEqual(len(vecs), 3)
+        self.assertEqual(len(vecs[0]), 2)
+        self.assertAlmostEqual(sum(vecs[1].values()), 1.0 + 0.5, places=6)
+
+    def test_align_topics_recovers_permutation(self):
+        base = geo.topic_vectors(self._model())
+        moved = [base[2], base[0], base[1]]
+        mapping = geo.align_topics(moved, base)
+        self.assertEqual(mapping, [2, 0, 1])
+
+    def test_match_topics_is_one_to_one(self):
+        words = geo.topic_vectors(self._model(), topn=10)
+        words = [[w for w in v] for v in words]
+        pick = geo.match_topics(words, {'环境': ['污水', '空气'], '交通': ['拥堵', '地铁'],
+                                        '住房': ['公积金', '电梯']})
+        self.assertEqual(len(set(pick.values())), 3)
+
+    def test_topic_shares_rows_sum_to_one(self):
+        doc_topic = np.array([[0.6, 0.3, 0.1], [0.2, 0.5, 0.3],
+                              [0.1, 0.1, 0.8], [0.3, 0.3, 0.4]])
+        keys = np.array(['a', 'a', 'b', 'b'])
+        frame = geo.topic_shares(doc_topic, keys=keys)
+        self.assertTrue(np.allclose(frame.sum(axis=1).values, 1.0))
+
+    def test_topic_shares_mapping_moves_columns(self):
+        doc_topic = np.array([[0.7, 0.2, 0.1], [0.6, 0.3, 0.1]])
+        plain = geo.topic_shares(doc_topic)
+        moved = geo.topic_shares(doc_topic, mapping=[2, 0, 1])
+        # 位置 2 应该装着原来的第 0 列
+        self.assertAlmostEqual(moved.iloc[0, 2], plain.iloc[0, 0], places=6)
+
+
+class TestPlotHelpers(unittest.TestCase):
+
+    def tearDown(self):
+        plt.close('all')
+
+    def test_plot_matrix_draws_all_cells(self):
+        vals = np.array([[0.1, 0.9], [0.5, 0.3]])
+        fig, ax = geo.plot_matrix(vals, row_labels=['甲', '乙'],
+                                  col_labels=['x', 'y'], cbar_label='占比')
+        self.assertEqual(len(ax.texts), 4)
+        self.assertEqual(ax.get_title(), '')
+        plt.close(fig)
+
+    def test_plot_stack_normalises_and_annotates(self):
+        shares = np.array([[0.6, 0.4], [0.2, 0.8]])
+        fig, ax = geo.plot_stack(shares, xticklabels=['t1', 't2'])
+        texts = [t.get_text() for t in ax.texts]
+        self.assertIn('60%', texts)
+        self.assertIn('80%', texts)
+        plt.close(fig)
+
+    def test_plot_labels_places_one_text_per_unit(self):
+        units = geo.grid_units((0.0, 0.0, 1.0, 1.0), 0.5, prefix='t')
+        fig, ax = plt.subplots()
+        vals = dict((u, 0.25) for u in units['unit_id'])
+        geo.plot_labels(units, ax=ax, fmt='{:.2f}', values=vals)
+        texts = [t.get_text() for t in ax.texts]
+        self.assertEqual(len(texts), len(units))
+        # 两行文本，第一行是数值，第二行是单元名
+        self.assertTrue(all(t.startswith('0.25') for t in texts))
+        plt.close(fig)
+
+    def test_annotate_mode_accepts_bools(self):
+        from pylda.geo.viz import _annotate_mode
+        self.assertEqual(_annotate_mode(True), 'value')
+        self.assertEqual(_annotate_mode(False), 'none')
+        self.assertEqual(_annotate_mode('both'), 'both')
+        with self.assertRaises(ValueError):
+            _annotate_mode('wherever')
+
+
 if __name__ == '__main__':
     unittest.main()
