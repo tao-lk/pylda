@@ -24,8 +24,12 @@ def _as_matrix(doc_topic):
 
 
 def unit_table(doc_topic, unit_ids, sentiment=None, time=None, topic_names=None,
-               sentiment_threshold=0.0, all_units=None):
+               sentiment_threshold=None, all_units=None):
     """按空间单元汇总主题均值、情感均值与正负占比。
+
+    sentiment_threshold 是正负的分界点，不是对称半宽。缺省时按数据判：
+    出现负值按 -1 到 1 的口径取 0，全是非负按 0 到 1 的口径取 0.5。
+    外部模型输出的区间先用 assess.normalize_sentiment 统一，再传进来。
 
     unit_ids 里的空值表示该文档没有落到任何单元，默认从结果中
     剔除，剔除数量记在返回表的 attrs['dropped']。
@@ -74,8 +78,15 @@ def unit_table(doc_topic, unit_ids, sentiment=None, time=None, topic_names=None,
     for name in names:
         aggs[name] = (name, 'mean')
     if sentiment is not None:
-        frame['senti_pos'] = (frame['sentiment'] > sentiment_threshold).astype('float64')
-        frame['senti_neg'] = (frame['sentiment'] < -sentiment_threshold).astype('float64')
+        thr = sentiment_threshold
+        if thr is None:
+            # 有负值说明是对零对称的分数，全非负说明是 0 到 1 的概率型分数
+            vals = frame['sentiment'].to_numpy(dtype='float64')
+            vals = vals[np.isfinite(vals)]
+            thr = 0.0 if vals.size and float(vals.min()) < -1e-9 else 0.5
+        thr = float(thr)
+        frame['senti_pos'] = (frame['sentiment'] > thr).astype('float64')
+        frame['senti_neg'] = (frame['sentiment'] < thr).astype('float64')
         aggs['sentiment_mean'] = ('sentiment', 'mean')
         aggs['sentiment_pos_share'] = ('senti_pos', 'mean')
         aggs['sentiment_neg_share'] = ('senti_neg', 'mean')
@@ -95,6 +106,8 @@ def unit_table(doc_topic, unit_ids, sentiment=None, time=None, topic_names=None,
 
     out.attrs['dropped'] = dropped
     out.attrs['topics'] = names
+    if sentiment is not None:
+        out.attrs['sentiment_threshold'] = thr
     return out
 
 

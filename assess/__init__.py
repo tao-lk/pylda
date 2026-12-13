@@ -30,6 +30,8 @@ _EXPORTS = {
     'sentiment_test': '_sentiment',
     'sentiment_trend': '_sentiment',
     'fit_sentiment_dist': '_sentiment',
+    'detect_sentiment_scale': '_sentiment',
+    'normalize_sentiment': '_sentiment',
     # 象限
     'quadrant': '_grid',
     'ipa': '_grid',

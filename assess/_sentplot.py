@@ -204,7 +204,8 @@ def plot_sentiment_hist(score, bins=24, fit='auto', neutral_band=0.0,
     if s.size == 0:
         raise ValueError('情感分为空')
     if s.min() < 0 or s.max() > 1:
-        raise ValueError('情感分必须落在 0 到 1')
+        raise ValueError('情感分必须落在 0 到 1，外部模型输出先调 '
+                         'assess.normalize_sentiment 映射')
 
     if ax is None:
         _, ax = plt.subplots(figsize=figsize)

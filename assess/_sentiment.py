@@ -25,6 +25,105 @@ def _hard_topic(doc_topic):
     raise ValueError('doc_topic 必须是一维或二维')
 
 
+# 各家情感模型的输出区间互不相同：VADER 与 TextBlob 给 -1 到 1，
+# SnowNLP、多个中文分类器给 0 到 1 的概率，大模型打通常给 1 到 5
+# 或 0 到 10。本包把连续分统一到 0 到 1、中性 0.5，所有拟合、聚合
+# 与出图都按这个口径，外部输出先过一遍 normalize_sentiment。
+_SCALE_RANGE = {
+    'neg11': (-1.0, 1.0),
+    '01': (0.0, 1.0),
+    '1_5': (1.0, 5.0),
+    '0_10': (0.0, 10.0),
+    '0_100': (0.0, 100.0),
+}
+_SCALE_CN = {
+    'neg11': '-1 到 1',
+    '01': '0 到 1',
+    '1_5': '1 到 5',
+    '0_10': '0 到 10',
+    '0_100': '0 到 100',
+}
+
+
+def detect_sentiment_scale(score):
+    """按取值范围判断外部情感分属于哪种尺度。
+
+    只看最小与最大值：出现负值即 -1 到 1，不超过 1 即 0 到 1，再往上
+    依次按 1 到 5、0 到 10、0 到 100 判。判断可能失手，例如 1 到 5 的
+    打分恰好都落在 1 到 2 之间会被认成 0 到 1，此时显式给 source。
+
+    Returns
+    -------
+    str
+        neg11、01、1_5、0_10、0_100 之一。
+    """
+    s = np.asarray(score, dtype=float).ravel()
+    s = s[np.isfinite(s)]
+    if s.size == 0:
+        raise ValueError('情感分为空')
+    lo, hi = float(s.min()), float(s.max())
+    if lo < -1e-9:
+        if hi <= 1.0 + 1e-9:
+            # 有负值但低于 -1，说明不是零对称的余弦或词典得分，不能猜
+            if lo < -1.0 - 1e-9:
+                raise ValueError('最小值 %.3f 低于 -1，不在已知尺度内' % lo)
+            return 'neg11'
+        raise ValueError('最小值 %.3f 为负而最大值 %.3f 超过 1，不在已知尺度内' % (lo, hi))
+    if hi <= 1.0 + 1e-9:
+        return '01'
+    if hi <= 5.0 + 1e-9:
+        return '1_5'
+    if hi <= 10.0 + 1e-9:
+        return '0_10'
+    if hi <= 100.0 + 1e-9:
+        return '0_100'
+    raise ValueError('最大值 %.3f 超出已知尺度，请显式给 source' % hi)
+
+
+def normalize_sentiment(score, source='auto', target='01'):
+    """把不同模型的情感分映射到本库统一尺度。
+
+    Parameters
+    ----------
+    score : array_like
+        外部模型给出的情感分。
+    source : {'auto', 'neg11', '01', '1_5', '0_10', '0_100'}
+        输入尺度。auto 交给 :func:`detect_sentiment_scale` 判断。
+    target : {'01', 'neg11'}
+        输出尺度。拟合、聚合与出图按 0 到 1，中性 0.5；要喂给按零对称
+        判正负的旧代码时取 neg11。
+
+    Returns
+    -------
+    numpy.ndarray
+        与输入等长的浮点数组，截断在输出区间内。映射后的中性点：
+        target 为 01 时 0.5，为 neg11 时 0。
+
+    Notes
+    -----
+    线性映射，不改变分布形状，因此拟合、KS 检验与秩相关的结果不受影响，
+    受影响的是「正负各占多少」这类依赖中性点的统计量。
+    """
+    s = np.asarray(score, dtype=float)
+    flat = s.ravel()
+    finite = flat[np.isfinite(flat)]
+    if finite.size == 0:
+        raise ValueError('情感分为空')
+    src = detect_sentiment_scale(finite) if source == 'auto' else str(source)
+    if src not in _SCALE_RANGE:
+        raise ValueError('source 只接受 auto 与 %s，收到 %r'
+                         % ('、'.join(_SCALE_RANGE), source))
+    if target not in ('01', 'neg11'):
+        raise ValueError("target 只接受 '01' 与 'neg11'，收到 %r" % (target,))
+    lo, hi = _SCALE_RANGE[src]
+    if finite.min() < lo - 1e-9 or finite.max() > hi + 1e-9:
+        raise ValueError('取值 %.3f 到 %.3f 超出 %s 的区间 %s，检查 source'
+                         % (finite.min(), finite.max(), src, _SCALE_CN[src]))
+    unit = (flat - lo) / (hi - lo)
+    out = unit if target == '01' else 2.0 * unit - 1.0
+    return np.clip(out, 0.0, 1.0) if target == '01' else np.clip(out, -1.0, 1.0)
+
+
 def polarization(labels, positive=1, negative=-1, neutral=0):
     """极性分布的归一化熵，衡量意见是否两极分化。
 
@@ -327,9 +426,11 @@ def _fit_one(name, s, stats, bounds):
     return tuple(float(x) for x in params), len(params) - fixed
 
 
-def _loglik(name, s, params, stats, eps=1e-6):
+def _loglik(name, s, params, stats, bounds=(0.0, 1.0), eps=1e-6):
+    lo, hi = bounds
+    # 截断点跟着定义域走，写死 1.0 会在别的区间上把概率密度的边界切错
+    x = np.clip(s, lo + eps, hi - eps)
     dist = getattr(stats, name)
-    x = np.clip(s, eps, 1.0 - eps)
     with np.errstate(divide='ignore', invalid='ignore'):
         lp = dist.logpdf(x, *params)
     lp = np.asarray(lp, dtype=float)
@@ -390,7 +491,7 @@ def fit_sentiment_dist(score, candidates=None, criterion='aic', bounds=(0.0, 1.0
         except (ValueError, RuntimeError, FloatingPointError) as exc:
             skipped.append('%s: %s' % (name, exc))
             continue
-        ll = _loglik(name, s, params, stats)
+        ll = _loglik(name, s, params, stats, (lo, hi))
         if not np.isfinite(ll):
             skipped.append('%s: 似然不可计算' % name)
             continue

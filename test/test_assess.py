@@ -326,3 +326,40 @@ def test_weight_perturb_schemes_and_report():
     all_out = assess.weight_perturb(rf, n=12, topk=2, scheme='all', seed=5)
     assert all_out['report']['n_samples'] >= 6
     assert all_out['dispersion']['std_ratio'].notna().all()
+
+
+def test_detect_sentiment_scale_five_ranges():
+    assert assess.detect_sentiment_scale([-0.8, 0.0, 0.9]) == 'neg11'
+    assert assess.detect_sentiment_scale([0.0, 0.5, 1.0]) == '01'
+    assert assess.detect_sentiment_scale([1.0, 3.0, 5.0]) == '1_5'
+    assert assess.detect_sentiment_scale([0.0, 6.0, 10.0]) == '0_10'
+    assert assess.detect_sentiment_scale([0.0, 60.0, 100.0]) == '0_100'
+    # 同时有负值与大于 1 的值不属于任何已知区间，不能猜
+    with pytest.raises(ValueError):
+        assess.detect_sentiment_scale([-2.0, 0.5])
+
+
+def test_normalize_sentiment_maps_between_scales():
+    out = assess.normalize_sentiment([-1.0, 0.0, 1.0], source='neg11')
+    assert np.allclose(out, [0.0, 0.5, 1.0])
+    out = assess.normalize_sentiment([1.0, 3.0, 5.0], source='1_5')
+    assert np.allclose(out, [0.0, 0.5, 1.0])
+    # auto 能认出零对称的数据，不必手写 source
+    out = assess.normalize_sentiment(np.array([-0.5, 0.5]), source='auto')
+    assert np.allclose(out, [0.25, 0.75])
+    back = assess.normalize_sentiment([0.0, 0.5, 1.0], source='01',
+                                      target='neg11')
+    assert np.allclose(back, [-1.0, 0.0, 1.0])
+    # 声明的区间与实际取值不符时点名报错，不静默截断
+    with pytest.raises(ValueError):
+        assess.normalize_sentiment([0.2, 0.4], source='1_5')
+    with pytest.raises(ValueError):
+        assess.normalize_sentiment([0.2, 0.4], target='0_1')
+
+
+def test_fit_sentiment_dist_supports_zero_symmetric_bounds():
+    rng = np.random.default_rng(7)
+    s = np.clip(rng.normal(0.0, 0.4, size=200), -0.99, 0.99)
+    table = assess.fit_sentiment_dist(s, candidates=['beta'], bounds=(-1.0, 1.0))
+    # 定义域交给 bounds，beta 的 loc 与 scale 应被钉到 -1 与 2
+    assert table.loc[0, 'params'][-2:] == (-1.0, 2.0)

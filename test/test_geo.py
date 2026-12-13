@@ -89,6 +89,21 @@ class TestAggregate(unittest.TestCase):
         self.assertEqual(len(table), 3)
         self.assertIn('time', table.index.names)
 
+    def test_sentiment_threshold_follows_scale(self):
+        # 全非负的分数按 0 到 1 处理，中性在 0.5，不能沿用对零对称的 0
+        senti01 = np.array([0.2, 0.8, 0.4, 0.9])
+        table = geo.unit_table(self.topic, self.unit, sentiment=senti01)
+        self.assertAlmostEqual(table.attrs['sentiment_threshold'], 0.5)
+        self.assertAlmostEqual(table.loc['a', 'sentiment_pos_share'], 0.5)
+        self.assertAlmostEqual(table.loc['a', 'sentiment_neg_share'], 0.5)
+        # 有负值时回到对零对称的口径
+        table2 = geo.unit_table(self.topic, self.unit, sentiment=self.senti)
+        self.assertAlmostEqual(table2.attrs['sentiment_threshold'], 0.0)
+        # 显式给的分界优先，正负两侧都按它判
+        table3 = geo.unit_table(self.topic, self.unit, sentiment=senti01,
+                                sentiment_threshold=0.3)
+        self.assertAlmostEqual(table3.loc['a', 'sentiment_neg_share'], 0.5)
+
 
 class TestStats(unittest.TestCase):
 
