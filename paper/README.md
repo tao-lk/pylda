@@ -39,16 +39,6 @@ Ragin 2006 的原作者主页链接已失效，2026-12-13 取 Internet Archive 2
 
 另有一份内部报告不进入 DOI 体系，未做开放状态核验，仅用于说明为何不实现 KANO：Berger C, Blauth R, Boger D, et al. Kano's Methods for Understanding Customer-defined Quality. Center for Quality Management Journal, 1993, 2(4): 3-36。
 
-## 核验记录
-
-三处更正：
-
-- Sweeney 与 Soutar 2001 的原编号 `10.1016/S0022-4359(01)00042-9` 在 Crossref 与 doi.org 都返回 404。按题名检索定位到同卷同页的 `10.1016/S0022-4359(01)00041-0`，题名、作者、卷期、页码完全一致。
-- Schneider 与 Wagemann 2012 的原编号 `10.1017/CBO9780511781244` 返回 404。检索定位到 `10.1017/CBO9781139004244`，类型为 monograph，含各章独立 DOI。
-- Ragin 2008 原记录写「无 DOI」。实际有专著 DOI `10.7208/chicago/9780226702797.001.0001`，由芝加哥大学出版社平台注册。
-
-其余五条 DOI 首次核验即通过，题名、作者、刊名、卷期、页码与 Crossref 记录逐项一致。
-
 ## 口径对应
 
 `assess` 的 R 指标是本库组合出来的，不是量表。它的依据是负面偏差与服务失败研究，属于理论主张，不是公认标准。`weight_perturb` 只检验排序对权重的敏感性，不构成指标效度证据。
@@ -56,7 +46,3 @@ Ragin 2006 的原作者主页链接已失效，2026-12-13 取 Internet Archive 2
 `construct` 的映射是内容效度的操作化。PERVAL 提供的是构念清单，不是映射算法。任何映射结果都需要人工判读，`mapping_quality` 的输出应随论文附录一起提交。
 
 `qca` 的公式与 R 包 QCA 3.26 逐项对齐。中间解在 `directional` 缺省时不报错，输出内容等同复杂解，这与 R 包一致，本实现额外给出 `RuntimeWarning` 与 `diagnostics.note`，避免静默误用。
-
-## 再分发提醒
-
-Röder 2015、Baumeister 2001、Ragin 2006 三份的页面条款都限制再分发。若本仓库转为公开，建议把这三份从版本控制中移除，只保留上表的引用信息与 DOI。Blei 2003 与 R 包手册的许可允许随仓库分发。
