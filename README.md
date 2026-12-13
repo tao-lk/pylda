@@ -632,6 +632,24 @@ assess.plot_sentiment_trend(trend)
 
 权重扰动是稳健性检验，不能单独证明加权相加合理。扰动稳定但指标强相关、区分度低时，稳定只说明那个复合方向没变。
 
+### 情感分的取值范围
+
+各家情感模型的输出区间不同，直接混用会让阈值、聚合与分布拟合全线错位。本包把连续情感分统一到0到1、中性0.5，标签统一成1、0、-1。
+
+| 来源 | 原生区间 | 进本包的路径 |
+|---|---|---|
+| VADER、TextBlob | -1到1 | `normalize_sentiment`映射 |
+| SnowNLP、多数中文分类器概率 | 0到1 | 直接可用 |
+| 大模型1到5打分 | 1到5 | `normalize_sentiment`映射 |
+| 大模型0到10打分 | 0到10 | `normalize_sentiment`映射 |
+
+- `detect_sentiment_scale`按最小与最大值猜区间：出现负值为-1到1，不超过1为0到1，再往上是1到5、0到10、0到100。低于-1或同时有负值又大于1的不猜，直接报错要求显式指定
+- `normalize_sentiment(score, source='auto', target='01')`线性映射到0到1，`target='neg11'`可映射回零对称
+- 映射是仿射变换，不改变分布形状，拟合结果、KS检验与秩相关不受影响，受影响的是正负占比这类依赖中性点的统计量
+- `geo.unit_table`的`sentiment_threshold`是正负分界，不是对称半宽。缺省按数据自动取：全为非负取0.5，出现负值取0，实际取值记在`attrs['sentiment_threshold']`
+- `fit_sentiment_dist`的`bounds`跟着定义域走，-1到1的数据传`bounds=(-1.0, 1.0)`，beta这类有界族的loc与scale会被钉到该区间
+- `plot_sentiment_hist`只收0到1，越界时报错并提示先调`normalize_sentiment`
+
 ### 情感分布拟合的口径
 
 - `fit_sentiment_dist`默认在十二个候选里挑：beta、截断正态、Johnson SB、三角、反正弦、均匀六个有界族，对数正态、伽马、指数、韦布尔、偏态正态五个右偏族，再加正态作无界对照。`criterion`支持`aic`、`bic`、`ks`

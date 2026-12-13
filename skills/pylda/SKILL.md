@@ -243,6 +243,23 @@ grid = assess.ipa(importance, performance, labels=names)
 
 ## 情感结构
 
+本包连续情感分统一到0到1、中性0.5，标签统一成1、0、-1。外部模型的输出区间不一样，先映射再往下走：
+
+```python
+from pylda import assess
+
+# VADER给-1到1，SnowNLP给0到1，大模型打分常有1到5、0到10
+unit = assess.normalize_sentiment(score, source='auto', target='01')
+back = assess.normalize_sentiment(unit, source='01', target='neg11')
+scale = assess.detect_sentiment_scale(score)
+```
+
+- `detect_sentiment_scale`按最小与最大值判区间：有负值为neg11，不超过1为01，再往上是1_5、0_10、0_100。同时有负值又超过1、或低于-1时不猜，报错要求显式给`source`
+- `normalize_sentiment`是仿射变换，不改变分布形状，拟合、KS与秩相关不受影响，受影响的是正负占比这类依赖中性点的量
+- `geo.unit_table`的`sentiment_threshold`是正负分界而非对称半宽，缺省自动取：全非负取0.5，有负值取0，实际值在`attrs['sentiment_threshold']`。给0到1的分数又传0.5以下的阈值，负向占比会被算成零
+- `fit_sentiment_dist`的`bounds`跟定义域走，-1到1的数据传`bounds=(-1.0, 1.0)`
+- `plot_sentiment_hist`只收0到1，越界时报错并提示先映射
+
 主题已经分好，要回答的是每个主题的情绪构成、主题之间差异落在哪一格、情绪随时间怎么动：
 
 ```python
