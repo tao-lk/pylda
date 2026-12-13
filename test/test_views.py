@@ -163,6 +163,29 @@ class TestQuickInterface(unittest.TestCase):
         self.assertIn('标题测试', html)
         self.assertGreater(len(html), 20000)
 
+    def test_export_canvas_is_fixed(self):
+        """导出尺寸不能跟着浏览器容器走。
+
+        屏幕画布按窗口伸缩，照抄容器尺寸时窄窗口会导出竖长条；词云在横画布里
+        套正方形方格，左右各空四成。这两处尺寸是导出链路的对外承诺，
+        改了必须同步改断言、README 与 skill。
+        """
+        import io
+        import os
+        js = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                          '..', 'vis', 'js')
+        with io.open(os.path.join(js, 'ldavis.plus.js'), encoding='utf-8') as f:
+            plus = f.read()
+        self.assertIn('EXPORT_MAP_W = 1200', plus)
+        self.assertIn('EXPORT_MAP_H = 800', plus)
+        # 导出结束必须按父容器还原，否则页面留着放大后的位图
+        self.assertIn('this.resize();', plus)
+
+        with io.open(os.path.join(js, 'ldavis.views.js'), encoding='utf-8') as f:
+            views = f.read()
+        self.assertIn('var W = 1000, H = 1000', views)
+        self.assertNotIn('var W = 1400, H = 980', views)
+
 
 if __name__ == '__main__':
     unittest.main()

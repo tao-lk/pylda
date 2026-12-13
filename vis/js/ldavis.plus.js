@@ -1645,6 +1645,12 @@
   // 否则点 A+ 只有画布里的字变，导出图的字号永远是常量
   Viewer.prototype.EXPORT_FONT_BOOST = 1.5;
 
+  // 导出图区固定 3:2。屏幕上的画布跟着容器走，窗口一竖、侧栏一占，导出的图
+  // 就成了竖长条，放进文档里两侧全空；固定比例后同一份语料换窗口尺寸导出的
+  // 图完全一致，幻灯片里并排两张也不用逐张裁
+  Viewer.prototype.EXPORT_MAP_W = 1200;
+  Viewer.prototype.EXPORT_MAP_H = 800;
+
   Viewer.prototype.exportPNG = function () {
     // 词云按主题分开出图，一个主题一张，不拼成一张大图
     if (this.tab === 'cloud' && global.LDV_VIEWS && global.LDV_VIEWS.exportClouds) {
@@ -1655,20 +1661,37 @@
     var dpr = 2;
     var pad = 28;
     var gap = 24;
-    var mapW = this.w;
-    var mapH = this.h;
 
     // 临时抬档重绘一次画布，让气泡里的编号、短标签、图例跟着变大。
     // 这里只重算图例布局，不调 resize：画布尺寸跟着父容器走，导出中途重排会让宽度随
     // 侧栏文字回流漂移，同一档位导出的图大小会不一样
     var keep = this.fontScale;
+    var keepW = this.w;
+    var keepH = this.h;
+    var keepMoved = this.userMoved;
     this.fontScale = keep * this.EXPORT_FONT_BOOST;
     // 导出不出图注：置位后补充视图不再画页脚、也不再为页脚留白，图面用满整张画布
     this.exportMode = true;
+
+    // 画布按固定图区尺寸重建，位图也按 dpr 放大，避免把屏幕上的小图放糊。
+    // 改宽高会清掉 ctx 的全部状态，transform 必须重设
+    this.w = this.EXPORT_MAP_W;
+    this.h = this.EXPORT_MAP_H;
+    this.cv.width = Math.round(this.w * dpr);
+    this.cv.height = Math.round(this.h * dpr);
+    this.cv.style.width = this.w + 'px';
+    this.cv.style.height = this.h + 'px';
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
     this.L = this.legendLayout();
     this.legendH = this.L.height;
-    if (!this.userMoved) { this.fitView(); }
+    // 导出统一用适配视图：屏幕上的缩放与平移是对着窄画布调的，带进固定图区会偏
+    this.userMoved = false;
+    this.fitView();
     this.draw();
+
+    var mapW = this.w;
+    var mapH = this.h;
     // 右栏照抄浏览器侧栏的版式，一栏到底不换列；宽度按导出字号同比放大，
     // 口径行才不会被折成两行、把 30 个词压得更小
     // 补充视图没有词表，导出就只出画布那一栏
@@ -1734,12 +1757,16 @@
     a.click();
     this.lastExport = { W: W, H: H, mapW: mapW, mapH: mapH, fontScale: this.fontScale };
 
-    // 导完立刻回到屏幕上的档位，别让页面停在被放大的状态
+    // 导完立刻回到屏幕尺寸与屏幕上的档位，别让页面停在被放大的状态。
+    // 画布位图在导出时改成固定图区，必须按父容器重算一次，否则页面上会留着
+    // 一张 1200 宽的位图被拉进窄容器里，字和气泡全变形
     this.fontScale = keep;
     this.exportMode = false;
-    this.L = this.legendLayout();
-    this.legendH = this.L.height;
-    if (!this.userMoved) { this.fitView(); }
+    this.w = keepW;
+    this.h = keepH;
+    this.userMoved = keepMoved;
+    this.resize();
+    if (!keepMoved) { this.fitView(); }
     this.draw();
   };
 

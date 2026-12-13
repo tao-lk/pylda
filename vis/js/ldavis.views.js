@@ -827,8 +827,23 @@
                      'Top ' + nodes.length + ' terms of topic ' + (tint + 1) + ', '
                      + edges.length + ' edges, density ' + dens + '; width is NPMI'), 40);
     var b = box(v, 40, 36, 40, 14 + cap.h + 10);
-    var k = Math.min(b.w, b.h) / 2 - 6;
-    var cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+    // 网坐标由 Python 端的力导向布局给出，中心不落在原点，跨度也不定。
+    // 原来按原点居中、半径取半短边，小语料的图会缩在角落里，导出成静态图后
+    // 四周全是空白，也没法再滚轮拉近。这里改成按节点包围盒适配，
+    // 两维用同一个缩放系数，词与词的相对位置不会被拉歪
+    var minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+    for (var pi = 0; pi < nodes.length; pi++) {
+      minX = Math.min(minX, nodes[pi].x); maxX = Math.max(maxX, nodes[pi].x);
+      minY = Math.min(minY, nodes[pi].y); maxY = Math.max(maxY, nodes[pi].y);
+    }
+    var spanX = Math.max(maxX - minX, 1e-6);
+    var spanY = Math.max(maxY - minY, 1e-6);
+    // 标签最长六七个字，四周留 34 像素；缩放上限沿用半短边，
+    // 只有两三个词时不能把它们放大成撑满画布的大圆点
+    var k = Math.min((b.w - 68) / spanX, (b.h - 68) / spanY,
+                     Math.min(b.w, b.h) / 2 - 6);
+    var cx = b.x + b.w / 2 - (minX + maxX) / 2 * k;
+    var cy = b.y + b.h / 2 - (minY + maxY) / 2 * k;
     var px = function (x) { return cx + x * k; };
     var py = function (y) { return cy + y * k; };
     // 节点大小读语料频次，和文献计量的共现图谱同一口径：越大越是热点词。
@@ -1366,7 +1381,9 @@
   V.exportClouds = function (v) {
     var topics = (v.views.cloud && v.views.cloud.topics) || [];
     if (!topics.length) { return 0; }
-    var W = 1400, H = 980, dpr = 2;
+    // 画布取正方，正文方格才能真正铺满。原来用 1400 乘 980 的横画布，
+    // 方格只能缩到 844 见方，左右各空 278 像素，一张图四成是空白
+    var W = 1000, H = 1000, dpr = 2;
     var lang = v.lang === 'en' ? 'en' : 'zh';
     for (var i = 0; i < topics.length; i++) {
       (function (idx) {
@@ -1383,17 +1400,17 @@
           c.fillStyle = v.S.labelInk;
           c.font = v.fnt('700', 20);
           c.fillText(lang === 'en' ? 'Topic ' + v.topics[idx] + ' Word Cloud'
-                                   : '主题 ' + v.topics[idx] + ' 词云图', W / 2, 48);
+                                   : '主题 ' + v.topics[idx] + ' 词云图', W / 2, 46);
           c.fillStyle = v.S.muted;
           c.font = v.fnt('400', 12);
           c.fillText((lang === 'en' ? 'top terms by weight · share '
                                     : '高频词按权重排布 · 占比 ')
-                     + v.shareOf(idx).toFixed(1) + '%', W / 2, 78);
+                     + v.shareOf(idx).toFixed(1) + '%', W / 2, 74);
           // 单主题出图，方格比整张画布更配形状：宽高取同一个边长，否则圆、心、星
           // 这些形状只能缩在中间一小块，两侧留大片空白
           // 导出不带页脚说明，方格往下多吃一段，透明度与形状靠图形本身表达
-          var side = Math.min(W - 88, H - 136);
-          V.drawCloudCell(v, c, idx, { x: (W - side) / 2, y: 104 + (H - 136 - side) / 2,
+          var side = Math.min(W - 144, H - 152);
+          V.drawCloudCell(v, c, idx, { x: (W - side) / 2, y: 88,
                                        w: side, h: side },
                           v.shapeName, { maxScale: 0.30 });
           var a = document.createElement('a');
