@@ -286,11 +286,12 @@ def _fit_one(name, s, stats, bounds):
     elif name == 'truncnorm':
         params, k = stats.truncnorm.fit(s, floc=lo, fscale=hi - lo), 2
     elif name == 'arcsine':
-        params, k = stats.arcsine.fit(s, floc=lo, fscale=hi - lo), 0
+        # 反正弦在 0 到 1 上没有自由参数，fit 会因全部参数被固定而报错
+        params, k = (lo, hi - lo), 0
     elif name == 'uniform':
-        span = float(s.max() - s.min())
-        params = stats.uniform.fit(s, floc=float(s.min()), fscale=span if span > 0 else 1.0)
-        k = 2
+        # 均匀分布取满定义域作零参数基线。让 fit 按 min 与 max 估区间会把
+        # 端点当成数据特征，k 也要多算两维，AIC 与 BIC 的比较就不公平
+        params, k = (lo, hi - lo), 0
     elif name == 'norm':
         params, k = stats.norm.fit(s), 2
     else:
