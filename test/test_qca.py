@@ -150,3 +150,25 @@ def test_truthtable_membership_respects_literal_direction():
     row = table[table['pattern'] == '01'].iloc[0]
     assert row['incl'] == pytest.approx(1.0)
     assert row['outcome'] == 1
+
+
+def test_minimum_cover_keeps_one_of_equal_primes():
+    # 两个素蕴含项对正目标的覆盖集完全相同，支配消解只能留一个。
+    # 按子集互判会把两者同时删除，cover 变空后取最大覆盖目标即崩
+    from pylda.qca._minimize import _minimum_cover
+
+    selected = _minimum_cover(['0-0', '00-'], {0}, 3)
+    assert selected == ['0-0']
+
+
+def test_equivalent_primes_reach_minimize():
+    # 正组态只有 000，001 与 010 作为兼容余项进入中间解。这条路能从
+    # 公开接口走到等价素蕴含项，不是内部函数才有的边界
+    cond = pd.DataFrame({'C1': [0.0, 0.0], 'C2': [0.0, 1.0], 'C3': [0.0, 1.0]})
+    y = np.array([1.0, 0.0])
+    result = qca.minimize(cond, y, freq=1, incl=0.5, solution='intermediate',
+                          directional={'C1': 0})
+    assert result['diagnostics']['remainders_used'] == 2
+    assert len(result['terms']) == 1
+    assert result['terms'][0]['pattern'] == '0-0'
+    assert result['stats']['incl'] == pytest.approx(1.0)

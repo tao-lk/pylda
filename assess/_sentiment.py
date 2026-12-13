@@ -127,23 +127,24 @@ def normalize_sentiment(score, source='auto', target='01'):
 def polarization(labels, positive=1, negative=-1, neutral=0):
     """极性分布的归一化熵，衡量意见是否两极分化。
 
-    全样本同向或全中性时为 0，正负各占一半时为 1。中性标签只有在
-    标签里真实出现时才计入分母，否则二分类样本永远到不了 1。
+    全样本同向时为 0，在标签体系上均匀分布时为 1。分母取标签体系的
+    类别数，由 neutral 是否为 None 决定二类或三类，不看样本里是否真的
+    出现中性。缺一类时分子自然变小，表示该主题比均匀分布更集中，不是
+    被放大。
     """
     arr = np.asarray(labels).ravel()
     total = arr.size
     if total == 0:
         return np.nan
     counts = [int((arr == positive).sum()), int((arr == negative).sum())]
-    has_neu = neutral is not None and bool((arr == neutral).any())
-    if has_neu:
+    if neutral is not None:
         counts.append(int((arr == neutral).sum()))
     p = np.array([c for c in counts if c > 0], dtype=float) / total
     if p.size <= 1:
         return 0.0
-    # 分母用标签体系本身的类别数，不用实际出现的类别数，否则二分类
-    # 样本缺一类时熵会被错误放大到 1
-    n_cat = 3 if has_neu else 2
+    # 分母按标签体系定，不按样本出现的类别定。某主题恰好没有中性样本
+    # 时，它的正负分布仍与三类体系的最大熵相比，跨主题才可横向比较。
+    n_cat = 2 if neutral is None else 3
     return float(-(p * np.log(p)).sum() / np.log(n_cat))
 
 

@@ -273,7 +273,7 @@ assess.plot_polarization(prof)
 
 - `sentiment_profile`返回topic、name、n、pos、neg、neu、pos_rate、neg_rate、neu_rate、net、polar、mean_score、enough。净情感是正负占比之差，`weight='soft'`按分布加权
 - 软权重下主题内极化度没有定义，`polar`列直接是NaN。要读极化度就转硬分配，不要拿NaN当归零
-- `polarization`的分母固定取标签体系的类别数2或3，不取样本里实际出现的类别数，否则某主题缺中性样本时熵会被放大到1
+- `polarization`的分母按标签体系取，`neutral`为None时二类、否则三类，不看样本里是否出现中性。要二类口径就传`neutral=None`，两种口径的数值不要混着比
 - `sentiment_test`可直接吃profile，也可吃`sentiment_cross`的结果。看`cramers_v`与`small_cell_share`，后者超过0.2时V偏高，只当方向看
 - `sentiment_trend`的时间列可以是日期字符串也可以是数值。日期按`freq`分箱，数值走等宽分箱，期标签压成P1到Pn，原边界在`attrs['bins']`
 - 一维硬标签按max加一推断主题数。分片重跑或多期切片时，某期缺掉最后一个主题编号会算少，此时传`num_topics`定住

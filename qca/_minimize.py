@@ -85,12 +85,16 @@ def _minimum_cover(primes, targets, k, node_limit=200000):
     if not cover:
         return []
 
-    # 素蕴含项支配：覆盖集合是别人子集的项永远不会出现在最小解里
+    # 素蕴含项支配：覆盖集合是别人的真子集，或与之相等但字典序靠后，
+    # 才可从覆盖表里删。相等时若按子集互判，两个等价项会同时被删光，
+    # 后面取最大覆盖目标时无项可选。
     redundant = set()
     items = list(cover)
-    for i, p in enumerate(items):
+    for p in items:
         for q in items:
-            if p != q and cover[p] <= cover[q]:
+            if p == q:
+                continue
+            if cover[p] < cover[q] or (cover[p] == cover[q] and p > q):
                 redundant.add(p)
                 break
     for p in redundant:
@@ -139,6 +143,8 @@ def _minimum_cover(primes, targets, k, node_limit=200000):
 
     rec(list(selected), set(remaining))
     if best is None:
+        if not cover:
+            return []
         greedy = list(selected)
         left = set(remaining)
         while left:

@@ -111,10 +111,13 @@ def test_k_scan_runs_on_tiny_corpus():
 
 def test_polarization_bounds():
     assert assess.polarization([1, 1, 1]) == pytest.approx(0.0)
-    assert assess.polarization([1, -1, 1, -1]) == pytest.approx(1.0)
     assert assess.polarization([1, -1, 0]) == pytest.approx(1.0)
-    # 二分类样本缺一类时，熵不能被错误放大到 1
-    assert assess.polarization([1, 1, -1]) == pytest.approx(0.918, abs=1e-3)
+    # 三类体系下正负各半，分母按三类算
+    assert assess.polarization([1, -1, 1, -1]) == pytest.approx(0.6309, abs=1e-3)
+    assert assess.polarization([1, 1, -1]) == pytest.approx(0.5794, abs=1e-3)
+    # 显式声明二类体系时，正负各半到 1
+    assert assess.polarization([1, -1, 1, -1], neutral=None) == pytest.approx(1.0)
+    assert assess.polarization([1, 1, -1], neutral=None) == pytest.approx(0.918, abs=1e-3)
 
 
 def test_sentiment_profile_columns_and_net():
