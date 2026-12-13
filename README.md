@@ -68,6 +68,7 @@
 ├── assess/                  主题评价、R/P/F加权、象限与权重扰动
 ├── construct/               主题到理论构念的映射与案例聚合
 ├── qca/                     模糊集校准、必要性、真值表与布尔最小化
+├── _draw.py                 各包共用的绘图工具，按底色取墨色、逐格标数
 ├── paper/                   方法依据文献，不随wheel分发
 ├── umap/                    精简移植的umap-learn
 ├── skills/pylda/            随包分发的agent skill，import时同步到用户主目录
@@ -634,6 +635,7 @@ assess.plot_sentiment_trend(trend)
 ### 情感分布拟合的口径
 
 - `fit_sentiment_dist`默认在beta、截断正态、反正弦、均匀与正态五个候选里挑，`criterion`支持`aic`、`bic`、`ks`。样本少于20条时`attrs['note']`标出拟合优度只作参考
+- 候选一共五种，其中反正弦与均匀是零参数的基准模型，用来看有参数的那三个是否真的赢过无信息基线。`candidates`可以传任意`scipy.stats`里有`fit`的分布名，`lognorm`、`expon`这类直接用原名，`normal`、`gaussian`会映射到`norm`
 - `plot_sentiment_hist`的`fit`默认`auto`，传`None`不画曲线，传具体分布名只拟合该分布。`normal`、`gaussian`这类全称会映射到scipy的`norm`
 - 双峰数据用单峰分布硬拟合时KS必然显著，p接近0不代表代码出错。按极性拆开分别拟合通常就能对上
 - 参数估计把`loc`与`scale`固定在定义域上，避免beta把端点平移出界；似然计算前把样本裁到开区间，防止边界点拉出负无穷
@@ -653,6 +655,10 @@ assess.plot_sentiment_trend(trend)
 融合层只做两张：`plot_fusion`画方法乘主题的名次热力图配Kendall矩阵，`plot_perturb`画各主题得分区间配τ分布。相关性热图与VIF条形图不做，诊断表已经在返回值里，画成图只是把数字换成色块。
 
 词云单独挂在`sentiment`这一档extras上，其余五图只要matplotlib。缺`wordcloud`时`plot_sentiment_cloud`抛带安装指引的ImportError，不静默返回空图。
+
+`plot_topic_pie`的`topics`按主题名或行位置挑要画的几个，`ncols`定列数、行数自适应，`min_docs`大于一时真正把样本太少的主题滤掉而不只是标注。饼图标题由`title_fontsize`控制，默认比库的默认标题大一档，排成三列时主题名仍读得清。
+
+热力图的格子数字统一按底色取黑或白，换算方式在`_draw.matrix_text_color`：先按色阶把数值映射成真实底色，再按亮度选墨色。只用数值当亮度不行，YlGnBu这类色阶的浅端与深端对应的数值方向与亮度方向并不一致。
 
 ## 构念映射
 

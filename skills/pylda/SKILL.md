@@ -272,6 +272,8 @@ assess.plot_polarization(prof)
 - `plot_sentiment_trend`的`rolling`为奇数时平滑对称，`min_periods`固定为2，首末两期用两期均值补，端点不会断线
 - 净情感接近零不等于口碑平稳，可能正负各半。这类主题要看`polar`，散点右上角才是口碑差且分裂
 - `plot_sentiment_hist`的`fit`默认auto，在beta、截断正态、反正弦、均匀、正态五个候选里按criterion选优，criterion取aic、bic或ks。传None不画曲线，传具体分布名只拟合该分布，normal与gaussian会映射到scipy的norm
+- 候选只有五种，反正弦与均匀是零参数基线，用来判断有参数的那三个是否真赢过无信息基线。要试别的分布就往`candidates`里塞scipy的分布名，`lognorm`、`expon`这类直接用原名，能接受的比自带的多
+- `plot_topic_pie`的`topics`按主题名或行位置挑要画哪几个，按给定顺序排；`ncols`定列数、行数自适应；`min_docs`大于一时真正滤掉样本不足的主题，不只是标注。单格标题字号由`title_fontsize`控制，默认比库的默认大一档，排三列时主题名仍读得清
 - 拟合表用`fit_sentiment_dist`单独取，列为dist、k、loglik、aic、bic、ks、p、params，attrs里记chosen与note。样本少于20条时note标出拟合优度只作参考
 - 双峰数据用单峰分布硬拟合时KS必然显著，p接近0是模型选错不是代码出错。按极性拆开分别拟合通常就能对上
 
@@ -294,8 +296,8 @@ quality = construct.mapping_quality(mapped['table'], topics, lexicon, mapped['ma
 - `dim_scores`是`theta @ matrix`，`normalize=True`时按行归一到一，得到份额。聚合时mean与share不能混用
 - `case_scores`在`scope='full'`或`'valid'`时列名不带后缀，`'both'`时带`_full`与`_valid`。取列前先看`attrs['scope']`
 - `mapping_quality`的`low_margin`列表是必须人工判读的主题号，不要直接写进结论
-- `plot_mapping`的y轴标签取`table['topic']`，行序必须与matrix一致
-- `plot_radar`传`case_scores`的mean列，值域是原始强度不是份额，跨案例比较前先确认口径一致
+- `plot_mapping`的y轴标签取`table['topic']`，行序必须与matrix一致。热力图的格子逐格标数，零格也写0.00并上色，留白只说明未命中，看不出是零还是漏画
+- `plot_radar`传`case_scores`的mean列，值域是原始强度不是份额，跨案例比较前先确认口径一致。构念名可用`label_width`折行、`rpad`放大半径上限，六维以上不折行会与圆周贴在一起
 
 ## 模糊集比较
 
@@ -324,6 +326,8 @@ core = qca.core_conditions(pars, inter)
 - 简约解把全部未观察组态当无关项，结果最简但最容易过拟合。核心条件取简约解与中间解的交集，两者都要先算出来
 - 条件数上限为10，超过直接ValueError。4到6个条件是常见规模
 - 三种解的`terms`里pattern由0、1、-组成，顺序与条件表列序一致。条件列改了顺序，pattern的解读跟着变
+- `plot_xy`把一致性、覆盖度、一致区例数与条件高且结果高的例数写在小图标题里，不压信息框，x接近0那一列的点不会被遮。多面板时传`quadrants=False`关掉四角注记，坐标区窄的时候注记会与散点挤在一起
+- `plot_solution`按解隶属度0.5分实心与空心两型点，右下角列解项清单，`terms_max`控制列几项。两张图都按扁比例出图，案例贴在下沿与对角线，方形画布会留出大片空三角
 
 ## 坑
 
