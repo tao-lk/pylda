@@ -16,7 +16,8 @@ import numpy as np
 
 from pylda.models import LdaModel, CoherenceModel
 from pylda.test.utils import common_corpus, common_dictionary, common_texts
-from pylda.vis import prepare, prepare_views, topic_coherence_scores
+from pylda.vis import (prepare, prepare_views, topic_coherence_scores,
+                       model_matrices, prepare_model, render_model)
 from pylda.vis.gensim_models import _extract_data
 
 try:
@@ -122,6 +123,45 @@ class TestViewsPayload(unittest.TestCase):
         sim = 1.0 - float(d[0, 1]) ** 2
         self.assertAlmostEqual(sim, 1.0 - float(np.log(2)), places=8)
         self.assertGreaterEqual(sim, 0.3069 - 1e-4)
+
+
+class TestQuickInterface(unittest.TestCase):
+
+    @classmethod
+    def setUpClass(cls):
+        cls.model = LdaModel(common_corpus, num_topics=3,
+                             id2word=common_dictionary, passes=2,
+                             random_state=42)
+
+    def test_model_matrices_shapes_and_rows(self):
+        ttd, dtd, lengths, vocab, tf = model_matrices(self.model, common_corpus)
+        self.assertEqual(ttd.shape, (3, len(common_dictionary)))
+        self.assertEqual(dtd.shape, (len(common_corpus), 3))
+        np.testing.assert_allclose(dtd.sum(axis=1), 1.0, atol=1e-8)
+        self.assertEqual(len(vocab), len(common_dictionary))
+        # 两处都只统计落在词表内的词，总量应一致
+        self.assertAlmostEqual(float(lengths.sum()), float(tf.sum()))
+
+    def test_prepare_model_matches_manual_matrices(self):
+        ttd, dtd, lengths, vocab, tf = model_matrices(self.model, common_corpus)
+        a = prepare_model(self.model, common_corpus, R=8)
+        b = prepare(ttd, dtd, lengths, vocab, tf, R=8)
+        # 主题表与主题序由输入矩阵决定，投影坐标依赖 MDS 初始化，不参与比较；
+        # 文档主题来自两次独立推断，loglift 允许末位浮点差
+        da, db = a.to_dict(), b.to_dict()
+        self.assertEqual(da['tinfo']['Term'], db['tinfo']['Term'])
+        self.assertEqual(da['tinfo']['Category'], db['tinfo']['Category'])
+        np.testing.assert_allclose(np.asarray(da['tinfo']['loglift'], dtype=float),
+                                   np.asarray(db['tinfo']['loglift'], dtype=float),
+                                   rtol=1e-3)
+        self.assertEqual(list(da['topic.order']), list(db['topic.order']))
+
+    def test_render_model_returns_standalone_html(self):
+        html = render_model(self.model, common_corpus, R=8, title='标题测试')
+        self.assertIn('<!DOCTYPE html>', html)
+        self.assertIn('<canvas', html)
+        self.assertIn('标题测试', html)
+        self.assertGreater(len(html), 20000)
 
 
 if __name__ == '__main__':

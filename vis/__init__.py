@@ -37,6 +37,7 @@ __all__ = ["__version__",
            "prepare", "js_PCoA", "prepare_views", "topic_flow",
            "topic_coherence_scores",
            "PreparedData", "prepared_data_to_html",
+           "model_matrices", "prepare_model", "render_model",
            "display", "show", "save_html", "save_json",
            "enable_notebook", "disable_notebook"]
 
@@ -44,4 +45,5 @@ __version__ = "3.4.1"
 
 from pylda.vis._display import *
 from pylda.vis._prepare import prepare, js_PCoA, PreparedData
+from pylda.vis._quick import model_matrices, prepare_model, render_model
 from pylda.vis._views import prepare_views, topic_flow, topic_coherence_scores
