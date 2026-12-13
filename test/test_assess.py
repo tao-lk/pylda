@@ -197,3 +197,112 @@ def test_sentiment_plots_smoke():
 
     ax3 = assess.plot_polarization(prof)
     assert ax3 is not None
+
+
+def _rf_sample(seed=3, k=6, n=240):
+    rng = np.random.default_rng(seed)
+    theta = rng.dirichlet(np.array([1.0, 3.0, 0.6, 2.0, 0.4, 1.2][:k]), size=n)
+    labels = np.where(rng.random(n) > 0.45, 1, -1)
+    return assess.rf_table(theta, labels, topic_names=list('ABCDEF')[:k])
+
+
+def test_fit_sentiment_dist_picks_beta():
+    rng = np.random.default_rng(0)
+    s = rng.beta(2.0, 5.0, size=400)
+    table = assess.fit_sentiment_dist(s)
+    assert table.attrs['chosen'] == 'beta'
+    assert list(table.columns) == ['dist', 'k', 'loglik', 'aic', 'bic', 'ks', 'p', 'params']
+    assert table['aic'].is_monotonic_increasing
+    # beta 的定义域固定在 0 到 1，参数里后两项应是 loc 与 scale
+    params = table.loc[0, 'params']
+    assert params[-2:] == (0.0, 1.0)
+
+
+def test_fit_sentiment_dist_manual_and_ks_criterion():
+    rng = np.random.default_rng(1)
+    s = np.clip(rng.normal(0.5, 0.1, size=300), 0.0, 1.0)
+    only = assess.fit_sentiment_dist(s, candidates=['norm'])
+    assert len(only) == 1 and only.loc[0, 'dist'] == 'norm'
+    by_ks = assess.fit_sentiment_dist(s, criterion='ks')
+    assert by_ks['p'].is_monotonic_decreasing
+    assert by_ks.attrs['criterion'] == 'ks'
+
+
+def test_fit_sentiment_dist_rejects_out_of_range():
+    with pytest.raises(ValueError):
+        assess.fit_sentiment_dist(np.array([-0.1, 0.5, 0.9]))
+    with pytest.raises(ValueError):
+        assess.fit_sentiment_dist(np.array([0.1, 0.5, 1.4]))
+
+
+def test_plot_hist_auto_selects():
+    import matplotlib
+    matplotlib.use('Agg')
+
+    rng = np.random.default_rng(2)
+    s = rng.beta(3.0, 2.0, size=500)
+    ax = assess.plot_sentiment_hist(s)
+    info = ax._pylda_fit
+    assert info['auto'] is True
+    assert info['chosen'] in ('beta', 'truncnorm', 'arcsine', 'uniform', 'norm')
+    assert 'table' in info and len(info['table']) >= 1
+
+
+def test_indicator_diagnostics_flags_redundancy():
+    rf = _rf_sample()
+    diag = assess.indicator_diagnostics(rf, weights=(0.5, 0.3, 0.2))
+    assert set(diag['vif'].index) == {'R', 'P', 'F'}
+    assert diag['corr_pearson'].loc['R', 'R'] == pytest.approx(1.0)
+    # R 与 P 在二分类下近乎共线，必须被挑出来，而不是当作两项独立证据
+    assert diag['corr_pearson'].loc['R', 'P'] > 0.9
+    assert any('VIF' in note or '相关' in note for note in diag['notes'])
+    assert diag['score_dispersion']['std'] > 0
+
+
+def test_normalization_sensitivity_affine_invariance():
+    rf = _rf_sample()
+    ns = assess.normalization_sensitivity(rf)
+    # 同一仿射归一用于全部指标时排序必然不变，这是数学结论
+    assert ns['kendall'].loc['minmax', 'zscore'] == pytest.approx(1.0)
+    assert ns['max_shift']['zscore'] == 0
+    # 非线性缩放会改变指标间距，允许出现位移
+    assert ns['max_shift']['vector'] >= 0
+
+
+def test_fusion_baseline_columns_and_symmetry():
+    rf = _rf_sample()
+    out = assess.fusion_baseline(rf)
+    cols = list(out['ranks'].columns)
+    for name in ('weighted', 'equal', 'topsis', 'geomean', 'entropy', 'critic',
+                 'single_R', 'single_P', 'single_F'):
+        assert name in cols
+    tau = out['kendall']
+    assert np.allclose(np.diag(tau.to_numpy()), 1.0)
+    assert tau.loc['weighted', 'topsis'] == pytest.approx(tau.loc['topsis', 'weighted'])
+    assert tau.to_numpy().min() >= -1.0 - 1e-9
+
+
+def test_entropy_and_critic_weights():
+    rng = np.random.default_rng(4)
+    mat = rng.random((30, 3))
+    we = assess.entropy_weights(mat)
+    wc = assess.critic_weights(mat)
+    assert we.sum() == pytest.approx(1.0) and (we >= 0).all()
+    assert wc.sum() == pytest.approx(1.0) and (wc >= 0).all()
+    with pytest.raises(ValueError):
+        assess.entropy_weights(-np.ones((5, 2)))
+
+
+def test_weight_perturb_schemes_and_report():
+    rf = _rf_sample()
+    for scheme in ('grid', 'dirichlet', 'interval', 'loo'):
+        out = assess.weight_perturb(rf, n=12, topk=2, scheme=scheme, seed=5)
+        assert out['kendall'].between(-1, 1).all()
+        assert out['reversal'].between(0, 1).all()
+        assert out['report']['scheme'] == scheme
+        assert out['report']['n_samples'] >= 1
+        assert list(out['score_band'].columns) == ['min', 'p5', 'mean', 'p95', 'max', 'base', 'shift']
+        assert (out['score_band']['min'] <= out['score_band']['max'] + 1e-12).all()
+    all_out = assess.weight_perturb(rf, n=12, topk=2, scheme='all', seed=5)
+    assert all_out['report']['n_samples'] >= 6
+    assert all_out['dispersion']['std_ratio'].notna().all()

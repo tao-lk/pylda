@@ -153,7 +153,15 @@ def plot_sentiment_cloud(tokenized, labels, positive=1, negative=-1, neutral=0,
     return axes
 
 
-def plot_sentiment_hist(score, bins=24, fit='beta', neutral_band=0.0, ax=None,
+_FIT_LABEL = {
+    'beta': 'Beta', 'truncnorm': '截断正态', 'arcsine': '反正弦',
+    'uniform': '均匀', 'norm': '正态', 'gamma': '伽马',
+    'lognorm': '对数正态', 'weibull_min': '韦布尔', 'expon': '指数',
+}
+
+
+def plot_sentiment_hist(score, bins=24, fit='auto', neutral_band=0.0,
+                        criterion='aic', candidates=None, ax=None,
                         figsize=(6.4, 3.8), color='#3B6EA5'):
     """情感分直方图叠加参数分布拟合曲线。
 
@@ -161,18 +169,27 @@ def plot_sentiment_hist(score, bins=24, fit='beta', neutral_band=0.0, ax=None,
     ----------
     score : array_like
         0 到 1 的连续情感分。
-    fit : {'beta', 'normal', None}
-        beta 在有界区间上更合适，normal 只用于对照。
+    fit : str or None, default 'auto'
+        ``'auto'`` 在候选分布里按 ``criterion`` 自动选优，也可以直接给
+        scipy.stats 里的分布名，如 beta、truncnorm、arcsine、uniform、
+        norm、gamma。给 None 时不画曲线。
+    criterion : {'aic', 'bic', 'ks'}
+        自动选优的准则。aic 与 bic 取小，ks 取检验 p 值大者。
+    candidates : sequence of str, optional
+        自动选优的候选集，缺省为 beta、truncnorm、arcsine、uniform、norm。
     neutral_band : float
         中性带的半宽，画成灰色竖向阴影区间。
 
     Returns
     -------
     matplotlib.axes.Axes
-        拟合参数与 KS 检验结果写入 ``ax._pylda_fit`` 字典。
+        选中的分布、参数、KS 结果与完整拟合表写入 ``ax._pylda_fit``。
     """
     plt = _plt()
+    from matplotlib.lines import Line2D
     from scipy import stats
+
+    from ._sentiment import fit_sentiment_dist
 
     s = np.asarray(score, dtype=float).ravel()
     s = s[np.isfinite(s)]
@@ -184,47 +201,56 @@ def plot_sentiment_hist(score, bins=24, fit='beta', neutral_band=0.0, ax=None,
     if ax is None:
         _, ax = plt.subplots(figsize=figsize)
 
-    ax.hist(s, bins=bins, density=True, color=color, alpha=0.35,
-            edgecolor='white', linewidth=0.6, label='观测分布')
+    counts, _edges, _patches = ax.hist(s, bins=bins, density=True, color=color,
+                                       alpha=0.35, edgecolor='white', linewidth=0.6,
+                                       label='观测分布')
+    top = float(np.nanmax(counts)) if len(counts) else 1.0
 
     info = {'fit': fit, 'n': int(s.size)}
-    if fit == 'beta':
-        # 全 0 或全 1 时 beta 拟合退化，直接跳过曲线而不是给出假曲线
-        if s.min() > 0 and s.max() < 1:
-            a, b, loc, scale = stats.beta.fit(s, floc=0, fscale=1)
-            xs = np.linspace(1e-4, 1 - 1e-4, 400)
-            ax.plot(xs, stats.beta.pdf(xs, a, b, loc, scale), color=NEG,
-                    linewidth=1.8, label='Beta 拟合')
-            info.update({'a': float(a), 'b': float(b),
-                         'ks_p': float(stats.kstest(s, 'beta', args=(a, b, 0, 1)).pvalue)})
-        else:
-            info['skip'] = '端点堆叠，beta 拟合退化'
-    elif fit == 'normal':
-        mu, sigma = float(s.mean()), float(s.std(ddof=1)) if s.size > 1 else 0.0
-        if sigma > 0:
-            xs = np.linspace(0, 1, 400)
-            ax.plot(xs, stats.norm.pdf(xs, mu, sigma), color=NEG, linewidth=1.8,
-                    label='正态拟合')
-            info.update({'mu': mu, 'sigma': sigma,
-                         'ks_p': float(stats.kstest(s, 'norm', args=(mu, sigma)).pvalue)})
-    elif fit is not None:
-        raise ValueError("fit 只接受 'beta'、'normal' 或 None")
+    if fit is not None:
+        table = fit_sentiment_dist(s, candidates=None if fit == 'auto' else [fit],
+                                   criterion=criterion)
+        name = str(table.loc[0, 'dist'])
+        params = tuple(table.loc[0, 'params'])
+        xs = np.linspace(1e-4, 1 - 1e-4, 400)
+        with np.errstate(divide='ignore', invalid='ignore'):
+            ys = getattr(stats, name).pdf(xs, *params)
+        ys = np.asarray(ys, dtype=float)
+        if np.any(np.isfinite(ys)):
+            label = '%s拟合' % _FIT_LABEL.get(name, name)
+            if fit == 'auto':
+                label += '，自动选优'
+            ax.plot(xs, np.where(np.isfinite(ys), ys, np.nan), color=NEG,
+                    linewidth=1.8, label=label)
+            top = max(top, float(np.nanmax(ys[np.isfinite(ys)])))
+        info.update({
+            'chosen': name, 'params': params,
+            'ks': float(table.loc[0, 'ks']), 'ks_p': float(table.loc[0, 'p']),
+            'criterion': criterion, 'table': table, 'auto': fit == 'auto',
+        })
 
     if neutral_band and neutral_band > 0:
-        ax.axvspan(0.5 - neutral_band, 0.5 + neutral_band, color=NEU, alpha=0.18,
+        ax.axvspan(0.5 - neutral_band, 0.5 + neutral_band, color=NEU, alpha=0.12,
                    linewidth=0)
+        ax.text(0.5, 0.03, '中性带', transform=ax.get_xaxis_transform(),
+                ha='center', va='bottom', fontsize=7.5, color='#777777')
     ax.axvline(float(np.mean(s)), color='#555555', linestyle='--', linewidth=1)
     ax.axvline(float(np.median(s)), color='#555555', linestyle=':', linewidth=1)
-    ax.text(float(np.mean(s)), 0.95, ' 均值 %.3f' % np.mean(s), transform=ax.get_xaxis_transform(),
-            va='top', fontsize=8, color='#555555')
     if 'ks_p' in info:
-        ax.text(0.02, 0.95, 'KS p=%.3f' % info['ks_p'], transform=ax.transAxes,
+        ax.text(0.02, 0.97, 'KS p=%.3f' % info['ks_p'], transform=ax.transAxes,
                 va='top', fontsize=8, color='#777777')
     ax.set_xlim(0, 1)
     ax.set_xlabel('情感分')
     ax.set_ylabel('概率密度')
     ax.grid(True, linestyle=':', alpha=0.4)
-    ax.legend(fontsize=8, frameon=False, loc='upper right')
+
+    # 均值和分位数并进图例，避免竖线旁的浮动文字与图例或柱顶挤在一起
+    handles, labels = ax.get_legend_handles_labels()
+    handles += [Line2D([], [], color='#555555', linestyle='--', linewidth=1),
+                Line2D([], [], color='#555555', linestyle=':', linewidth=1)]
+    labels += ['均值 %.3f' % np.mean(s), '中位数 %.3f' % np.median(s)]
+    ax.legend(handles, labels, fontsize=8, frameon=False, loc='upper right')
+    ax.set_ylim(0, top * (1.0 + 0.085 * len(labels)))
     ax._pylda_fit = info
     return ax
 

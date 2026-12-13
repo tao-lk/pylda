@@ -265,3 +265,126 @@ def sentiment_trend(doc_topic, labels, times, topic_names=None, freq='Q',
     out.attrs['bins'] = num_bins
     return out
 
+
+# 0 到 1 的连续分数天然有界，候选分布里只有 beta、截断正态、反正弦与
+# 均匀分布满足定义域，正态仅作对照。用户指定其他分布时会照做，但越界
+# 部分的概率密度为零，拟合结果要自己判断是否可接受。
+_CANDIDATE_PRIOR = ('beta', 'truncnorm', 'arcsine', 'uniform', 'norm')
+
+# scipy 的分布名是缩写，用户口头说的是全称，收下常见的几种写法再去查表
+_ALIAS = {
+    'normal': 'norm', 'gaussian': 'norm',
+    'beta分布': 'beta', '正态': 'norm',
+    'lognormal': 'lognorm', 'exponential': 'expon',
+}
+
+
+def _fit_one(name, s, stats, bounds):
+    lo, hi = bounds
+    if name == 'beta':
+        params, k = stats.beta.fit(s, floc=lo, fscale=hi - lo), 2
+    elif name == 'truncnorm':
+        params, k = stats.truncnorm.fit(s, floc=lo, fscale=hi - lo), 2
+    elif name == 'arcsine':
+        params, k = stats.arcsine.fit(s, floc=lo, fscale=hi - lo), 0
+    elif name == 'uniform':
+        span = float(s.max() - s.min())
+        params = stats.uniform.fit(s, floc=float(s.min()), fscale=span if span > 0 else 1.0)
+        k = 2
+    elif name == 'norm':
+        params, k = stats.norm.fit(s), 2
+    else:
+        dist = getattr(stats, name, None)
+        if dist is None or not hasattr(dist, 'fit'):
+            raise ValueError('scipy.stats 里没有可拟合的分布 %r' % (name,))
+        params = dist.fit(s)
+        k = len(params)
+    return tuple(float(x) for x in params), k
+
+
+def _loglik(name, s, params, stats, eps=1e-6):
+    dist = getattr(stats, name)
+    x = np.clip(s, eps, 1.0 - eps)
+    with np.errstate(divide='ignore', invalid='ignore'):
+        lp = dist.logpdf(x, *params)
+    lp = np.asarray(lp, dtype=float)
+    if not np.all(np.isfinite(lp)):
+        return np.nan
+    return float(lp.sum())
+
+
+def fit_sentiment_dist(score, candidates=None, criterion='aic', bounds=(0.0, 1.0)):
+    """对 0 到 1 的连续分数拟合多个候选分布，按准则挑最优。
+
+    Parameters
+    ----------
+    score : array_like
+        情感分、满意度、概率一类有界连续值。
+    candidates : sequence of str, optional
+        scipy.stats 里的分布名。缺省在 beta、truncnorm、arcsine、uniform、
+        norm 五个里挑，前四个在 0 到 1 上有定义，正态只作对照。
+    criterion : {'aic', 'bic', 'ks'}
+        aic 与 bic 取小，ks 取 KS 检验 p 值大者。样本量很大时 aic 与 bic
+        都会偏向参数多的分布，此时用 ks 更稳。
+    bounds : tuple
+        分数的定义域，与 loc、scale 一起固定，避免 beta 把端点平移出界。
+
+    Returns
+    -------
+    pandas.DataFrame
+        按准则排序的拟合表，列为 dist、k、loglik、aic、bic、ks、p、params。
+        表上 ``attrs['chosen']`` 记选中的分布名，``attrs['note']`` 记退化原因。
+    """
+    from scipy import stats
+
+    s = np.asarray(score, dtype=float).ravel()
+    s = s[np.isfinite(s)]
+    if s.size == 0:
+        raise ValueError('输入为空')
+    lo, hi = float(bounds[0]), float(bounds[1])
+    if s.min() < lo or s.max() > hi:
+        raise ValueError('取值必须落在 %g 到 %g 之间' % (lo, hi))
+    if criterion not in ('aic', 'bic', 'ks'):
+        raise ValueError("criterion 只接受 'aic'、'bic'、'ks'，收到 %r" % (criterion,))
+
+    names = [_ALIAS.get(str(n), str(n)) for n in (candidates or _CANDIDATE_PRIOR)]
+    n = int(s.size)
+    rows, skipped = [], []
+    for name in names:
+        try:
+            params, k = _fit_one(name, s, stats, (lo, hi))
+        except (ValueError, RuntimeError, FloatingPointError) as exc:
+            skipped.append('%s: %s' % (name, exc))
+            continue
+        ll = _loglik(name, s, params, stats)
+        if not np.isfinite(ll):
+            skipped.append('%s: 似然不可计算' % name)
+            continue
+        ks = stats.kstest(s, name, args=params)
+        rows.append({
+            'dist': name, 'k': int(k), 'loglik': ll,
+            'aic': 2.0 * k - 2.0 * ll,
+            'bic': k * np.log(n) - 2.0 * ll if n > 1 else np.nan,
+            'ks': float(ks.statistic), 'p': float(ks.pvalue),
+            'params': params,
+        })
+
+    if not rows:
+        raise ValueError('全部候选分布都拟合失败：%s' % '；'.join(skipped))
+
+    table = pd.DataFrame(rows)
+    if criterion == 'ks':
+        table = table.sort_values(['p', 'aic'], ascending=[False, True])
+    else:
+        table = table.sort_values([criterion], ascending=True)
+    table = table.reset_index(drop=True)
+    table.attrs['chosen'] = str(table.loc[0, 'dist'])
+    table.attrs['criterion'] = criterion
+    table.attrs['n'] = n
+    table.attrs['note'] = '；'.join(skipped) if skipped else ''
+    if n < 20:
+        table.attrs['note'] = (table.attrs['note'] + '；' if table.attrs['note'] else '') + \
+            '样本仅 %d 条，拟合优度只作参考' % n
+    return table
+
+

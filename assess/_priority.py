@@ -135,76 +135,198 @@ def _weight_grid(constraint='w1>w2>w3', step=0.02):
     return sorted(set(grid))
 
 
+def _sample_weights(base, scheme, n, spread, seed, constraint):
+    """按方案生成权重样本，每行非负且和为 1。
+
+    网格与区间扰动沿用权重顺序约束。留一指标时约束本就失效，只查非负，
+    否则三种留一里有两种会被顺序约束整批滤掉。
+    """
+    base = np.asarray(base, dtype=float).ravel()
+    rng = np.random.default_rng(seed)
+    out = []
+
+    def strict(w):
+        if np.any(w < 0):
+            return False
+        if constraint in (None, ''):
+            return True
+        return w[0] > w[1] > w[2]
+
+    if scheme in ('grid', 'all'):
+        grid = _weight_grid(constraint)
+        if not grid:
+            raise ValueError('约束下没有可行权重')
+        if n >= len(grid):
+            out.extend(grid)
+        else:
+            idx = np.round(np.linspace(0, len(grid) - 1, n)).astype(int)
+            out.extend(grid[i] for i in idx)
+    if scheme in ('dirichlet', 'all'):
+        # 集中度取 40，均值落在基准权重附近，样本又不会全挤在一点
+        draws = rng.dirichlet(np.maximum(base, 1e-3) * 40.0, size=n)
+        out.extend(tuple(float(x) for x in d) for d in draws if strict(d))
+    if scheme in ('interval', 'all'):
+        lo = base * (1.0 - spread)
+        hi = base * (1.0 + spread)
+        draws = rng.uniform(lo, hi, size=(n, len(base)))
+        for d in draws:
+            total = float(d.sum())
+            if total <= 0:
+                continue
+            w = d / total
+            if strict(w):
+                out.append(tuple(float(x) for x in w))
+    if scheme in ('loo', 'all'):
+        for j in range(len(base)):
+            rest = np.delete(base, j)
+            share = rest / rest.sum() if rest.sum() > 0 else np.full(len(rest), 1.0 / len(rest))
+            w = np.zeros(len(base))
+            for i, s in zip([k for k in range(len(base)) if k != j], share):
+                w[i] = s
+            if np.all(w >= 0):
+                out.append(tuple(float(x) for x in w))
+    if not out:
+        out = [tuple(float(x) for x in base)]
+    return out
+
+
+def _pair_reversal(base_rank, rank):
+    """两两比较中排序翻转的配对比例。"""
+    n = len(rank)
+    if n < 2:
+        return 0.0
+    a = np.asarray(base_rank)[:, None] < np.asarray(base_rank)[None, :]
+    b = np.asarray(rank)[:, None] < np.asarray(rank)[None, :]
+    tri = np.triu(np.ones((n, n), dtype=bool), 1)
+    return float(np.sum((a != b) & tri) / float(np.sum(tri)))
+
+
 def weight_perturb(rf, n=23, weights=(0.5, 0.3, 0.2), topk=4,
-                   constraint='w1>w2>w3', normalize='minmax', min_docs=None):
+                   constraint='w1>w2>w3', normalize='minmax', min_docs=None,
+                   scheme='grid', spread=0.2, seed=0):
     """权重扰动下的排名稳定性。
 
-    在满足约束的权重网格上等距抽 n 组，逐组重算得分与排名，再与基准
-    权重下的排名做 Spearman 相关。相关性高只说明排序对权重不敏感，
-    不说明指标本身有效。
+    这是稳健性检验，不是融合方法合理性的证明。它回答的是「换个说得通的
+    权重，结论会不会翻」，不回答「该不该加权相加」。后者要看指标相关性、
+    无量纲化方式与融合基线，见 :func:`indicator_diagnostics`、
+    :func:`normalization_sensitivity` 与 :func:`fusion_baseline`。
+
+    Parameters
+    ----------
+    n : int
+        样本数。``scheme='grid'`` 时是等距抽取的组合数，其余方案是采样数。
+    scheme : {'grid', 'dirichlet', 'interval', 'loo', 'all'}
+        grid 在顺序约束下的权重网格上等距取点；dirichlet 以基准权重为均值
+        做 Dirichlet 采样；interval 在基准权重上下 ``spread`` 的区间内均匀
+        采样后归一；loo 逐个删掉指标并把权重按份额分给其余指标；all 合并
+        前四种。
+    spread : float
+        interval 方案的相对扰动幅度，0.2 表示上下各两成。
+    seed : int
+        采样种子，固定后同一输入必得同一批样本。
 
     Returns
     -------
     dict
-        weights 权重表，ranks 各组合的主题排名，spearman 逐组相关系数，
-        topk_freq 每个主题进入前 topk 的比例，base 基准排序。
+        base 基准表，base_rank 基准排名，weights 权重表，ranks 各样本排名，
+        spearman 与 kendall 逐样本秩相关，topk_freq 进前 topk 的比例，
+        topk_overlap 与基准前 topk 的重合率，reversal 两两翻转比例，
+        score_band 各主题得分区间，dispersion 各样本区分度，
+        report 汇总统计，summary 逐样本汇总表。
     """
+    from scipy.stats import kendalltau, spearmanr
+
     base = weighted_score(rf, weights=weights, normalize=normalize,
                           constraint=constraint, min_docs=min_docs)
     themes = base['name'].tolist()
     base_rank = pd.Series(base['rank'].to_numpy(), index=themes)
-
     norm_matrix = base[['R_norm', 'P_norm', 'F_norm']].to_numpy(dtype=float)
 
-    grid = _weight_grid(constraint)
-    if not grid:
-        raise ValueError('约束下没有可行权重')
-    if n >= len(grid):
-        picked = grid
-    else:
-        idx = np.round(np.linspace(0, len(grid) - 1, n)).astype(int)
-        picked = [grid[i] for i in idx]
-
     base_w = tuple(float(x) for x in np.asarray(weights, dtype=float).ravel())
+    picked = _sample_weights(base_w, scheme, n, spread, seed, constraint)
     if base_w not in picked:
         picked = [base_w] + picked
 
-    weight_rows = []
-    rank_cols = {}
-    spearman = []
+    weight_rows, rank_cols, spearman, kendall, reversal = [], {}, [], [], []
+    scores = []
     for i, w in enumerate(picked):
-        score = norm_matrix @ np.asarray(w, dtype=float)
+        wv = np.asarray(w, dtype=float)
+        score = norm_matrix @ wv
+        scores.append(score)
         order = np.argsort(-score, kind='mergesort')
         ranks = np.empty(len(score), dtype=int)
         ranks[order] = np.arange(1, len(score) + 1)
         col = 'w%d' % (i + 1)
         rank_cols[col] = ranks
-        weight_rows.append({'combo': col, 'w1': w[0], 'w2': w[1], 'w3': w[2]})
-
-        from scipy.stats import spearmanr
+        weight_rows.append({'combo': col, 'w1': wv[0], 'w2': wv[1], 'w3': wv[2]})
 
         rho = spearmanr(base_rank.to_numpy(), ranks).correlation
+        tau = kendalltau(base_rank.to_numpy(), ranks).correlation
         spearman.append({'combo': col, 'spearman': float(rho) if np.isfinite(rho) else np.nan})
+        kendall.append({'combo': col, 'kendall': float(tau) if np.isfinite(tau) else np.nan})
+        reversal.append({'combo': col, 'reversal': _pair_reversal(base_rank.to_numpy(), ranks)})
 
     ranks_df = pd.DataFrame(rank_cols, index=themes)
-    spearman_df = pd.DataFrame(spearman).set_index('combo')
     weights_df = pd.DataFrame(weight_rows).set_index('combo')
+    spearman_s = pd.DataFrame(spearman).set_index('combo')['spearman']
+    kendall_s = pd.DataFrame(kendall).set_index('combo')['kendall']
+    reversal_s = pd.DataFrame(reversal).set_index('combo')['reversal']
 
-    topk_freq = (ranks_df <= topk).mean(axis=1)
-    summary = weights_df.join(spearman_df)
     base_top = set(base_rank[base_rank <= topk].index)
     denom = float(max(1, len(base_top)))
-    summary['topk_overlap'] = [
-        len(set(ranks_df[c][ranks_df[c] <= topk].index) & base_top) / denom
-        for c in summary.index]
+    topk_freq = (ranks_df <= topk).mean(axis=1)
+    topk_overlap = pd.Series(
+        [len(set(ranks_df[c][ranks_df[c] <= topk].index) & base_top) / denom
+         for c in ranks_df.columns], index=ranks_df.columns)
+
+    summary = weights_df.join(spearman_s).join(kendall_s).join(reversal_s)
+    summary['topk_overlap'] = topk_overlap
+
+    score_mat = np.column_stack(scores)
+    band = pd.DataFrame({
+        'min': np.min(score_mat, axis=1),
+        'p5': np.percentile(score_mat, 5, axis=1),
+        'mean': np.mean(score_mat, axis=1),
+        'p95': np.percentile(score_mat, 95, axis=1),
+        'max': np.max(score_mat, axis=1),
+        'base': base['score'].to_numpy(),
+    }, index=themes)
+    band['shift'] = np.max(np.abs(score_mat - base['score'].to_numpy()[:, None]), axis=1)
+
+    std_each = np.std(score_mat, axis=0, ddof=1) if len(themes) > 1 else np.zeros(score_mat.shape[1])
+    base_std = float(np.std(base['score'].to_numpy(), ddof=1)) if len(themes) > 1 else 0.0
+    dispersion = pd.DataFrame({'combo': ranks_df.columns, 'std': std_each,
+                               'range': np.ptp(score_mat, axis=0)}).set_index('combo')
+    dispersion['std_ratio'] = (dispersion['std'] / base_std) if base_std > 1e-12 else np.nan
+
+    k_vals = kendall_s.to_numpy(dtype=float)
+    k_vals = k_vals[np.isfinite(k_vals)]
+    report = {
+        'scheme': scheme, 'n_samples': int(ranks_df.shape[1]),
+        'kendall_mean': float(np.mean(k_vals)) if k_vals.size else np.nan,
+        'kendall_p05': float(np.percentile(k_vals, 5)) if k_vals.size else np.nan,
+        'kendall_min': float(np.min(k_vals)) if k_vals.size else np.nan,
+        'topk_mean': float(topk_overlap.mean()),
+        'topk_min': float(topk_overlap.min()),
+        'reversal_mean': float(reversal_s.mean()),
+        'reversal_max': float(reversal_s.max()),
+        'std_ratio_min': float(np.nanmin(dispersion['std_ratio'])) if dispersion['std_ratio'].notna().any() else np.nan,
+        'base_std': base_std,
+    }
 
     return {
         'base': base,
         'base_rank': base_rank,
         'weights': weights_df,
         'ranks': ranks_df,
-        'spearman': spearman_df['spearman'],
+        'spearman': spearman_s,
+        'kendall': kendall_s,
         'topk_freq': topk_freq,
+        'topk_overlap': topk_overlap,
+        'reversal': reversal_s,
+        'score_band': band,
+        'dispersion': dispersion,
+        'report': report,
         'summary': summary,
     }
 

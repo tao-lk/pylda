@@ -1,0 +1,480 @@
+# -*- coding: utf-8 -*-
+"""指标融合的前提诊断、归一化敏感性与基线对比。
+
+权重扰动只能回答排序对权重是否敏感，不能回答加权相加是否成立。融合
+成立至少还要过四关：指标同向、量纲可比、指标不冗余、融合后仍有区分度，
+以及换一种融合方式结论是否还一样。本模块把这四件事拆成独立函数，各自
+出结论，不互相代言。
+
+本库的综合得分口径是优先级，R、P、F 三者都是越大越该先处理。若要用它
+做绩效评价，须用 invert 把成本型指标翻过来，否则方向是反的。
+"""
+
+import warnings
+
+import numpy as np
+import pandas as pd
+
+_NORMALIZERS = ('minmax', 'zscore', 'rank', 'max', 'sum', 'vector', 'log', 'none')
+
+
+def _plt():
+    from ._plot import _plt as base
+
+    return base()
+
+
+def _take(rf, indicators, min_docs, invert):
+    """取出参与计算的指标矩阵，按 invert 反向后返回表与矩阵。"""
+    if not isinstance(rf, pd.DataFrame):
+        raise TypeError('需要 rf_table 的输出，收到 %r' % type(rf).__name__)
+    missing = [c for c in indicators if c not in rf.columns]
+    if missing:
+        raise ValueError('rf 表缺少列 %s' % missing)
+
+    table = rf
+    if min_docs is not None:
+        table = table[table['n'] >= min_docs]
+    elif 'include' in table.columns:
+        table = table[table['include']]
+    table = table.copy()
+    if table.empty:
+        raise ValueError('没有满足条件的主题')
+
+    mat = table[list(indicators)].to_numpy(dtype=float)
+    for j, name in enumerate(indicators):
+        if name in set(invert or ()):
+            mat[:, j] = -mat[:, j]
+    return table, mat
+
+
+def _normalize(values, method, eps=1e-12):
+    v = np.asarray(values, dtype=float)
+    if method == 'minmax':
+        lo, hi = np.nanmin(v), np.nanmax(v)
+        if hi - lo <= eps:
+            warnings.warn('指标在全部主题上取值相同，归一后统一记为 0.5', RuntimeWarning,
+                          stacklevel=3)
+            return np.full_like(v, 0.5)
+        return (v - lo) / (hi - lo)
+    if method == 'zscore':
+        sd = np.nanstd(v, ddof=1) if len(v) > 1 else 0.0
+        if sd <= eps:
+            return np.zeros_like(v)
+        return (v - np.nanmean(v)) / sd
+    if method == 'rank':
+        if len(v) < 2:
+            return np.full_like(v, 0.5)
+        order = np.argsort(np.argsort(v, kind='mergesort'), kind='mergesort')
+        return order / float(len(v) - 1)
+    if method == 'max':
+        hi = np.nanmax(np.abs(v))
+        return v / hi if hi > eps else np.zeros_like(v)
+    if method == 'sum':
+        s = np.nansum(v)
+        return v / s if abs(s) > eps else np.zeros_like(v)
+    if method == 'vector':
+        nrm = float(np.sqrt(np.nansum(v ** 2)))
+        return v / nrm if nrm > eps else np.zeros_like(v)
+    if method == 'log':
+        # 先平移到非负再取对数，负值来自 invert 后的绩效口径
+        shifted = v - np.nanmin(v)
+        hi = float(np.nanmax(shifted))
+        return np.log1p(shifted) / np.log1p(hi) if hi > eps else np.zeros_like(v)
+    if method == 'none':
+        return v.astype(float)
+    raise ValueError('归一化只接受 %s，收到 %r' % ('、'.join(_NORMALIZERS), method))
+
+
+def _rank_of(score):
+    score = np.asarray(score, dtype=float)
+    order = np.argsort(-score, kind='mergesort')
+    rank = np.empty(len(score), dtype=int)
+    rank[order] = np.arange(1, len(score) + 1)
+    return rank, order
+
+
+def _standardize(mat):
+    """按列 z 标准化，零方差列按标准差 1 处理，避免除零。"""
+    m = np.asarray(mat, dtype=float)
+    mu = m.mean(axis=0)
+    sd = m.std(axis=0, ddof=1)
+    sd = np.where(sd > 1e-12, sd, 1.0)
+    return (m - mu) / sd
+
+
+def _vif(mat):
+    """用最小二乘算每个指标的方差膨胀因子，三列以内足够。"""
+    n, k = mat.shape
+    if k < 2 or n < 3:
+        return np.full(k, np.nan)
+    out = np.full(k, np.nan)
+    for j in range(k):
+        others = np.delete(mat, j, axis=1)
+        design = np.column_stack([np.ones(n), others])
+        coef, *_ = np.linalg.lstsq(design, mat[:, j], rcond=None)
+        pred = design @ coef
+        ss_res = float(np.sum((mat[:, j] - pred) ** 2))
+        ss_tot = float(np.sum((mat[:, j] - mat[:, j].mean()) ** 2))
+        if ss_tot <= 1e-12:
+            out[j] = np.inf
+            continue
+        r2 = 1.0 - ss_res / ss_tot
+        r2 = min(max(r2, 0.0), 1.0 - 1e-9)
+        out[j] = 1.0 / (1.0 - r2)
+    return out
+
+
+def indicator_diagnostics(rf, indicators=('R', 'P', 'F'), weights=None,
+                          min_docs=None, invert=(), corr_warn=0.9,
+                          vif_warn=10.0, cv_warn=0.1):
+    """指标相关性、冗余与区分度诊断。
+
+    这一组回答加权相加能否成立的前置条件：指标是否高度冗余、权重会不会
+    被相互抵消、融合后是否还有区分度。它不评价权重取值本身。
+
+    Parameters
+    ----------
+    rf : pandas.DataFrame
+        :func:`rf_table` 的输出。
+    indicators : tuple of str
+        参与融合的列名。
+    weights : tuple, optional
+        给了就一并给出该权重下的得分区分度，不给则跳过得分部分。
+    min_docs, invert
+        与 :func:`weighted_score` 同义，``invert`` 列出要改判为绩效口径的列。
+    corr_warn, vif_warn, cv_warn : float
+        告警阈值。相关绝对值、VIF、变异系数分别超过或低于它们时写入 notes。
+
+    Returns
+    -------
+    dict
+        corr_pearson、corr_spearman、vif、condition_number、dispersion、
+        score_dispersion、notes。
+    """
+    table, mat = _take(rf, indicators, min_docs, invert)
+    names = list(indicators)
+    frame = pd.DataFrame(mat, columns=names, index=table.index)
+    corr_p = frame.corr(method='pearson')
+    corr_s = frame.corr(method='spearman')
+
+    disp = pd.DataFrame({
+        'mean': frame.mean(), 'std': frame.std(ddof=1), 'min': frame.min(),
+        'max': frame.max(), 'range': frame.max() - frame.min(),
+    })
+    disp['cv'] = np.where(disp['mean'].abs() > 1e-12, disp['std'] / disp['mean'].abs(), np.nan)
+    disp['unique_share'] = [frame[c].nunique(dropna=True) / float(len(frame)) for c in names]
+
+    out = {
+        'corr_pearson': corr_p,
+        'corr_spearman': corr_s,
+        'vif': pd.Series(_vif(mat), index=names),
+        # 直接对原始矩阵求条件数会被量纲主导，R 的量级比 F 大两个数量级，
+        # 得出的天文数字没有解释意义。按列标准化后再求，衡量的是共线程度
+        'condition_number': float(np.linalg.cond(_standardize(mat))),
+        'dispersion': disp,
+        'table': table,
+        'notes': [],
+    }
+
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
+            r = float(corr_p.loc[a, b])
+            if np.isfinite(r) and abs(r) >= corr_warn:
+                out['notes'].append('%s 与 %s 相关 %.2f，权重可能相互抵消' % (a, b, r))
+    for c in names:
+        v = out['vif'][c]
+        if np.isfinite(v) and v >= vif_warn:
+            out['notes'].append('%s 的 VIF 为 %.1f，与其他指标高度共线' % (c, v))
+        cv = disp.loc[c, 'cv']
+        if np.isfinite(cv) and abs(cv) < cv_warn:
+            out['notes'].append('%s 的变异系数 %.3f，区分度偏低' % (c, cv))
+
+    if weights is not None:
+        w = np.asarray(weights, dtype=float).ravel()
+        if len(w) != len(names):
+            raise ValueError('权重数量与指标数量不一致')
+        norm = np.column_stack([_normalize(mat[:, j], 'minmax') for j in range(len(names))])
+        score = norm @ w
+        out['score_dispersion'] = {
+            'std': float(np.std(score, ddof=1)) if len(score) > 1 else 0.0,
+            'range': float(np.ptp(score)),
+            'cv': float(np.std(score, ddof=1) / abs(np.mean(score)))
+            if len(score) > 1 and abs(np.mean(score)) > 1e-12 else np.nan,
+            'top_gap': float(np.sort(score)[-1] - np.sort(score)[-2]) if len(score) > 1 else np.nan,
+        }
+        if np.isfinite(out['score_dispersion']['cv']) and out['score_dispersion']['cv'] < cv_warn:
+            out['notes'].append('融合得分的变异系数 %.3f，主题被压成近乎同分' % out['score_dispersion']['cv'])
+    return out
+
+
+def normalization_sensitivity(rf, weights=(0.5, 0.3, 0.2),
+                              methods=('minmax', 'zscore', 'rank', 'vector', 'log'),
+                              indicators=('R', 'P', 'F'), invert=(), min_docs=None):
+    """换一种无量纲化方法，排序是否还一样。
+
+    同一批权重下逐法重算，两两比 Kendall 秩相关，并给出相对第一法的最大
+    位移。minmax、max、sum、zscore 都是逐指标的仿射变换，同一方法用于
+    全部指标时排序完全不变，这是数学结论而不是稳健性的证据；真正会动排序
+    的是 rank、vector、log 这类非线性缩放，它们改变指标间距。相关性低说明
+    结论取决于归一方式，报告必须写明用的是哪一种。
+    """
+    from scipy.stats import kendalltau
+
+    methods = list(methods)
+    for m in methods:
+        if m not in _NORMALIZERS:
+            raise ValueError('归一化只接受 %s，收到 %r' % ('、'.join(_NORMALIZERS), m))
+    table, mat = _take(rf, indicators, min_docs, invert)
+    w = np.asarray(weights, dtype=float).ravel()
+    if len(w) != mat.shape[1]:
+        raise ValueError('权重数量与指标数量不一致')
+
+    scores, ranks = {}, {}
+    themes = table['name'].tolist()
+    for m in methods:
+        norm = np.column_stack([_normalize(mat[:, j], m) for j in range(mat.shape[1])])
+        s = norm @ w
+        scores[m] = s
+        ranks[m] = _rank_of(s)[0]
+
+    rank_df = pd.DataFrame(ranks, index=themes)
+    score_df = pd.DataFrame(scores, index=themes)
+    tau = pd.DataFrame(np.eye(len(methods)), index=methods, columns=methods)
+    for i, a in enumerate(methods):
+        for b in methods[i + 1:]:
+            t = kendalltau(rank_df[a], rank_df[b]).correlation
+            tau.loc[a, b] = tau.loc[b, a] = float(t) if np.isfinite(t) else np.nan
+
+    ref = methods[0]
+    shift = (rank_df.sub(rank_df[ref], axis=0)).abs()
+    return {
+        'ranks': rank_df, 'scores': score_df, 'kendall': tau,
+        'max_shift': shift.max(axis=0),
+        'reference': ref,
+    }
+
+
+def entropy_weights(matrix, eps=1e-12):
+    """熵权法。输入须非负，先 minmax 到 0 到 1 再平移 eps。
+
+    熵权只看各指标自身的离散程度，不看指标之间关系，冗余指标会被重复
+    计权，因此它只适合与相关系数矩阵一起读。
+    """
+    m = np.asarray(matrix, dtype=float)
+    if m.ndim != 2:
+        raise ValueError('需要二维矩阵')
+    if np.any(m < 0):
+        raise ValueError('熵权要求非负，请先归一化')
+    n = m.shape[0]
+    p = m + eps
+    p = p / p.sum(axis=0, keepdims=True)
+    e = -(p * np.log(p)).sum(axis=0) / np.log(n) if n > 1 else np.zeros(m.shape[1])
+    d = np.clip(1.0 - e, 0.0, None)
+    if d.sum() <= eps:
+        return np.full(m.shape[1], 1.0 / m.shape[1])
+    return d / d.sum()
+
+
+def critic_weights(matrix):
+    """CRITIC 法。权重正比于对比强度乘冲突性。
+
+    对比强度取标准差，冲突性取与其他指标相关系数补数之和。与熵权相比
+    它考虑冗余，因此两个强相关指标不会各拿一份完整权重。
+    """
+    m = np.asarray(matrix, dtype=float)
+    if m.ndim != 2:
+        raise ValueError('需要二维矩阵')
+    if m.shape[1] == 1:
+        return np.array([1.0])
+    sd = np.std(m, axis=0, ddof=1) if m.shape[0] > 1 else np.ones(m.shape[1])
+    corr = np.corrcoef(m, rowvar=False)
+    corr = np.nan_to_num(corr, nan=0.0)
+    conflict = (1.0 - corr).sum(axis=0)
+    info = np.clip(sd, 0.0, None) * np.clip(conflict, 0.0, None)
+    if info.sum() <= 1e-12:
+        return np.full(m.shape[1], 1.0 / m.shape[1])
+    return info / info.sum()
+
+
+def _topsis(norm, weights):
+    v = norm * weights
+    best = v.max(axis=0)
+    worst = v.min(axis=0)
+    d_best = np.sqrt(((v - best) ** 2).sum(axis=1))
+    d_worst = np.sqrt(((v - worst) ** 2).sum(axis=1))
+    denom = d_best + d_worst
+    return np.where(denom > 1e-12, d_worst / denom, 0.5)
+
+
+def fusion_baseline(rf, weights=(0.5, 0.3, 0.2),
+                    methods=('weighted', 'equal', 'topsis', 'geomean',
+                             'entropy', 'critic', 'single'),
+                    indicators=('R', 'P', 'F'), invert=(), min_docs=None,
+                    eps=1e-6):
+    """与等权、TOPSIS、几何平均等基线对比。
+
+    各法共用同一份方向处理与同一批主题，只换融合方式。输出两两 Kendall
+    相关与排名表，相关性高说明结论不依赖某一种融合，低则说明融合方式的
+    选择本身就是结论的一部分，必须写进方法。
+
+    Parameters
+    ----------
+    weights : tuple
+        加权法的权重，同时作为熵权与 CRITIC 以外的对照。
+    methods : tuple of str
+        可取 weighted、equal、topsis、geomean、entropy、critic、single。
+        给 single 时每个指标各出一列单指标排名。
+
+    Returns
+    -------
+    dict
+        ranks、scores、kendall、weights_used、table。
+    """
+    from scipy.stats import kendalltau
+
+    table, mat = _take(rf, indicators, min_docs, invert)
+    names = list(indicators)
+    themes = table['name'].tolist()
+    w = np.asarray(weights, dtype=float).ravel()
+    if len(w) != len(names):
+        raise ValueError('权重数量与指标数量不一致')
+
+    norm = np.column_stack([_normalize(mat[:, j], 'minmax') for j in range(len(names))])
+    known = ('weighted', 'equal', 'topsis', 'geomean', 'entropy', 'critic', 'single')
+    bad = [m for m in methods if m not in known]
+    if bad:
+        raise ValueError('未知的融合方式 %s，可选 %s' % (bad, '、'.join(known)))
+
+    scores, weights_used = {}, {'weighted': tuple(float(x) for x in w)}
+    if 'weighted' in methods:
+        scores['weighted'] = norm @ w
+    if 'equal' in methods:
+        eq = np.full(len(names), 1.0 / len(names))
+        weights_used['equal'] = tuple(float(x) for x in eq)
+        scores['equal'] = norm @ eq
+    if 'topsis' in methods:
+        scores['topsis'] = _topsis(norm, w)
+    if 'geomean' in methods:
+        scores['geomean'] = np.exp(np.log(norm + eps) @ w)
+    if 'entropy' in methods:
+        we = entropy_weights(norm)
+        weights_used['entropy'] = tuple(float(x) for x in we)
+        scores['entropy'] = norm @ we
+    if 'critic' in methods:
+        wc = critic_weights(norm)
+        weights_used['critic'] = tuple(float(x) for x in wc)
+        scores['critic'] = norm @ wc
+    if 'single' in methods:
+        for j, c in enumerate(names):
+            scores['single_' + c] = norm[:, j]
+
+    score_df = pd.DataFrame(scores, index=themes)
+    rank_df = score_df.apply(lambda col: pd.Series(_rank_of(col.to_numpy())[0],
+                                                   index=themes), axis=0)
+
+    cols = list(rank_df.columns)
+    tau = pd.DataFrame(np.eye(len(cols)), index=cols, columns=cols)
+    for i, a in enumerate(cols):
+        for b in cols[i + 1:]:
+            t = kendalltau(rank_df[a], rank_df[b]).correlation
+            tau.loc[a, b] = tau.loc[b, a] = float(t) if np.isfinite(t) else np.nan
+
+    return {
+        'ranks': rank_df, 'scores': score_df, 'kendall': tau,
+        'weights_used': weights_used, 'table': table,
+    }
+
+
+def plot_fusion(result, figsize=(11.4, 4.6), cmap='YlGnBu', annotate=True):
+    """左panel 画各方法的主题排名，右panel 画两两 Kendall 矩阵。
+
+    排名用反向色阶，颜色越深名次越靠前。右panel 只看上三角之外的对称格，
+    从 1 到 0.5 一路变浅，低于 0.6 说明换一种融合方式结论就会变。
+    """
+    plt = _plt()
+    ranks = result['ranks']
+    tau = result['kendall']
+
+    fig, (ax_l, ax_r) = plt.subplots(1, 2, figsize=figsize,
+                                     gridspec_kw={'width_ratios': [1.05, 1.0]})
+    image = ax_l.imshow(ranks.to_numpy(), cmap=cmap, aspect='auto', vmin=1,
+                        vmax=float(ranks.to_numpy().max()))
+    ax_l.set_xticks(np.arange(ranks.shape[1]))
+    ax_l.set_xticklabels(ranks.columns, rotation=35, ha='right', fontsize=8)
+    ax_l.set_yticks(np.arange(ranks.shape[0]))
+    ax_l.set_yticklabels(ranks.index, fontsize=8)
+    ax_l.set_title('各融合方式下的名次', fontsize=10)
+    if annotate:
+        for i in range(ranks.shape[0]):
+            for j in range(ranks.shape[1]):
+                v = int(ranks.iat[i, j])
+                ax_l.text(j, i, str(v), ha='center', va='center', fontsize=7,
+                          color='white' if v <= ranks.to_numpy().max() * 0.45 else '#333333')
+    fig.colorbar(image, ax=ax_l, fraction=0.035, pad=0.02).set_label('名次', fontsize=8)
+
+    im2 = ax_r.imshow(tau.to_numpy(), cmap='magma', aspect='auto',
+                      vmin=min(0.0, float(np.nanmin(tau.to_numpy()))), vmax=1.0)
+    ax_r.set_xticks(np.arange(tau.shape[1]))
+    ax_r.set_xticklabels(tau.columns, rotation=35, ha='right', fontsize=8)
+    ax_r.set_yticks(np.arange(tau.shape[0]))
+    ax_r.set_yticklabels(tau.index, fontsize=8)
+    ax_r.set_title('两两 Kendall 秩相关', fontsize=10)
+    if annotate:
+        for i in range(tau.shape[0]):
+            for j in range(tau.shape[1]):
+                v = float(tau.iat[i, j])
+                ax_r.text(j, i, '%.2f' % v, ha='center', va='center', fontsize=7,
+                          color='white' if v < 0.6 else '#222222')
+    fig.colorbar(im2, ax=ax_r, fraction=0.035, pad=0.02).set_label('Kendall τ', fontsize=8)
+
+    fig.tight_layout()
+    return fig, (ax_l, ax_r)
+
+
+def plot_perturb(result, figsize=(11.4, 4.4), bins=16, sort_by='base'):
+    """左panel 画各主题得分的扰动区间，右panel 画样本秩相关分布。
+
+    区间取 5 到 95 分位，两端须与中位数一起读：区间宽说明这个主题的名次
+    换权重就会松动，区间窄也不代表融合方式合理，只说明它对权重不敏感。
+    """
+    plt = _plt()
+    band = result['score_band']
+    if sort_by == 'base':
+        band = band.sort_values('base', ascending=True)
+    kendall = result['kendall'].dropna()
+
+    fig, (ax_l, ax_r) = plt.subplots(1, 2, figsize=figsize,
+                                     gridspec_kw={'width_ratios': [1.15, 1.0]})
+    y = np.arange(len(band))
+    ax_l.hlines(y, band['p5'], band['p95'], color='#8FA6BF', linewidth=5, alpha=0.85,
+                label='5 到 95 分位')
+    ax_l.hlines(y, band['min'], band['max'], color='#B9C7D6', linewidth=1.2)
+    ax_l.plot(band['base'], y, 'o', color='#2F5597', markersize=5, label='基准得分')
+    ax_l.set_yticks(y)
+    ax_l.set_yticklabels(band.index, fontsize=8)
+    ax_l.set_xlabel('综合得分')
+    ax_l.set_title('权重扰动下的得分区间', fontsize=10)
+    ax_l.grid(axis='x', linestyle=':', alpha=0.4)
+    ax_l.legend(fontsize=8, frameon=False, loc='lower right')
+    if len(band) <= 12:
+        for yi, (_, r) in zip(y, band.iterrows()):
+            ax_l.annotate('%+.2f' % r['shift'], (r['max'], yi), xytext=(3, 0),
+                          textcoords='offset points', fontsize=7, va='center',
+                          color='#666666')
+
+    ax_r.hist(kendall.to_numpy(), bins=bins, color='#7A9E7E', alpha=0.65,
+              edgecolor='white', linewidth=0.6)
+    mean = float(kendall.mean()) if len(kendall) else np.nan
+    if np.isfinite(mean):
+        ax_r.axvline(mean, color='#2F5597', linestyle='--', linewidth=1.2,
+                     label='均值 %.3f' % mean)
+        ax_r.axvline(float(np.percentile(kendall, 5)), color='#C0504D', linestyle=':',
+                     linewidth=1.2, label='5 分位 %.3f' % np.percentile(kendall, 5))
+    ax_r.set_xlabel('与基准的 Kendall τ')
+    ax_r.set_ylabel('样本数')
+    ax_r.set_title('秩相关分布', fontsize=10)
+    ax_r.legend(fontsize=8, frameon=False, loc='upper left')
+
+    fig.tight_layout()
+    return fig, (ax_l, ax_r)

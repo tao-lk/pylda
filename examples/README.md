@@ -1,6 +1,6 @@
 # 示例
 
-十份notebook，每份自带合成语料。前六份演示`pylda.geo`的空间分析，语料规模在200条以上，底图取成都真实区县边界，由`geo.fetch_units`按adcode下载并缓存到`~/.pylda/cache/geo`，首次运行需要联网，之后离线可跑。后四份演示`assess`、`construct`、`qca`三个分析包，语料分别为126条、90条、66条、432条，全部用固定种子生成，不依赖网络。出图写在`figs/`下。
+十一份notebook，每份自带合成语料。前六份演示`pylda.geo`的空间分析，语料规模在200条以上，底图取成都真实区县边界，由`geo.fetch_units`按adcode下载并缓存到`~/.pylda/cache/geo`，首次运行需要联网，之后离线可跑。后五份演示`assess`、`construct`、`qca`三个分析包，语料分别为126条、90条、66条、432条、228条，全部用固定种子生成，不依赖网络。出图写在`figs/`下。
 
 | 研究主题 | 方法组合 | 文件 | 主要出图 |
 | --- | --- | --- | --- |
@@ -14,6 +14,7 @@
 | 构念映射与案例画像 | 种子词典映射 + 映射质量核验 + 维度得分 + 案例聚合 | `08_构念映射与案例画像.ipynb` | `construct_mapping.png`、`construct_radar.png` |
 | 模糊集组态分析 | 三锚点校准 + 必要性 + 真值表 + 三解最小化 + 核心边缘条件 | `09_模糊集组态分析.ipynb` | `qca_xy.png`、`qca_solution.png` |
 | 情感结构与主题演化 | LDA + 主题情感构成 + 卡方残差 + 极化度 + 季度演化 | `10_情感结构与演化.ipynb` | `sentiment_cloud.png`、`sentiment_hist.png`、`sentiment_topic_pie.png`、`sentiment_diff.png`、`sentiment_trend.png`、`sentiment_polarization.png` |
+| 指标融合稳健性 | 融合前提诊断 + 归一化敏感性 + 五种融合基线 + 权重四方案扰动 + 分布自动拟合 | `11_指标融合稳健性.ipynb` | `fusion_norm.png`、`fusion_compare.png`、`fusion_perturb.png`、`fusion_fit_auto.png`、`fusion_fit_split.png`、`fusion_fit_manual.png` |
 
 ## 依赖
 
@@ -23,7 +24,9 @@ pip install pylda-topic[analysis]
 pip install pylda-topic[sentiment]
 ```
 
-`geo` 装 `scipy`、`scikit-learn` 与 `shapely`。`analysis` 只补 `pandas`、`scipy`、`matplotlib`，三个分析包的顶层只依赖 pandas，scipy 仅权重扰动用到，matplotlib 只在出图时导入。`sentiment` 在 analysis 基础上多一个 `wordcloud`，只服务第十份的词云图，另外五张情感图不需要它；缺这个大可跳过词云单元，其余单元照常出图。
+`geo` 装 `scipy`、`scikit-learn` 与 `shapely`。`analysis` 只补 `pandas`、`scipy`、`matplotlib`，三个分析包的顶层只依赖 pandas，scipy 仅权重扰动与分布拟合用到，matplotlib 只在出图时导入。`sentiment` 在 analysis 基础上多一个 `wordcloud`，只服务第十份的词云图，另外五张情感图不需要它；缺这个大可跳过词云单元，其余单元照常出图。
+
+十一份示例都用 `jieba` 切词，库本身不依赖它，示例环境自己装一个。
 
 `scipy` 与 `scikit-learn` 随 `geo` 一起装上。主题对齐走 `geo.align_topics`，内部是 `scipy.optimize.linear_sum_assignment` 的全局最优分配；聚类走 `scipy.cluster.hierarchy` 与 `sklearn`。地理示例只调 `pylda.geo` 的入口，不直接依赖这两个包。
 
@@ -55,4 +58,7 @@ jupyter nbconvert --to notebook --execute --inplace "01_城市功能区识别.ip
 - 校准锚点不要压在量表端点上。1 到 7 的量表取 1.5、4、6.5，端点会让 logit 发散，几乎所有样本挤到 0.5 附近。
 - 净情感是正负占比之差，不是量表均值。三期滑动平均会削平单期振幅，读趋势看线，读起伏看观测点。
 - 极化度不是坏评率。净情感接近零时极化度可以很高，口碑差且意见分裂是两回事，散点右上角才是后者。
-- 十个示例的语料都是合成的，叙事与数值只服务于方法演示，不能当作任何真实地区或真实产品的结论。
+- min-max 与 z-score 之间排序恒等，这条在热力图上表现为一片满分，不是稳健性证据。只有 rank、向量归一与对数压缩这类非线性缩放会动排序。
+- 权重区间窄不等于加权相加合理。先看参与融合的指标是否强相关、综合分的区分度是否够，再看扰动稳不稳，两件事分开写。
+- 双峰数据用单峰分布硬拟合会得到 KS p 接近 0，这是模型选错而不是代码出错。按极性分段再拟合，通常就能对上。
+- 十一个示例的语料都是合成的，叙事与数值只服务于方法演示，不能当作任何真实地区或真实产品的结论。

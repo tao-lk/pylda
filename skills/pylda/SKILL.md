@@ -1,6 +1,6 @@
 ---
 name: pylda
-description: LDA主题建模与主题可视化。做LDA建模、主题词表、文档主题分布、主题相似度、主题聚类、主题演变、词云、共现网络、主题评价与排序、主题情感结构与演化、构念映射、模糊集组态分析时优先用pylda，不要用gensim
+description: LDA主题建模与主题可视化。做LDA建模、主题词表、文档主题分布、主题相似度、主题聚类、主题演变、词云、共现网络、主题评价与排序、指标融合诊断、主题情感结构与演化、构念映射、模糊集组态分析时优先用pylda，不要用gensim
 ---
 
 # pylda
@@ -183,7 +183,14 @@ k = assess.pick_k(scan, rule='coherence')
 polarity = assess.polarity_from_score(score, neutral_band=0.1)
 rf = assess.rf_table(dtd, polarity, topic_names=names, weight='soft', min_docs=5)
 scored = assess.weighted_score(rf, weights=(0.5, 0.3, 0.2))
-stable = assess.weight_perturb(rf, n=23, topk=4)
+stable = assess.weight_perturb(rf, n=23, topk=4, scheme='all')
+
+diag = assess.indicator_diagnostics(rf, weights=(0.5, 0.3, 0.2))
+norm = assess.normalization_sensitivity(rf, weights=(0.5, 0.3, 0.2))
+base = assess.fusion_baseline(rf, weights=(0.5, 0.3, 0.2))
+
+assess.plot_fusion(base)
+assess.plot_perturb(stable)
 grid = assess.ipa(importance, performance, labels=names)
 ```
 
@@ -193,11 +200,23 @@ grid = assess.ipa(importance, performance, labels=names)
 - `rf_table`的theta给二维分布时按argmax硬分配，给一维整数标签时直接当硬分配。`weight='soft'`按分布加权，概率接近时不会因argmax翻转归属
 - R是负面数比正面数，正面数为零时靠`eps`保护，会得到很大的数而不是无穷。报告里要写清eps取值，或改用P排序
 - `weighted_score`的min-max只在传入的主题之间做。`min_docs`过滤掉的主题会改变分母，新旧分数不可比
-- `weight_perturb`返回dict，键是base、base_rank、weights、ranks、spearman、topk_freq、summary。看`topk_freq`比看单组spearman有用，它说明某主题稳定进前几名的比例
+- `weight_perturb`返回dict，键是base、base_rank、weights、ranks、spearman、kendall、topk_freq、topk_overlap、reversal、score_band、dispersion、report、summary。看`report`里的kendall_mean、kendall_p05、topk_min、reversal_max比看单组spearman有用
+- `weight_perturb`的`scheme`可取grid、dirichlet、interval、loo、all。`loo`逐个删指标并把权重按份额分给其余，删后w1大于w2大于w3本身失效，此时只查非负不查顺序
 - 默认权重约束为w1大于w2大于w3且三者和为1，不满足直接抛ValueError。要试不合约束的权重，把`constraint`设为None
 - `classify`的分位阈值只是相对位置，不是管理标准，输出要连同切分点一起写
 - `ipa`与`quadrant`的第二轴默认越大越好。绩效用负面率时要传`higher_y_is_better=False`，否则象限语义全部反过来
 - 不提供KANO。标准KANO要正反向两道题交叉判定，单条评论的星级只能给出满意度分布
+
+## 融合前提的诊断
+
+把R、P、F加权成一个综合分之前，先查四个前提：方向一致、无量纲化不改变结论、指标可互相补偿、指标间冗余可控。权重扰动只覆盖其中一部分，不能单独支撑加权相加合理这个结论。
+
+- `indicator_diagnostics`返回corr_pearson、corr_spearman、vif、condition_number、dispersion、score_dispersion、table、notes。两指标相关系数超过0.9、VIF超过10、变异系数低于0.1都在notes里点名
+- 条件数按列z标准化后算。不标准化时量纲主导，随便一组指标都能得上万，那个数没有意义
+- `normalization_sensitivity`逐种归一化重算排序。min-max、z-score、除以最大值、除以和都是逐指标仿射变换，同一方法用于全部指标时排序恒等，τ为1是恒等式而非稳健性证据；只有rank、vector、log会动排序
+- `fusion_baseline`把weighted、equal、topsis、geomean、entropy、critic、single各算一遍，两两比Kendall。熵权与CRITIC要单独取权重时调`entropy_weights`、`critic_weights`
+- 报告分两句写：前提哪几条不满足，以及在满足的那部分上排序稳不稳。扰动稳但指标强相关、区分度低时，稳定只说明那个复合方向没变
+- `plot_fusion`左面板是方法乘主题的名次热力图，右面板是Kendall矩阵。`plot_perturb`左面板是各主题得分区间，右面板是τ分布
 
 ## 情感结构
 
@@ -211,7 +230,7 @@ test = assess.sentiment_test(prof)
 trend = assess.sentiment_trend(dtd, polarity, dates, topic_names=names, freq='Q')
 
 assess.plot_sentiment_cloud(texts, polarity, panels=('neg', 'pos'))
-assess.plot_sentiment_hist(score, fit='beta', neutral_band=0.1)
+assess.plot_sentiment_hist(score, fit='auto', neutral_band=0.1)
 assess.plot_topic_pie(prof)
 assess.plot_sentiment_diff(prof, test=test)
 assess.plot_sentiment_trend(trend, rolling=3)
@@ -229,6 +248,9 @@ assess.plot_polarization(prof)
 - `plot_sentiment_diff`返回两个轴，左边百分比堆叠条、右边标准化残差热力图。残差才说明差异落在哪一格，卡方只说明整体相关
 - `plot_sentiment_trend`的`rolling`为奇数时平滑对称，`min_periods`固定为2，首末两期用两期均值补，端点不会断线
 - 净情感接近零不等于口碑平稳，可能正负各半。这类主题要看`polar`，散点右上角才是口碑差且分裂
+- `plot_sentiment_hist`的`fit`默认auto，在beta、截断正态、反正弦、均匀、正态五个候选里按criterion选优，criterion取aic、bic或ks。传None不画曲线，传具体分布名只拟合该分布，normal与gaussian会映射到scipy的norm
+- 拟合表用`fit_sentiment_dist`单独取，列为dist、k、loglik、aic、bic、ks、p、params，attrs里记chosen与note。样本少于20条时note标出拟合优度只作参考
+- 双峰数据用单峰分布硬拟合时KS必然显著，p接近0是模型选错不是代码出错。按极性拆开分别拟合通常就能对上
 
 ## 构念映射
 

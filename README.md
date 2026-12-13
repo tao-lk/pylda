@@ -570,6 +570,13 @@ scan = assess.k_scan(corpus, dictionary, texts=texts, ks=range(3, 11))
 rf = assess.rf_table(theta, polarity, topic_names=names)
 scored = assess.weighted_score(rf, weights=(0.5, 0.3, 0.2))
 stable = assess.weight_perturb(rf, n=23, topk=4)
+
+diag = assess.indicator_diagnostics(rf, weights=(0.5, 0.3, 0.2))
+norm = assess.normalization_sensitivity(rf, weights=(0.5, 0.3, 0.2))
+base = assess.fusion_baseline(rf, weights=(0.5, 0.3, 0.2))
+
+assess.plot_fusion(base)
+assess.plot_perturb(stable)
 ```
 
 `theta`是文档主题分布，`polarity`是每文档的情感极性，取值1表示正向、-1表示负向、0表示中性。情感来源不设限，词典分、预训练概率、星级换算都可以，先用`polarity_from_score`把0到1的概率转成极性。
@@ -596,8 +603,10 @@ assess.plot_sentiment_trend(trend)
 | 情感结构 | `polarization`、`sentiment_profile`、`sentiment_test`、`sentiment_trend` |
 | 象限 | `quadrant`、`ipa` |
 | 三维指标与排序 | `rf_table`、`weighted_score`、`weight_perturb`、`classify` |
+| 融合诊断与基线 | `indicator_diagnostics`、`normalization_sensitivity`、`fusion_baseline`、`entropy_weights`、`critic_weights`、`fit_sentiment_dist` |
 | 出图 | `plot_kscan`、`plot_quadrant`、`plot_priority` |
 | 情感出图 | `plot_sentiment_cloud`、`plot_sentiment_hist`、`plot_topic_pie`、`plot_sentiment_diff`、`plot_sentiment_trend`、`plot_polarization` |
+| 融合出图 | `plot_fusion`、`plot_perturb` |
 
 ### 数值口径
 
@@ -606,6 +615,26 @@ assess.plot_sentiment_trend(trend)
 - `weighted_score`的min-max只在参与排序的主题之间做，加进新主题后旧分数不可直接沿用
 - `weight_perturb`在满足`w1 > w2 > w3`的权重网格上等距抽n组，网格是确定性的，同一输入必得同一组权重。Spearman只说明排序对权重不敏感，不说明指标有效
 - 不提供KANO。标准KANO靠正反向两道题交叉判定，用单条评论的星级分箱测出来的是满意度分布，套上Better与Worse公式会被误读成属性分类
+
+### 融合前提的诊断
+
+加权把`R`、`P`、`F`合成一个综合分，隐含四个前提：指标方向一致、无量纲化不改变结论、指标之间可互相补偿、指标间冗余可控。这四条都要查，权重扰动只覆盖其中一部分。
+
+- `indicator_diagnostics`给出Pearson与Spearman相关阵、VIF、条件数、综合分的标准差与变异系数。两指标相关系数超过0.9、VIF超过10、变异系数低于0.1这三条都在返回的`notes`里点名
+- 条件数按列z标准化后算。不标准化时量纲主导结果，随便一组指标都能算出上万，那个数没有意义
+- `normalization_sensitivity`逐种归一化重算排序。min-max、z-score、除以最大值、除以和都是逐指标的仿射变换，同一种方法用于全部指标时排序恒等，τ=1是恒等式而非稳健性证据；只有rank、向量归一与对数压缩这类非线性缩放会动排序
+- `fusion_baseline`把等权、TOPSIS、几何平均、熵权、CRITIC与单指标各算一遍，两两比Kendall。熵权与CRITIC自带权重，也可单独调用`entropy_weights`、`critic_weights`
+- `weight_perturb`的`scheme`可取`grid`、`dirichlet`、`interval`、`loo`、`all`。`loo`逐个删指标并把权重按份额分给其余，删掉之后`w1 > w2 > w3`本身失效，此时只查非负不查顺序约束
+- 扰动结果里的`report`含Kendall均值与5分位、Top-k重合率均值与最低、对子反转率均值与最高、区分度最低比值。报告要分两句写：前提哪几条不满足，以及在满足的那部分上排序稳不稳
+
+权重扰动是稳健性检验，不能单独证明加权相加合理。扰动稳定但指标强相关、区分度低时，稳定只说明那个复合方向没变。
+
+### 情感分布拟合的口径
+
+- `fit_sentiment_dist`默认在beta、截断正态、反正弦、均匀与正态五个候选里挑，`criterion`支持`aic`、`bic`、`ks`。样本少于20条时`attrs['note']`标出拟合优度只作参考
+- `plot_sentiment_hist`的`fit`默认`auto`，传`None`不画曲线，传具体分布名只拟合该分布。`normal`、`gaussian`这类全称会映射到scipy的`norm`
+- 双峰数据用单峰分布硬拟合时KS必然显著，p接近0不代表代码出错。按极性拆开分别拟合通常就能对上
+- 参数估计把`loc`与`scale`固定在定义域上，避免beta把端点平移出界；似然计算前把样本裁到开区间，防止边界点拉出负无穷
 
 ### 情感结构的口径
 
@@ -618,6 +647,8 @@ assess.plot_sentiment_trend(trend)
 ### 出图取舍
 
 只做六张：正负词云对照、直方图叠概率拟合、主题内占比饼、堆叠条配标准化残差、净情感演化、净情感乘极化度散点。三维情感散点与二维散点重复且读不准，情感雷达与`construct`的雷达重叠，逐主题逐极性的十八宫格词云在小面板上看不清字，这三类不做。
+
+融合层只做两张：`plot_fusion`画方法乘主题的名次热力图配Kendall矩阵，`plot_perturb`画各主题得分区间配τ分布。相关性热图与VIF条形图不做，诊断表已经在返回值里，画成图只是把数字换成色块。
 
 词云单独挂在`sentiment`这一档extras上，其余五图只要matplotlib。缺`wordcloud`时`plot_sentiment_cloud`抛带安装指引的ImportError，不静默返回空图。
 
