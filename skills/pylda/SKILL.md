@@ -85,28 +85,22 @@ print(model.show_topic(0, topn=10))
 ## 气泡图与补充视图
 
 ```python
-import numpy as np
 import pylda.vis
 
-ttd = np.asarray(model.get_topics(), dtype=float)
-dtd = np.array([[p for _, p in model.get_document_topics(d, minimum_probability=0.0)]
-                for d in corpus], dtype=float)
-dtd = dtd / dtd.sum(axis=1, keepdims=True)
-lengths = np.array([sum(c for _, c in d) for d in corpus], dtype=float)
-vocab = [dct[i] for i in range(len(dct))]
-tf = np.zeros(len(dct))
-for d in corpus:
-    for i, c in d:
-        tf[i] += c
+# 一步出单文件页面，五个矩阵在函数内按主题编号拼好
+html = pylda.vis.render_model(model, corpus, R=30, lang="zh",
+                              title="主题图谱", subtitle="语料 5942 篇")
+open("主题图.html", "w", encoding="utf-8").write(html)
 
+# 要补充视图时先取矩阵，再同时喂给 prepare 与 prepare_views
+ttd, dtd, lengths, vocab, tf = pylda.vis.model_matrices(model, corpus)
 data = pylda.vis.prepare(ttd, dtd, lengths, vocab, tf, R=30)
 views = pylda.vis.prepare_views(ttd, dtd, vocab, tf, corpus=texts)
 html = pylda.vis.prepared_data_to_html(data, viewer="plus", lang="zh",
                                        views=views, title="主题图谱")
-open("主题图.html", "w", encoding="utf-8").write(html)
 ```
 
-`minimum_probability=0.0`不能省。默认0.01会把小概率直接截成0，归一化后文档分布失真。
+`model_matrices`内部用`minimum_probability=0.0`，并按主题编号回填。手工写法`[[p for _, p in model.get_document_topics(d, minimum_probability=0.0)] for d in corpus]`在返回项不满主题数时会把列错位，不要再用。默认截断0.01同样会让文档分布失真。
 
 `prepare_views`要`corpus`才画共现网络，传分词列表；传BoW时同时给`id2word`。不传`views`就不会出现页签栏。
 

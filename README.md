@@ -10,7 +10,7 @@
 
 除包名外，模块路径、类名、方法签名、参数默认值、属性与数值行为均与gensim一致，既有代码仅需将`gensim`替换为`pylda`，其余部分无需改动。可视化部分独立为`pylda.vis`，`import pylda.vis`不再加载pyLDAvis。
 
-包版本由`pylda.__version__`给出，与上游4.4.0解耦，按本包节奏递增，当前为0.2.8。`utils.gensim_version`为同值别名，名称沿用上游，不作改动。
+包版本由`pylda.__version__`给出，与上游4.4.0解耦，按本包节奏递增，当前为0.2.9。`utils.gensim_version`为同值别名，名称沿用上游，不作改动。
 
 ![主题气泡图](https://raw.githubusercontent.com/tao-lk/pylda/main/images/bubble.png)
 
@@ -319,6 +319,24 @@ html = pylda.vis.prepared_data_to_html(data, lang="zh", views=views,
 | `views` | None | `prepare_views`的产物，提供后才出现页签 |
 | `template_type` | `"general"` | 仅在`viewer="classic"`时生效 |
 | `visid` | 随机 | 容器id，不可含空格 |
+
+### 从模型直接出图
+
+手工拼那五个矩阵容易出错，尤其是文档主题分布：`get_document_topics`在截断小概率时返回项不满主题数，按顺序取概率会把列错位。新增三个函数按主题编号回填，缺项补零，原有`prepare`与`prepared_data_to_html`的签名不变。
+
+| 函数 | 返回 | 用途 |
+| --- | --- | --- |
+| `model_matrices(model, corpus, id2word=None)` | 五个矩阵的元组 | 只想拿数据，自己再调`prepare`或`prepare_views` |
+| `prepare_model(model, corpus, id2word=None, R=30)` | `PreparedData` | 一步到位，其余参数透传给`prepare` |
+| `render_model(model, corpus, id2word=None, R=30, viewer="plus", lang="zh", title=None, subtitle=None)` | HTML字符串 | 一步出单文件页面，其余参数透传给`prepared_data_to_html` |
+
+```python
+html = pylda.vis.render_model(model, corpus, R=30, lang="zh",
+                              title="文旅事件主题图谱", subtitle="语料 5942 篇，K=3")
+pylda.vis.save_html(pylda.vis.prepare_model(model, corpus), "topic_map.html")
+```
+
+`corpus`接受词袋列表或稀疏矩阵行，`id2word`缺省取`model.id2word`。空文档的文档主题整行为零，不会因为除零产生NaN。
 
 ### 页面结构
 
