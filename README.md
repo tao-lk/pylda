@@ -10,7 +10,7 @@
 
 除包名外，模块路径、类名、方法签名、参数默认值、属性与数值行为均与gensim一致，既有代码仅需将`gensim`替换为`pylda`，其余部分无需改动。可视化部分独立为`pylda.vis`，`import pylda.vis`不再加载pyLDAvis。
 
-包版本由`pylda.__version__`给出，与上游4.4.0解耦，按本包节奏递增，当前为0.2.9。`utils.gensim_version`为同值别名，名称沿用上游，不作改动。
+包版本由`pylda.__version__`给出，与上游4.4.0解耦，按本包节奏递增，当前为0.2.10。`utils.gensim_version`为同值别名，名称沿用上游，不作改动。
 
 ![主题气泡图](https://raw.githubusercontent.com/tao-lk/pylda/main/images/bubble.png)
 
@@ -91,16 +91,16 @@ PyPI上的项目名为`pylda-topic`，导入名仍为`pylda`。`pylda`一名在P
 
 ```bash
 pip install pylda-topic
-pip install "pylda-topic[vis]"                             # 出图另需pandas、scikit-learn、numba等
-pip install "pylda-topic[geo]"                             # 地理分析，matplotlib静态图
-pip install "pylda-topic[geo3d]"                           # 地理分析的三维立方体，需要plotly
-pip install "pylda-topic[geoall]"                          # 上面两者合并
-pip install "pylda-topic[analysis]"                        # 评价、构念映射与模糊集比较
+pip install "pylda-topic[vis]"                             # 可视化补充视图，另需pandas、scikit-learn、jinja2、numba等
+pip install "pylda-topic[geo]"                             # 地理分析静态图，pandas、scikit-learn、shapely、matplotlib
+pip install "pylda-topic[geo3d]"                           # 只补plotly，三维立方体用，须与geo同装
+pip install "pylda-topic[geoall]"                          # geo与geo3d合并，一次装全
+pip install "pylda-topic[analysis]"                        # 评价、构念映射与模糊集比较，pandas、scipy、matplotlib
 pip install "pylda-topic[sentiment]"                       # 情感层词云，另含analysis档的全部依赖
 uv add pylda-topic                                        # uv读取同一个index
 ```
 
-地理分析按功能拆档，裸装`pylda`不会拉任何一个新依赖；`pylda.geo`的顶层不导入重依赖，缺包时在调用处给出带extras名的提示。`analysis`档装pandas、scipy与matplotlib，三个分析包的顶层只依赖pandas，scipy仅`weight_perturb`用到，matplotlib仅在出图时导入。`sentiment`档在`analysis`基础上多一个wordcloud，情感层的另外五张图不依赖它。
+地理分析按功能拆档，裸装`pylda`不会拉任何一个新依赖；`pylda.geo`的顶层不导入重依赖，缺包时在调用处给出带extras名的提示。`geo3d`只补plotly，单独安装不含geo那四项，要三维立方体就装`geoall`，或写成`"pylda-topic[geo,geo3d]"`。scipy在`install_requires`里，不属于任何extras，assess的秩相关检验、情感卡方与分布拟合、geo的Moran与Mann-Kendall都依赖它。`analysis`档另外装pandas与matplotlib，三个分析包的顶层只依赖pandas，matplotlib仅在出图时导入。`sentiment`档在`analysis`基础上多一个wordcloud，情感层的另外五张图不依赖它。
 
 国内网络可更换索引，腾讯云在实测中速度最快，阿里云可作为备用：
 
