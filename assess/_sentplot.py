@@ -11,6 +11,8 @@ import os
 
 import numpy as np
 
+from .._draw import matrix_text_color
+
 POS = '#4C9A6A'
 NEG = '#C0504D'
 NEU = '#9AA0A6'
@@ -255,19 +257,65 @@ def plot_sentiment_hist(score, bins=24, fit='auto', neutral_band=0.0,
     return ax
 
 
-def plot_topic_pie(profile, min_docs=1, ax=None, figsize=None, title=True):
+def _topic_row(table, key):
+    """按主题名或位置取行，两种写法都收，找不到就点名报错。"""
+    names = table['name'].astype(str).tolist()
+    if isinstance(key, (int, np.integer)):
+        if not -len(table) <= int(key) < len(table):
+            raise IndexError('主题位置 %d 越界，可选 0 到 %d' % (key, len(table) - 1))
+        return int(key)
+    if key not in names:
+        raise KeyError('主题名 %r 不在 profile 里，现有 %s' % (key, names))
+    return names.index(key)
+
+
+def plot_topic_pie(profile, min_docs=1, ax=None, figsize=None, title=True,
+                   topics=None, ncols=None, title_fontsize=10.5):
     """主题内情感占比的小多图饼。
 
-    样本不足的主题照样出面板，但在标题里标出文档数，避免把空饼当成
-    无情感。主题数超过六个时列数固定为三，行数自适应。
+    样本不足的主题在标题里标出文档数。主题数超过四个时列数默认三，
+    也可以自己指定排布。
+
+    Parameters
+    ----------
+    profile : pandas.DataFrame
+        ``sentiment_profile`` 的输出。
+    min_docs : int
+        文档数低于该值的主题不画。设为 1 表示全画。
+    topics : sequence, optional
+        要画哪些主题，元素可以是主题名，也可以是行位置。按给定顺序排。
+        缺省按 profile 的顺序全画。只有想要挑选时传，不要与 min_docs 混用。
+    ncols : int, optional
+        列数。缺省在主题数大于四时取三，否则排成一行。行数自适应。
+    title_fontsize : float
+        每个小图的标题字号。拼成多行多列后单格变小，标题太细会读不出
+        主题名，默认值比绘图库的默认标题略大。
     """
     plt = _plt()
     table = profile.reset_index(drop=True)
-    k = len(table)
-    if k == 0:
+    if len(table) == 0:
         raise ValueError('profile 为空')
 
-    cols = 3 if k > 4 else k
+    if min_docs and min_docs > 1:
+        table = table[table['n'].fillna(0) >= float(min_docs)].reset_index(drop=True)
+        if len(table) == 0:
+            raise ValueError('没有文档数达到 min_docs=%d 的主题' % int(min_docs))
+
+    if topics is not None:
+        keys = [topics] if isinstance(topics, (str, int, np.integer)) else list(topics)
+        picked = [_topic_row(table, k) for k in keys]
+        table = table.iloc[picked].reset_index(drop=True)
+        if len(table) == 0:
+            raise ValueError('topics 选完之后没有可画的主题')
+
+    k = len(table)
+    if ncols is None:
+        cols = 3 if k > 4 else k
+    else:
+        cols = int(ncols)
+        if cols < 1:
+            raise ValueError('ncols 必须为正整数')
+    cols = min(cols, k)
     rows = int(np.ceil(k / cols))
     if figsize is None:
         figsize = (3.1 * cols, 3.0 * rows)
@@ -292,10 +340,11 @@ def plot_topic_pie(profile, min_docs=1, ax=None, figsize=None, title=True):
         ax_i.text(0, 0, '%+.2f' % net, ha='center', va='center', fontsize=10,
                   color=POS if net >= 0 else NEG)
         if title:
-            ax_i.set_title('%s  n=%.0f' % (r['name'], r['n']), fontsize=9,
+            ax_i.set_title('%s  n=%.0f' % (r['name'], r['n']), fontsize=title_fontsize,
                            pad=4, color='#444444')
         else:
-            ax_i.set_title('n=%.0f' % r['n'], fontsize=8, pad=4, color='#666666')
+            ax_i.set_title('n=%.0f' % r['n'], fontsize=title_fontsize - 1.0,
+                           pad=4, color='#666666')
 
     from matplotlib.patches import Patch as _Patch
 
@@ -388,7 +437,8 @@ def plot_sentiment_diff(profile, test=None, sort_by='net', figsize=(11.0, 4.6)):
         for j in range(resid.shape[1]):
             val = resid[i, j]
             ax_heat.text(j, i, '%.1f' % val, ha='center', va='center', fontsize=8,
-                         color='white' if abs(val) > vmax * 0.55 else '#333333')
+                         color=matrix_text_color(plt.get_cmap('RdBu_r'), val,
+                                                 -vmax, vmax))
     ax_heat.set_title('标准化残差  χ²=%.1f  p=%.3f  V=%.2f' % (chi2, p, v), fontsize=10)
     ax_heat.set_xlabel('情感')
     cb = fig.colorbar(im, ax=ax_heat, fraction=0.046, pad=0.03)

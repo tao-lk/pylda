@@ -15,6 +15,8 @@ import warnings
 import numpy as np
 import pandas as pd
 
+from .._draw import matrix_text_color
+
 _NORMALIZERS = ('minmax', 'zscore', 'rank', 'max', 'sum', 'vector', 'log', 'none')
 
 
@@ -406,26 +408,32 @@ def plot_fusion(result, figsize=(11.4, 4.6), cmap='YlGnBu', annotate=True):
     ax_l.set_yticklabels(ranks.index, fontsize=8)
     ax_l.set_title('各融合方式下的名次', fontsize=10)
     if annotate:
+        cm = plt.get_cmap(cmap)
+        vmax_r = float(ranks.to_numpy().max())
         for i in range(ranks.shape[0]):
             for j in range(ranks.shape[1]):
                 v = int(ranks.iat[i, j])
+                # 名次用的是反向色阶，深色是名次靠后。字色按格子实际底色算，
+                # 不能按数值大小猜，否则浅黄格子上会出现看不见的白字
                 ax_l.text(j, i, str(v), ha='center', va='center', fontsize=7,
-                          color='white' if v <= ranks.to_numpy().max() * 0.45 else '#333333')
+                          color=matrix_text_color(cm, v, 1, vmax_r))
     fig.colorbar(image, ax=ax_l, fraction=0.035, pad=0.02).set_label('名次', fontsize=8)
 
+    lo = min(0.0, float(np.nanmin(tau.to_numpy())))
     im2 = ax_r.imshow(tau.to_numpy(), cmap='magma', aspect='auto',
-                      vmin=min(0.0, float(np.nanmin(tau.to_numpy()))), vmax=1.0)
+                      vmin=lo, vmax=1.0)
     ax_r.set_xticks(np.arange(tau.shape[1]))
     ax_r.set_xticklabels(tau.columns, rotation=35, ha='right', fontsize=8)
     ax_r.set_yticks(np.arange(tau.shape[0]))
     ax_r.set_yticklabels(tau.index, fontsize=8)
     ax_r.set_title('两两 Kendall 秩相关', fontsize=10)
     if annotate:
+        cm2 = plt.get_cmap('magma')
         for i in range(tau.shape[0]):
             for j in range(tau.shape[1]):
                 v = float(tau.iat[i, j])
                 ax_r.text(j, i, '%.2f' % v, ha='center', va='center', fontsize=7,
-                          color='white' if v < 0.6 else '#222222')
+                          color=matrix_text_color(cm2, v, lo, 1.0))
     fig.colorbar(im2, ax=ax_r, fraction=0.035, pad=0.02).set_label('Kendall τ', fontsize=8)
 
     fig.tight_layout()

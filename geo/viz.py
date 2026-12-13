@@ -11,6 +11,8 @@
 
 import numpy as np
 
+from .._draw import luminance as _luminance
+from .._draw import text_ink  # 对外仍从 geo.viz 暴露，保持既有调用不变
 from ._deps import require
 
 
@@ -56,25 +58,6 @@ def get_theme(name='paper'):
         base.update(name)
         return base
     return dict(THEMES.get(name or 'paper', THEMES['paper']))
-
-
-def _luminance(color):
-    """相对亮度，用来决定压在色块上的字用黑还是白。"""
-    colors_m = _colors()
-    try:
-        r, g, b = colors_m.to_rgb(color)[:3]
-    except ValueError:
-        return 1.0
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b
-
-
-def text_ink(face, light='#ffffff', dark='#1a1a1a', cut=0.55):
-    """给定底色返回可读的字色，深底给白字，浅底给黑字。
-
-    写数值标注前先算一次，比固定灰字靠谱：深色格子里灰字几乎
-    看不见，是热力图最常见的可读性问题。
-    """
-    return dark if _luminance(face) > cut else light
 
 
 def _apply_theme(fig, ax, theme):
@@ -294,7 +277,7 @@ def plot_outline(units, ax=None, facecolor='#f1f2f4', edgecolor='#9aa3ad',
 
     _setup_map_axes(ax, _unit_bounds(uframe), 'equal')
     if title:
-        ax.set_title(title, color=th['ink'], fontsize=11 * th['font_scale'])
+        ax.set_title(title, color=th['ink'], fontsize=13 * th['font_scale'])
     return fig, ax
 
 
@@ -415,7 +398,7 @@ def plot_choropleth(table, units, value_col, ax=None, cmap='viridis',
 
     _setup_map_axes(ax, bounds, aspect)
     if title:
-        ax.set_title(title, color=th['ink'], fontsize=11 * th['font_scale'])
+        ax.set_title(title, color=th['ink'], fontsize=13 * th['font_scale'])
 
     if colorbar:
         sm = plt.cm.ScalarMappable(norm=norm, cmap=cmap_obj)
@@ -488,7 +471,7 @@ def plot_kde(grid, ax=None, cmap='magma', levels=12, title=None,
     ax.set_aspect('equal', adjustable='box')
     ax.set_axis_off()
     if title:
-        ax.set_title(title, color=th['ink'], fontsize=11 * th['font_scale'])
+        ax.set_title(title, color=th['ink'], fontsize=13 * th['font_scale'])
     if colorbar:
         cb = fig.colorbar(mesh, ax=ax, shrink=0.68, label='点每平方公里')
         cb.ax.tick_params(colors=th['ink'], labelsize=8 * th['font_scale'])
@@ -591,7 +574,7 @@ def plot_hotspot(table, units, z_col='z', ax=None, alpha=0.05,
 
     _setup_map_axes(ax, _unit_bounds(uframe), aspect)
     if title:
-        ax.set_title(title, color=th['ink'], fontsize=11 * th['font_scale'])
+        ax.set_title(title, color=th['ink'], fontsize=13 * th['font_scale'])
 
     if legend:
         handles = [mpatches.Patch(facecolor=c, edgecolor=edgecolor, label=n)
@@ -735,7 +718,7 @@ def plot_matrix(values, row_labels=None, col_labels=None, ax=None,
             cb.ax.set_title(cbar_label, color=th['ink'], fontsize=8 * th['font_scale'],
                             pad=6)
     if title:
-        ax.set_title(title, color=th['ink'], fontsize=11 * th['font_scale'])
+        ax.set_title(title, color=th['ink'], fontsize=13 * th['font_scale'])
     return fig, ax
 
 
@@ -822,7 +805,7 @@ def plot_stack(shares, ax=None, colors=None, cmap='tab10', x=None,
     else:
         ax.legend(frameon=False, fontsize=8)
     if title:
-        ax.set_title(title, color=th['ink'], fontsize=11 * th['font_scale'])
+        ax.set_title(title, color=th['ink'], fontsize=13 * th['font_scale'])
     return fig, ax
 
 
@@ -901,7 +884,7 @@ def plot_panels(tables, units, value_col, ncols=2, cmap='viridis',
         cb.set_label(cbar_label or value_col, color=th['ink'],
                      fontsize=8 * th['font_scale'])
     if suptitle:
-        fig.suptitle(suptitle, color=th['ink'], fontsize=12 * th['font_scale'])
+        fig.suptitle(suptitle, color=th['ink'], fontsize=15 * th['font_scale'])
     fig.patch.set_facecolor(th['face'])
     return fig, axes
 
@@ -953,7 +936,7 @@ def plot_series(data, ax=None, x=None, cmap='tab10', marker=None,
     if theme is not None:
         th = _apply_theme(fig, ax, theme)
     if title:
-        ax.set_title(title, color=th['ink'], fontsize=11 * th['font_scale'])
+        ax.set_title(title, color=th['ink'], fontsize=13 * th['font_scale'])
     if ylabel:
         ax.set_ylabel(ylabel, color=th['ink'], fontsize=9 * th['font_scale'])
     if legend:
@@ -1097,7 +1080,7 @@ def plot_sankey(flows, ax=None, cmap='tab20', node_width=0.06, gap=0.015,
     ax.set_ylim(-0.02, 1.02)
     ax.set_axis_off()
     if title:
-        ax.set_title(title, color=th['ink'], fontsize=11 * th['font_scale'])
+        ax.set_title(title, color=th['ink'], fontsize=13 * th['font_scale'])
     return fig, ax
 
 
