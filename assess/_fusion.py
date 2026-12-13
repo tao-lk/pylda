@@ -465,6 +465,12 @@ def plot_perturb(result, figsize=(11.4, 4.4), bins=16, sort_by='base'):
     ax_l.set_title('权重扰动下的得分区间', fontsize=10)
     ax_l.grid(axis='x', linestyle=':', alpha=0.4)
     ax_l.legend(fontsize=8, frameon=False, loc='lower right')
+    # 右侧偏移标签画在区间末端外侧，坐标轴按数据自动取界时最右那个标签
+    # 会被裁掉，这里按跨度留出一成空白专门给它
+    lo_x = float(min(band['min'].min(), band['base'].min()))
+    hi_x = float(max(band['max'].max(), band['base'].max()))
+    span = hi_x - lo_x if hi_x > lo_x else 1.0
+    ax_l.set_xlim(lo_x - 0.02 * span, hi_x + 0.12 * span)
     if len(band) <= 12:
         for yi, (_, r) in zip(y, band.iterrows()):
             ax_l.annotate('%+.2f' % r['shift'], (r['max'], yi), xytext=(3, 0),
