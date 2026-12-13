@@ -159,12 +159,15 @@ _FIT_LABEL = {
     'beta': 'Beta', 'truncnorm': '截断正态', 'arcsine': '反正弦',
     'uniform': '均匀', 'norm': '正态', 'gamma': '伽马',
     'lognorm': '对数正态', 'weibull_min': '韦布尔', 'expon': '指数',
+    'johnsonsb': 'Johnson SB', 'triang': '三角', 'skewnorm': '偏态正态',
+    'chi2': '卡方', 'invgamma': '逆伽马', 't': '学生t',
+    'laplace': '拉普拉斯', 'logistic': '逻辑斯谛',
 }
 
 
 def plot_sentiment_hist(score, bins=24, fit='auto', neutral_band=0.0,
                         criterion='aic', candidates=None, ax=None,
-                        figsize=(6.4, 3.8), color='#3B6EA5'):
+                        figsize=(6.4, 3.8), color='#3B6EA5', pool='default'):
     """情感分直方图叠加参数分布拟合曲线。
 
     Parameters
@@ -173,14 +176,17 @@ def plot_sentiment_hist(score, bins=24, fit='auto', neutral_band=0.0,
         0 到 1 的连续情感分。
     fit : str or None, default 'auto'
         ``'auto'`` 在候选分布里按 ``criterion`` 自动选优，也可以直接给
-        scipy.stats 里的分布名，如 beta、truncnorm、arcsine、uniform、
-        norm、gamma。给 None 时不画曲线。
+        scipy.stats 里的分布名，如 beta、truncnorm、johnsonsb、gamma、
+        lognorm、weibull_min、skewnorm。给 None 时不画曲线。
     criterion : {'aic', 'bic', 'ks'}
         自动选优的准则。aic 与 bic 取小，ks 取检验 p 值大者。
     candidates : sequence of str, optional
-        自动选优的候选集，缺省为 beta、truncnorm、arcsine、uniform、norm。
+        自动选优的候选集，给了就忽略 ``pool``。
     neutral_band : float
         中性带的半宽，画成灰色竖向阴影区间。
+    pool : {'core', 'bounded', 'default', 'extended'}
+        自动选优的候选池，默认十二个分布，含五个有界族与五个右偏族。
+        拟合耗时与池的大小成正比，主题多时可以把池调回 core。
 
     Returns
     -------
@@ -211,7 +217,7 @@ def plot_sentiment_hist(score, bins=24, fit='auto', neutral_band=0.0,
     info = {'fit': fit, 'n': int(s.size)}
     if fit is not None:
         table = fit_sentiment_dist(s, candidates=None if fit == 'auto' else [fit],
-                                   criterion=criterion)
+                                   criterion=criterion, pool=pool)
         name = str(table.loc[0, 'dist'])
         params = tuple(table.loc[0, 'params'])
         xs = np.linspace(1e-4, 1 - 1e-4, 400)

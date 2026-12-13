@@ -271,8 +271,11 @@ assess.plot_polarization(prof)
 - `plot_sentiment_diff`返回两个轴，左边百分比堆叠条、右边标准化残差热力图。残差才说明差异落在哪一格，卡方只说明整体相关
 - `plot_sentiment_trend`的`rolling`为奇数时平滑对称，`min_periods`固定为2，首末两期用两期均值补，端点不会断线
 - 净情感接近零不等于口碑平稳，可能正负各半。这类主题要看`polar`，散点右上角才是口碑差且分裂
-- `plot_sentiment_hist`的`fit`默认auto，在beta、截断正态、反正弦、均匀、正态五个候选里按criterion选优，criterion取aic、bic或ks。传None不画曲线，传具体分布名只拟合该分布，normal与gaussian会映射到scipy的norm
-- 候选只有五种，反正弦与均匀是零参数基线，用来判断有参数的那三个是否真赢过无信息基线。要试别的分布就往`candidates`里塞scipy的分布名，`lognorm`、`expon`这类直接用原名，能接受的比自带的多
+- `plot_sentiment_hist`的`fit`默认auto，按criterion在候选池里选优，criterion取aic、bic或ks。传None不画曲线，传具体分布名只拟合该分布，normal与gaussian会映射到scipy的norm
+- 候选按`pool`分四档，`core`五个，`bounded`六个，`default`十二个，`extended`十七个。默认档含 beta、截断正态、Johnson SB、三角、反正弦、均匀六个有界族，对数正态、伽马、指数、韦布尔、偏态正态五个右偏族，正态作无界对照
+- 有界族的 loc 与 scale 钉在定义域上，右偏族只钉左端到零，被固定的参数不计自由度。泊松与二项这类离散分布传进来直接报错，不会混进拟合表
+- 数据来自某个分布不等于它被选中。四百条 beta 分数上韦布尔的 AIC 低一两个点属正常波动，报告写选中项与次优的差值，不要硬说数据服从某分布
+- 要试池外的分布就往`candidates`里塞scipy的分布名，`lognorm`、`expon`直接用原名，能接受的比自带的多
 - `plot_topic_pie`的`topics`按主题名或行位置挑要画哪几个，按给定顺序排；`ncols`定列数、行数自适应；`min_docs`大于一时真正滤掉样本不足的主题，不只是标注。单格标题字号由`title_fontsize`控制，默认比库的默认大一档，排三列时主题名仍读得清
 - 拟合表用`fit_sentiment_dist`单独取，列为dist、k、loglik、aic、bic、ks、p、params，attrs里记chosen与note。样本少于20条时note标出拟合优度只作参考
 - 双峰数据用单峰分布硬拟合时KS必然显著，p接近0是模型选错不是代码出错。按极性拆开分别拟合通常就能对上

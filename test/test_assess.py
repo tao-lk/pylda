@@ -210,12 +210,32 @@ def test_fit_sentiment_dist_picks_beta():
     rng = np.random.default_rng(0)
     s = rng.beta(2.0, 5.0, size=400)
     table = assess.fit_sentiment_dist(s)
-    assert table.attrs['chosen'] == 'beta'
     assert list(table.columns) == ['dist', 'k', 'loglik', 'aic', 'bic', 'ks', 'p', 'params']
     assert table['aic'].is_monotonic_increasing
+    # 数据来自 beta，但有限样本下韦布尔这类右偏族的 AIC 可能更低，所以
+    # 断言的是 beta 在表内且与最优相差无几，而不是它必然拿第一
+    assert 'beta' in set(table['dist'])
+    best = float(table.loc[0, 'aic'])
+    beta_aic = float(table.loc[table['dist'] == 'beta', 'aic'].iloc[0])
+    assert beta_aic - best < 5.0
     # beta 的定义域固定在 0 到 1，参数里后两项应是 loc 与 scale
-    params = table.loc[0, 'params']
+    params = table.loc[table['dist'] == 'beta', 'params'].iloc[0]
     assert params[-2:] == (0.0, 1.0)
+
+
+def test_fit_sentiment_dist_pool_sizes():
+    rng = np.random.default_rng(5)
+    s = np.clip(rng.normal(0.4, 0.12, size=200), 0.01, 0.99)
+    assert len(assess.fit_sentiment_dist(s, pool='core')) == 5
+    assert len(assess.fit_sentiment_dist(s, pool='bounded')) >= 6
+    assert len(assess.fit_sentiment_dist(s, pool='default')) >= 10
+    assert len(assess.fit_sentiment_dist(s, pool='extended')) > \
+        len(assess.fit_sentiment_dist(s, pool='default'))
+    with pytest.raises(ValueError):
+        assess.fit_sentiment_dist(s, pool='nope')
+    # 离散分布不能拟合连续情感分，报错要说明原因而不是静默跳过
+    with pytest.raises(ValueError, match='离散'):
+        assess.fit_sentiment_dist(s, candidates=['poisson'])
 
 
 def test_fit_sentiment_dist_manual_and_ks_criterion():
@@ -244,8 +264,8 @@ def test_plot_hist_auto_selects():
     ax = assess.plot_sentiment_hist(s)
     info = ax._pylda_fit
     assert info['auto'] is True
-    assert info['chosen'] in ('beta', 'truncnorm', 'arcsine', 'uniform', 'norm')
-    assert 'table' in info and len(info['table']) >= 1
+    assert info['chosen'] in set(info['table']['dist'])
+    assert 'table' in info and len(info['table']) >= 10
 
 
 def test_indicator_diagnostics_flags_redundancy():

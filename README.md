@@ -634,8 +634,12 @@ assess.plot_sentiment_trend(trend)
 
 ### 情感分布拟合的口径
 
-- `fit_sentiment_dist`默认在beta、截断正态、反正弦、均匀与正态五个候选里挑，`criterion`支持`aic`、`bic`、`ks`。样本少于20条时`attrs['note']`标出拟合优度只作参考
-- 候选一共五种，其中反正弦与均匀是零参数的基准模型，用来看有参数的那三个是否真的赢过无信息基线。`candidates`可以传任意`scipy.stats`里有`fit`的分布名，`lognorm`、`expon`这类直接用原名，`normal`、`gaussian`会映射到`norm`
+- `fit_sentiment_dist`默认在十二个候选里挑：beta、截断正态、Johnson SB、三角、反正弦、均匀六个有界族，对数正态、伽马、指数、韦布尔、偏态正态五个右偏族，再加正态作无界对照。`criterion`支持`aic`、`bic`、`ks`
+- 候选按`pool`分四档：`core`是原先的五个，`bounded`补 Johnson SB 与三角，`default`是十二个，`extended`再加卡方、逆伽马、学生t、拉普拉斯与逻辑斯谛共十七个。反正弦与均匀是零参数基线，用来看有参数的分布是否真赢过无信息基线
+- 有界族的 loc 与 scale 固定到定义域上，右偏族只固定左端到零，被固定的参数不计入自由度，否则 AIC 会把有界族系统性地判差。离散分布如泊松、二项不能拟合连续情感分，传进来直接报错说明原因
+- `candidates`可以传任意`scipy.stats`里有`fit`的分布名，`lognorm`、`expon`直接用原名，`normal`、`gaussian`映射到`norm`
+- 数据确实来自某个分布，不代表它一定被选中。四百条样本下 beta 生成的分数，韦布尔的 AIC 可能低一两个点，这是有限样本的正常波动，报告里写选中项与次优的 AIC 差即可
+- 样本少于20条时`attrs['note']`标出拟合优度只作参考，拟合失败的候选也写在同一处，不会被静默丢掉
 - `plot_sentiment_hist`的`fit`默认`auto`，传`None`不画曲线，传具体分布名只拟合该分布。`normal`、`gaussian`这类全称会映射到scipy的`norm`
 - 双峰数据用单峰分布硬拟合时KS必然显著，p接近0不代表代码出错。按极性拆开分别拟合通常就能对上
 - 参数估计把`loc`与`scale`固定在定义域上，避免beta把端点平移出界；似然计算前把样本裁到开区间，防止边界点拉出负无穷

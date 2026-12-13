@@ -266,41 +266,65 @@ def sentiment_trend(doc_topic, labels, times, topic_names=None, freq='Q',
     return out
 
 
-# 0 到 1 的连续分数天然有界，候选分布里只有 beta、截断正态、反正弦与
-# 均匀分布满足定义域，正态仅作对照。用户指定其他分布时会照做，但越界
-# 部分的概率密度为零，拟合结果要自己判断是否可接受。
-_CANDIDATE_PRIOR = ('beta', 'truncnorm', 'arcsine', 'uniform', 'norm')
+# 0 到 1 的连续分数天然有界，但情感数据的形状不止一种：两端堆积的用
+# 有界族，单边堆积的用右偏族，无界分布只作对照。分四档，默认档覆盖
+# 常见形状，扩展档把重尾与卡方也放进来，代价是拟合时间翻倍。
+_POOL = {
+    'core': ('beta', 'truncnorm', 'arcsine', 'uniform', 'norm'),
+    'bounded': ('beta', 'truncnorm', 'johnsonsb', 'triang',
+                'arcsine', 'uniform'),
+    'default': ('beta', 'truncnorm', 'johnsonsb', 'triang',
+                'arcsine', 'uniform',
+                'lognorm', 'gamma', 'expon', 'weibull_min',
+                'skewnorm', 'norm'),
+    'extended': ('beta', 'truncnorm', 'johnsonsb', 'triang',
+                 'arcsine', 'uniform',
+                 'lognorm', 'gamma', 'expon', 'weibull_min',
+                 'skewnorm', 'norm',
+                 'chi2', 'invgamma', 't', 'laplace', 'logistic'),
+}
+_CANDIDATE_PRIOR = _POOL['default']
+
+# 位置与尺度固定到定义域的分布，自由参数只剩形状
+_FIXED_LOCSCALE = ('beta', 'truncnorm', 'johnsonsb', 'triang')
+# 只把左端钉在 0 的右偏分布，右端交给 scale 去拉
+_FIXED_LOC = ('lognorm', 'gamma', 'expon', 'weibull_min', 'chi2', 'invgamma')
+# 离散分布不适合连续的情感分，传进来直接点名报错，不静默当作拟合失败
+_DISCRETE = ('binom', 'poisson', 'nbinom', 'geom', 'hypergeom')
 
 # scipy 的分布名是缩写，用户口头说的是全称，收下常见的几种写法再去查表
 _ALIAS = {
     'normal': 'norm', 'gaussian': 'norm',
     'beta分布': 'beta', '正态': 'norm',
     'lognormal': 'lognorm', 'exponential': 'expon',
+    'johnson_sb': 'johnsonsb', 'Johnson SB': 'johnsonsb',
+    'student_t': 't', '学生t': 't', '卡方': 'chi2',
+    '韦布尔': 'weibull_min', '伽马': 'gamma', '三角': 'triang',
 }
 
 
 def _fit_one(name, s, stats, bounds):
     lo, hi = bounds
-    if name == 'beta':
-        params, k = stats.beta.fit(s, floc=lo, fscale=hi - lo), 2
-    elif name == 'truncnorm':
-        params, k = stats.truncnorm.fit(s, floc=lo, fscale=hi - lo), 2
-    elif name == 'arcsine':
-        # 反正弦在 0 到 1 上没有自由参数，fit 会因全部参数被固定而报错
-        params, k = (lo, hi - lo), 0
-    elif name == 'uniform':
-        # 均匀分布取满定义域作零参数基线。让 fit 按 min 与 max 估区间会把
-        # 端点当成数据特征，k 也要多算两维，AIC 与 BIC 的比较就不公平
-        params, k = (lo, hi - lo), 0
-    elif name == 'norm':
-        params, k = stats.norm.fit(s), 2
+    if name in ('arcsine', 'uniform'):
+        # 两者在 0 到 1 上没有自由参数，fit 会因参数全被固定而报错
+        return (lo, hi - lo), 0
+    if name in _DISCRETE:
+        raise ValueError('%s 是离散分布，情感分是连续值，不能直接拟合' % name)
+    dist = getattr(stats, name, None)
+    if dist is None or not hasattr(dist, 'fit'):
+        raise ValueError('scipy.stats 里没有可拟合的分布 %r' % (name,))
+    if name in _FIXED_LOCSCALE:
+        params = dist.fit(s, floc=lo, fscale=hi - lo)
+        fixed = 2
+    elif name in _FIXED_LOC:
+        params = dist.fit(s, floc=lo)
+        fixed = 1
     else:
-        dist = getattr(stats, name, None)
-        if dist is None or not hasattr(dist, 'fit'):
-            raise ValueError('scipy.stats 里没有可拟合的分布 %r' % (name,))
+        # 无界分布只作对照，位置与尺度都交给 fit
         params = dist.fit(s)
-        k = len(params)
-    return tuple(float(x) for x in params), k
+        fixed = 0
+    # 被固定的参数不算自由度，否则 AIC 会把有界族系统性地判差
+    return tuple(float(x) for x in params), len(params) - fixed
 
 
 def _loglik(name, s, params, stats, eps=1e-6):
@@ -314,7 +338,8 @@ def _loglik(name, s, params, stats, eps=1e-6):
     return float(lp.sum())
 
 
-def fit_sentiment_dist(score, candidates=None, criterion='aic', bounds=(0.0, 1.0)):
+def fit_sentiment_dist(score, candidates=None, criterion='aic', bounds=(0.0, 1.0),
+                       pool='default'):
     """对 0 到 1 的连续分数拟合多个候选分布，按准则挑最优。
 
     Parameters
@@ -322,13 +347,16 @@ def fit_sentiment_dist(score, candidates=None, criterion='aic', bounds=(0.0, 1.0
     score : array_like
         情感分、满意度、概率一类有界连续值。
     candidates : sequence of str, optional
-        scipy.stats 里的分布名。缺省在 beta、truncnorm、arcsine、uniform、
-        norm 五个里挑，前四个在 0 到 1 上有定义，正态只作对照。
+        scipy.stats 里的分布名，给了就忽略 ``pool``。
     criterion : {'aic', 'bic', 'ks'}
         aic 与 bic 取小，ks 取 KS 检验 p 值大者。样本量很大时 aic 与 bic
         都会偏向参数多的分布，此时用 ks 更稳。
     bounds : tuple
         分数的定义域，与 loc、scale 一起固定，避免 beta 把端点平移出界。
+    pool : {'core', 'bounded', 'default', 'extended'}
+        候选池。core 是原先的五个，bounded 补上 Johnson SB 与三角分布，
+        default 再加对数正态、伽马、指数、韦布尔与偏态正态这类右偏族，
+        extended 再加卡方、逆伽马、学生 t、拉普拉斯与逻辑斯谛。
 
     Returns
     -------
@@ -347,8 +375,13 @@ def fit_sentiment_dist(score, candidates=None, criterion='aic', bounds=(0.0, 1.0
         raise ValueError('取值必须落在 %g 到 %g 之间' % (lo, hi))
     if criterion not in ('aic', 'bic', 'ks'):
         raise ValueError("criterion 只接受 'aic'、'bic'、'ks'，收到 %r" % (criterion,))
+    if candidates is None:
+        if pool not in _POOL:
+            raise ValueError('pool 只接受 %s，收到 %r'
+                             % ('、'.join(sorted(_POOL)), pool))
+        candidates = _POOL[pool]
 
-    names = [_ALIAS.get(str(n), str(n)) for n in (candidates or _CANDIDATE_PRIOR)]
+    names = [_ALIAS.get(str(n), str(n)) for n in candidates]
     n = int(s.size)
     rows, skipped = [], []
     for name in names:
