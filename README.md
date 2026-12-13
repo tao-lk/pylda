@@ -72,7 +72,7 @@
 ├── umap/                    精简移植的umap-learn
 ├── skills/pylda/            随包分发的agent skill，import时同步到用户主目录
 ├── test/                    移植自gensim的测试
-├── examples/                十份端到端示例与配图，合成语料
+├── examples/                十二份端到端示例与配图，合成语料
 ├── images/                  README效果图
 ├── setup.py                 构建入口，扩展与打包元数据
 ├── pyproject.toml           构建后端与pytest配置
@@ -244,7 +244,7 @@ html = pylda.vis.prepared_data_to_html(data, lang="zh", views=views,
 
 ### 端到端示例
 
-`examples/`下十份notebook各自自带合成语料，按顺序执行即可复现全部结论与配图，图写在`examples/figs/`。
+`examples/`下十二份notebook各自自带合成语料，按顺序执行即可复现全部结论与配图，图写在`examples/figs/`。
 
 | 主题 | 文件 | 用到的模块 |
 |---|---|---|
@@ -259,6 +259,8 @@ html = pylda.vis.prepared_data_to_html(data, lang="zh", views=views,
 | 评论构念映射与案例画像 | `08_构念映射与案例画像.ipynb` | `construct`种子映射、案例聚合、雷达图 |
 | 景区高绩效的组态路径 | `09_模糊集组态分析.ipynb` | `qca`校准、必要性、三种解 |
 | 情感结构与主题演化 | `10_情感结构与演化.ipynb` | `assess`情感结构、卡方、演化与六图 |
+| 指标融合稳健性 | `11_指标融合稳健性.ipynb` | `assess`归一化敏感性、融合基线、权重扰动、分布自动拟合 |
+| BERTopic 结果接入 | `12_BERTopic结果接入.ipynb` | BERTopic 产物接`assess`、`qca`、`geo`四条链路 |
 
 ## 可视化
 

@@ -145,6 +145,28 @@ print(flow["born"], flow["died"])
 - 分阶段训练本身有漂移，K、阈值、种子都会改变生灭结论；换几个种子复核，只报稳定出现的生灭
 - 演变匹配用的是主题前60个高频词的余弦，不是全词表
 
+## 接入外部主题模型
+
+`assess`、`construct`、`qca`、`geo`都只吃矩阵与表，不吃模型对象。BERTopic、Top2Vec、外部神经网络分好主题之后，把产物整理成矩阵就能直接接进来，不必重训。
+
+```python
+from pylda import assess, qca
+import pylda.geo as geo
+
+theta = model.probabilities_              # n行k列的成员概率，行和未必为1
+names = ['T%d %s' % (t, w) for t, (w, _) in zip(uniq, first_words)]
+prof = assess.sentiment_profile(theta, polarity, topic_names=names)
+rf = assess.rf_table(theta, polarity, topic_names=names, min_docs=10)
+ut = geo.unit_table(theta, unit_ids, sentiment=polarity, topic_names=names)
+```
+
+- 先剔除离群主题，不要把它编成一个「其它」类混进分析。保留就设`keep_outlier=True`并在报告里说明这部分文档是什么
+- BERTopic的`probabilities_`列序与`topics_`编号不保证一致，接入前逐行核对argmax与编号，命中率不过关就重排，不要猜
+- 成员概率行和常不为1，且只在`calculate_probabilities=True`且HDBSCAN开了`prediction_data`时存在。为None时补硬one-hot，保证每行行和为正
+- 主题名是c-TF-IDF代表词，不代表极性。名字叫「毛巾蓬松」的主题照样可能两成负面，极性一律看标签
+- 拿外部主题结果跑QCA时，案例必须换成人、地区或时段。主题当案例，条件就成了「这个主题的负面率」，得到的是排序不是组态
+- 条件与结果不能同源。结果直接取负面占比而条件里又有负面强度时，两者线性相关，解必然一致，等于自证
+
 ## 地理分析
 
 文本自带经纬度与情感得分时，用`pylda.geo`把文档级结果落到空间单元再统计。它不推断情感、不做地理编码，坐标与情感都要调用方给。
@@ -168,6 +190,7 @@ fig, ax = geo.plot_choropleth(table, units, 'topic_0')
 - `morans_i`的`I`与`getis_ord_gi`的`z`口径不同：前者是全局一个数，后者是每单元一个数。热点图用后者，别拿`I`画分级
 - `getis_ord_gi`是Gi*，含自身；权重对角会被补到`1`。`k`不要接近样本量，否则局部统计量退化成全局平均
 - `kde_grid`的`cell_size`与坐标同单位，经纬度就给度；`bandwidth_m`始终按米
+- `kde_grid`同时返回米制`x`、`y`与经纬度`lon`、`lat`。`plot_kde`的`coords`默认`lonlat`，叠行政底图必须保持这个默认值；传`xy`会与底图差三个数量级，底图被压成原点附近一点，图变成一整块纯色
 - `plot_choropleth`遇到表里有多期会直接报错，用`time`指定一期；多期对比改用`plot_panels`，色标跨面板统一
 - 出图中文字体要显式`geo.use_chinese_font()`，包不在导入时改全局字体
 - 边界文件不随包分发。中国行政边界对外发布涉及审图合规，用标准地图服务的基础底图并标注审图号；来源与许可见包内`geo/DATA_SOURCES.md`
@@ -293,6 +316,7 @@ core = qca.core_conditions(pars, inter)
 - 锚点顺序是完全不隶属、交叉点、完全隶属，必须严格递增，写反直接报错
 - 原始值越出0到1会先做min-max，锚点含义随之改变，`attrs['scaled']`为True。这时锚点是在缩放后的尺度上取的，报告里要说明
 - `calibrate_frame`的anchors可以是共用三元组，也可以是`{列名: 三元组}`。结果表的`attrs['calibration']`记下每列实际锚点，必须随结果一起报
+- 缺省锚点走各列5、50、95分位。条件离散或大量取零时三个分位会撞在一起，锚点不严格递增，`calibrate`直接抛ValueError。先把列线性缩放到0到1，再传固定锚点`(0.05, 0.5, 0.95)`可以绕开，代价是锚点变成相对位置，论文里要换回量表刻度
 - `necessity`默认同时检验条件的否定，标签前加`~`。只看正向会漏掉缺席才必要的情形
 - 必要性判据是一致性不低于0.9且RoN不低于0.5。一致性过线但RoN很低的条件接近恒为1，没有解释力
 - `truthtable`的组态一致性用模糊隶属度算，不是先二分再算。`complete=True`补齐未观察组态，便于看余项总量

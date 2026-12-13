@@ -430,8 +430,12 @@ def plot_choropleth(table, units, value_col, ax=None, cmap='viridis',
 
 def plot_kde(grid, ax=None, cmap='magma', levels=12, title=None,
              figsize=None, colorbar=True, linewidths=0.3, mask_ratio=0.0,
-             theme=None):
+             theme=None, coords='lonlat'):
     """核密度等值线或热力，输入直接用 kde_grid 的结果。
+
+    kde_grid 同时返回米制网格 x、y 与经纬度网格 lon、lat。画在边界底图
+    上必须用经纬度，否则两侧坐标系不同个单位，底图会被压成原点附近一个
+    点。coords 默认 lonlat，画纯米制剖面时才改成 xy。
 
     经纬度网格按度数画，不做投影变换，形状会随纬度有轻微拉伸；
     要严格等面积请先把坐标转成米制再调 kde_grid。
@@ -442,7 +446,14 @@ def plot_kde(grid, ax=None, cmap='magma', levels=12, title=None,
     """
     plt = _plt()
 
-    if 'x' in grid:
+    if coords not in ('lonlat', 'xy'):
+        raise ValueError("coords 只接受 'lonlat' 与 'xy'，收到 %r" % (coords,))
+    if coords == 'lonlat':
+        if 'lon' not in grid or 'lat' not in grid:
+            raise ValueError('coords=lonlat 需要 grid 里有 lon 与 lat')
+        x = np.asarray(grid['lon'], dtype='float64')
+        y = np.asarray(grid['lat'], dtype='float64')
+    elif 'x' in grid:
         x = np.asarray(grid['x'], dtype='float64')
         y = np.asarray(grid['y'], dtype='float64')
     else:

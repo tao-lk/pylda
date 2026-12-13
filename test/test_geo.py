@@ -263,6 +263,17 @@ class TestViz(unittest.TestCase):
         fig2, ax2 = geo.plot_kde(grid, mask_ratio=0.2)
         self.assertEqual(fig2, ax2.figure)
 
+    def test_kde_plot_uses_degrees_by_default(self):
+        # 默认走经纬度网格，否则与行政区底图差三个数量级，底图会被压成一点
+        coords = np.array([[104.05, 30.65], [104.06, 30.66], [104.10, 30.70]])
+        grid = geo.kde_grid(coords, cell_size=0.01, bandwidth_m=2000.0)
+        fig, ax = geo.plot_kde(grid)
+        x0, x1 = ax.get_xlim()
+        self.assertGreater(x0, 100.0)
+        self.assertLess(x1, 110.0)
+        with self.assertRaises(ValueError):
+            geo.plot_kde(grid, coords='latlon')
+
     def test_hotspot_plot(self):
         table = self.table.copy()
         table['z'] = [3.0, -2.5, 0.5, 1.8]
