@@ -1,6 +1,6 @@
 # 示例
 
-十二份notebook，每份自带合成语料。前六份演示`pylda.geo`的空间分析，语料规模在200条以上，底图取成都真实区县边界，由`geo.fetch_units`按adcode下载并缓存到`~/.pylda/cache/geo`，首次运行需要联网，之后离线可跑。后六份演示`assess`、`construct`、`qca`三个分析包，语料分别为126条、90条、66条、432条、228条、224条，全部用固定种子生成，第十二份另外需要`bertopic`，模型本机训练，不下载预训练句向量。出图写在`figs/`下。
+十四份notebook，每份自带合成语料。前六份演示`pylda.geo`的空间分析，语料规模在200条以上，底图取成都真实区县边界，由`geo.fetch_units`按adcode下载并缓存到`~/.pylda/cache/geo`，首次运行需要联网，之后离线可跑。中间六份演示`assess`、`construct`、`qca`三个分析包，语料分别为126条、90条、66条、432条、228条、224条，全部用固定种子生成，第十二份另外需要`bertopic`，模型本机训练，不下载预训练句向量。第十三份演示`pmc`的政策文本二值编码、指数与曲面，语料为八篇合成政策；第十四份演示`assess.ipa`的重要性绩效象限，语料为72条合成评论。前十二份的图写入`figs/`，后两份直接嵌在notebook里。
 
 | 研究主题 | 方法组合 | 文件 | 主要出图 |
 | --- | --- | --- | --- |
@@ -16,6 +16,8 @@
 | 情感结构与主题演化 | LDA + 主题情感构成 + 卡方残差 + 极化度 + 季度演化 | `10_情感结构与演化.ipynb` | `sentiment_cloud.png`、`sentiment_hist.png`、`sentiment_topic_pie.png`、`sentiment_diff.png`、`sentiment_trend.png`、`sentiment_polarization.png` |
 | 指标融合稳健性 | 融合前提诊断 + 归一化敏感性 + 五种融合基线 + 权重四方案扰动 + 分布自动拟合 | `11_指标融合稳健性.ipynb` | `fusion_norm.png`、`fusion_compare.png`、`fusion_perturb.png`、`fusion_fit_auto.png`、`fusion_fit_split.png`、`fusion_fit_manual.png` |
 | BERTopic 结果接入 | 概率矩阵适配 + 主题情感构成 + 卡方残差 + 季度演化 + RF 排序 + fsQCA 组态 + 区县填色与核密度 | `12_BERTopic结果接入.ipynb` | `bertopic_topic_pie.png`、`bertopic_sentiment_diff.png`、`bertopic_sentiment_trend.png`、`bertopic_priority.png`、`bertopic_qca.png`、`bertopic_choropleth.png`、`bertopic_hotspot.png`、`bertopic_kde.png` |
+| 政策文本指数 | LDA 主题词作候选池 + 九维三级变量表 + 词典编码 + 长表转矩阵 + 指数分级 + 3×3曲面 | `13_政策文本指数.ipynb` | `pmc.plot_scores`、`pmc.plot_surface`、`pmc.plot_pmc` |
+| 重要性表现分析 | K 主题建模 + 主导归属占比作重要性 + 正面率作绩效 + 均值分割 + 四象限 | `14_重要性表现分析.ipynb` | `assess.plot_quadrant` |
 
 ## 依赖
 
@@ -25,9 +27,9 @@ pip install pylda-topic[analysis]
 pip install pylda-topic[sentiment]
 ```
 
-`geo` 装 `scipy`、`scikit-learn` 与 `shapely`。`analysis` 只补 `pandas`、`scipy`、`matplotlib`，三个分析包的顶层只依赖 pandas，scipy 仅权重扰动与分布拟合用到，matplotlib 只在出图时导入。`sentiment` 在 analysis 基础上多一个 `wordcloud`，只服务第十份的词云图，另外五张情感图不需要它；缺这个大可跳过词云单元，其余单元照常出图。
+`geo` 装 `scipy`、`scikit-learn` 与 `shapely`。`analysis` 只补 `pandas`、`scipy`、`matplotlib`，四个分析包的顶层只依赖 pandas，scipy 仅权重扰动与分布拟合用到，matplotlib 只在出图时导入。第十三份只用 `pmc` 与 `pandas`，不额外装东西；第十四份同前六份的评价示例，走 `analysis` 即可。`sentiment` 在 analysis 基础上多一个 `wordcloud`，只服务第十份的词云图，另外五张情感图不需要它；缺这个大可跳过词云单元，其余单元照常出图。
 
-十二份示例都用 `jieba` 切词，库本身不依赖它，示例环境自己装一个。第十二份另外需要 `bertopic`、`umap-learn`、`hdbscan` 与 `scikit-learn`，这些只在示例里用，不随库发布。
+十四份示例都用 `jieba` 切词，库本身不依赖它，示例环境自己装一个。第十二份另外需要 `bertopic`、`umap-learn`、`hdbscan` 与 `scikit-learn`，这些只在示例里用，不随库发布。
 
 `scipy` 与 `scikit-learn` 随 `geo` 一起装上。主题对齐走 `geo.align_topics`，内部是 `scipy.optimize.linear_sum_assignment` 的全局最优分配；聚类走 `scipy.cluster.hierarchy` 与 `sklearn`。地理示例只调 `pylda.geo` 的入口，不直接依赖这两个包。
 
@@ -69,8 +71,11 @@ jupyter nbconvert --to notebook --execute --inplace "01_城市功能区识别.ip
 - 离散或大量零值的条件按分位数取锚点会撞在一起，三个分位重合时 `calibrate` 直接报错。先线性缩放到 0 到 1 再取固定锚点可以绕开。
 - `kde_grid` 同时返回米制网格与经纬度网格，叠行政底图必须用 `coords='lonlat'`。用米制那套会把底图压成原点附近一个点，画出一整块纯色。
 - 区县数少于二十时，Moran's I 与 Gi* 的功效不足，跑出一片不显著是正常的，不能当作「没有空间结构」的证据。
-- 十二个示例的语料都是合成的，叙事与数值只适用于方法演示，不能当作任何真实地区或真实产品的结论。
+- 十四份示例的语料都是合成的，叙事与数值只适用于方法演示，不能当作任何真实地区或真实产品的结论。
 - XY 图里绿色阴影是对角线以上，即条件不低于结果的案例，对角线上方越多一致性越高。小图标题里那四组数分别是一致性、覆盖度、一致区案例数与条件高且结果也高的案例数，图下沿的点多是条件低而结果也低的案例，不参与解释。
 - 解图按解隶属度 0.5 分成实心与空心两型，空心点是没被解覆盖的案例，落在左下说明这些案例的条件与结果都低。右下角清单里模式串按条件列序写，1 存在、0 缺席、短横无关。
 - 热力图的格子数字按底色取黑或白，深浅色阶上都能读。换色阶不影响这套取色逻辑，只按色阶实际映射出的底色算。
 - 主题饼图的 `min_docs` 超过一时代码会真的把样本不足的主题滤掉，不只是标注。要保留小主题就传 1，挑选主题用 `topics`，排版用 `ncols`。
+- 曲面读的是形状不是深浅。某一维为零而四周高就是塌陷，全图均匀偏暗只是这批文本普遍没提到，两件事的处理方式不同：前者要查该维的判据，后者要查词表。
+- 一级得分是「该维提到的二级变量比例」，不是强度。九维三级时得分只有三个台阶，三分之一、三分之二与一，读图时不要把它当连续量。
+- IPA 的分割点取样本均值，样本一变象限就变，象限归属不能跨数据集比较。过度供给不是好评，是投入产出比低。
