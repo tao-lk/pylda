@@ -77,6 +77,21 @@ def _grid_lines(ax, nrow, ncol, color='white', lw=1.1):
     ax.tick_params(which='minor', length=0)
 
 
+def _mark_missing(ax, values):
+    """把缺失格画成灰底斜线。
+
+    缺值在双向色阶上落成白色，与「正好 0.5」和轴外底色都分不开，看图的人
+    会当成 0.5 读，所以单独打一层斜线网。
+    """
+    from matplotlib.patches import Rectangle
+
+    arr = np.asarray(values, dtype=float)
+    for i, j in zip(*np.where(~np.isfinite(arr))):
+        ax.add_patch(Rectangle((j - 0.5, i - 0.5), 1.0, 1.0, facecolor='#F5F5F5',
+                               edgecolor='#D9D9D9', linewidth=0.6, hatch='///',
+                               zorder=2.5))
+
+
 def _dim_footnote(ax, dims, dim_names, per_line=5, size=6.8):
     """轴下给变量编号与维度名的对照表。
 
@@ -158,6 +173,7 @@ def plot_surface(scores, doc=None, order=None, ax=None, cmap='RdBu_r',
                         fontsize=13, color=ink, fontproperties=_font(13, 'bold'))
 
     _grid_lines(ax, 3, 3)
+    _mark_missing(ax, grid)
     ax.set_xticks([0, 1, 2])
     ax.set_yticks([0, 1, 2])
     ax.set_xticklabels(['列一', '列二', '列三'])
@@ -182,6 +198,22 @@ def plot_scores(scores, order=None, ax=None, cmap='RdBu_r', annotate=True,
 
     单份曲面适合讲一个案例，讲一批政策要看这张。行按指数降序排，高低一
     眼分开；列按给定维度顺序，不排序，因为维度顺序本身携带理论含义。
+
+    Parameters
+    ----------
+    scores : DataFrame
+        得分表。
+    order : list of str, optional
+        列顺序。
+    ax : matplotlib Axes, optional
+    cmap : str
+    annotate : bool
+        是否写格内分值。
+    title : str, optional
+    figsize : tuple, optional
+    names : bool
+        轴下是否给变量编号与维度名的对照行。刻度本身只放编号，九个四字
+        维度名横排会挤成一串；不需要对照时关掉，省一行留白。
     """
     table = scores.copy() if hasattr(scores, 'copy') else scores
     dims = list(order) if order else list(dict.fromkeys(table['dim_id'].tolist()))
@@ -210,6 +242,7 @@ def plot_scores(scores, order=None, ax=None, cmap='RdBu_r', annotate=True,
                         fontproperties=_font(7.5))
 
     _grid_lines(ax, arr.shape[0], arr.shape[1], lw=0.9)
+    _mark_missing(ax, arr)
     ax.set_xticks(range(len(dims)))
     # 维度名不挂第二行：九列四字名并排必然糊成一串，改在轴下给对照。
     ax.set_xticklabels([str(d) for d in dims])
@@ -319,15 +352,22 @@ def plot_compare(result, ax=None, title=None, figsize=None, annotate=True):
         vals = table[m].to_numpy(dtype=float)
         bars = ax.bar(x + (i - 1) * width, vals, width, label=lab, color=c,
                       edgecolor='none')
-        if annotate:
-            for rect, v in zip(bars, vals):
-                if not np.isfinite(v):
-                    continue
-                ax.text(rect.get_x() + rect.get_width() / 2, v + 0.02,
-                        '%.2f' % v, ha='center', va='bottom', fontsize=6.8,
-                        fontproperties=_font(6.8), color='#555555')
+        for rect, v in zip(bars, vals):
+            if np.isfinite(v):
+                if annotate:
+                    ax.text(rect.get_x() + rect.get_width() / 2, v + 0.02,
+                            '%.2f' % v, ha='center', va='bottom', fontsize=6.8,
+                            fontproperties=_font(6.8), color='#555555')
+                continue
+            # 分母为零时精确率、F1 没有定义，NaN 的柱高画不出来，位置照样
+            # 留出来标个短横，免得读图的人以为是程序漏画了一根柱。
+            ax.text(rect.get_x() + rect.get_width() / 2, 0.02, '—',
+                    ha='center', va='bottom', fontsize=7,
+                    fontproperties=_font(7), color='#AAAAAA')
 
     ax.set_xticks(x)
+    # 横向按分组数钉死，NaN 的柱不参与自动缩放，否则整组柱被裁到轴外。
+    ax.set_xlim(-0.55, len(table) - 0.45)
     names = [METHOD_CN.get(str(v), str(v)) for v in table['method']]
     if 'kappa' in table.columns:
         # kappa 修掉了水平一致，光看精确率会被常判某一类刷高分。

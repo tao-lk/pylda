@@ -617,3 +617,28 @@ def test_plot_tick_labels_carry_cjk_font():
         assert labels
         for lab in labels:
             assert lab.get_fontproperties().get_family()[0] == family
+
+
+def test_plot_scores_marks_missing_cells():
+    """缺值在双向色阶上是白色，与 0.5 分不开，必须另打标记。"""
+    schema = pcm.variable_table(_small_schema(dims=9))
+    mat = pd.DataFrame(1, index=['d1'], columns=schema['var_id'])
+    scores = pcm.score_table(mat, schema, missing='partial')
+    scores.loc[:2, 'score'] = np.nan
+    _, ax = pcm.plot_scores(scores)
+    hatched = [p for p in ax.patches if getattr(p, 'get_hatch', lambda: '')()]
+    assert len(hatched) == 3
+
+
+def test_plot_compare_survives_undefined_metrics():
+    """分母为零时精确率与 F1 是 NaN，柱画不出来但不能把整组柱挤出轴外。"""
+    table = pd.DataFrame([{
+        'method': 'lexicon', 'n_cells': 6, 'agree': 0.5, 'precision': np.nan,
+        'recall': 0.0, 'f1': np.nan, 'kappa': np.nan,
+        'tp': 0, 'fp': 0, 'fn': 6, 'tn': 0,
+    }])
+    _, ax = pcm.plot_compare({'table': table})
+    x0, x1 = ax.get_xlim()
+    assert x0 <= -0.26 and x1 >= 0.26
+    assert any(t.get_text() == '—' for t in ax.texts)
+    assert any('κ' not in lab.get_text() for lab in ax.get_xticklabels())

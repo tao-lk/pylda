@@ -840,10 +840,12 @@ queue = pcm.review_queue(long, schema=schema)      # 需要人读原文的格子
 
 | 图 | 读法 | 关键参数 |
 |---|---|---|
-| `plot_surface` | 单份政策的九宫格曲面，格内标分值，格下标维度编号与名称 | `doc`选文档、`order`九维顺序、`cmap`默认双向红蓝、`annotate`、`cbar` |
-| `plot_scores` | 文档乘维度热力图，行按指数降序 | `order`列顺序、`cmap`、`annotate`、`figsize` |
-| `plot_pmc` | 指数条形图，条按分级着色，三档阈值画参考线 | `ref`改参考线、`annotate`、`figsize` |
-| `plot_compare` | 精确率、召回率、F1三根条并排，短板立刻显现 | `ax`、`title`、`figsize` |
+| `plot_surface` | 单份政策的九宫格曲面，格内上方小字标维度编号与名称、居中大字标分值，按底色取黑白字 | `doc`选文档、`order`九维顺序、`cmap`默认双向红蓝、`annotate`、`cbar` |
+| `plot_scores` | 文档乘维度热力图，行按指数降序，刻度只留`X1`到`X9`，维度名与编号的对照折行放在轴下 | `order`列顺序、`cmap`、`annotate`、`names`关掉对照行、`figsize` |
+| `plot_pmc` | 指数条形图，条按分级着色，三档阈值按维度数换算到指数刻度并注明分界值 | `ref`改参考线、`annotate`、`figsize` |
+| `plot_compare` | 精确率、召回率、F1三根条并排，短板立刻显现，横轴方法名带κ | `ax`、`title`、`figsize` |
+
+两处口径：缺值格画灰底斜线，因为缺值在双向色阶上落成白色，与刚好0.5分不开；九维时阈值线落在8.1、6.3、4.5，各文档维度数不一致时不画，阈值对不上同一刻度。精确率或F1的分母为零时柱高是NaN，位置上留短横而不是空白。
 
 ### 边界
 
