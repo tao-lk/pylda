@@ -26,3 +26,7 @@ dist/
 /paper/pdf/Baumeister2001_NegativityBias.pdf
 /paper/pdf/Ragin2006_SetRelations.pdf
 
+# PCM 两篇不得再分发：01 为 Elsevier 保留全部权利，07 为 CC BY-NC-ND，均只留本地研读
+/paper/PCM/01_Estrada_2011_原模型_Policy_Modeling_JPM.pdf
+/paper/PCM/07_BMC_2025_人口健康政策.pdf
+
