@@ -76,6 +76,37 @@ def _apply_theme(fig, ax, theme):
     return th
 
 
+def _th(fig, ax, theme=None, style=None, fontsize=None, lang=None):
+    """取底板配置，并把主题层的配色与字号接进来。
+
+    geo 自带一套底板主题，主题层管的是墨色、字号与语言。两者不冲突：
+    theme 决定底色与是否画框，style 只覆盖墨色与参考线色，fontsize 直接
+    给出基准磅数，缺省沿用 theme 的 8 磅基准。
+    """
+    from .. import _style
+
+    _style.ensure_minus(lang)
+    frame = get_theme(theme)
+    if theme is not None:
+        frame = _apply_theme(fig, ax, theme)
+    if style is not None:
+        conf = _style.colors(style)
+        frame = dict(frame)
+        frame['ink'] = conf['ink']
+        frame['muted'] = conf['muted']
+    if fontsize is not None:
+        frame = dict(frame)
+        frame['font_scale'] = float(fontsize) / 8.0
+    return frame
+
+
+def _fp(lang, size, weight='normal'):
+    """按当前语言取字体属性，逐文本对象挂上，不靠全局 rcParams。"""
+    from .. import _style
+
+    return _style.font(size, weight, lang=lang)
+
+
 def use_chinese_font(family=None):
     """把中文字体放到 sans-serif 首位，解决图上中文变方框。
 
@@ -247,7 +278,8 @@ def _setup_map_axes(ax, bounds, aspect):
 
 def plot_outline(units, ax=None, facecolor='#f1f2f4', edgecolor='#9aa3ad',
                  linewidth=0.7, theme=None, figsize=None, title=None,
-                 id_field=None, missing_color=None):
+                 id_field=None, missing_color=None, lang=None, style=None,
+                 fontsize=None, dpi=None):
     """只画轮廓的底图，供散点、气泡、缓冲图垫在下面。
 
     不填数值时不走填色图，因为填色图要求每单元都有值；这里把
@@ -261,9 +293,7 @@ def plot_outline(units, ax=None, facecolor='#f1f2f4', edgecolor='#9aa3ad',
         fig, ax = plt.subplots(figsize=figsize)
     else:
         fig = ax.figure
-    th = get_theme(theme)
-    if theme is not None:
-        th = _apply_theme(fig, ax, theme)
+    th = _th(fig, ax, theme, style, fontsize, lang)
 
     for _, row in uframe.iterrows():
         geom = row['geometry']
@@ -277,7 +307,10 @@ def plot_outline(units, ax=None, facecolor='#f1f2f4', edgecolor='#9aa3ad',
 
     _setup_map_axes(ax, _unit_bounds(uframe), 'equal')
     if title:
-        ax.set_title(title, color=th['ink'], fontsize=13 * th['font_scale'])
+        ax.set_title(title, color=th['ink'],
+                     fontproperties=_fp(lang, 13 * th['font_scale'], 'bold'))
+    if dpi:
+        fig.set_dpi(dpi)
     return fig, ax
 
 
@@ -304,7 +337,8 @@ def plot_choropleth(table, units, value_col, ax=None, cmap='viridis',
                     label=None, theme=None, annotate=False,
                     annotate_fmt='{:.2f}', annotate_fontsize=8,
                     annotate_min_area=0.0, annotate_stroke=False, outline=None,
-                    outline_color='#8c96a0', outline_width=1.0, alpha=1.0):
+                    outline_color='#8c96a0', outline_width=1.0, alpha=1.0,
+                    lang=None, style=None, fontsize=None, dpi=None):
     """单元填色图，用于单期主题占比、情感均值或热点分级。
 
     没有数值的单元用浅灰填充，和真实低值区分开；这比把空值当
@@ -332,9 +366,7 @@ def plot_choropleth(table, units, value_col, ax=None, cmap='viridis',
         fig, ax = plt.subplots(figsize=figsize)
     else:
         fig = ax.figure
-    th = get_theme(theme)
-    if theme is not None:
-        th = _apply_theme(fig, ax, theme)
+    th = _th(fig, ax, theme, style, fontsize, lang)
 
     for _, row in uframe.iterrows():
         geom = row['geometry']
@@ -371,7 +403,7 @@ def plot_choropleth(table, units, value_col, ax=None, cmap='viridis',
                         peff.withStroke(linewidth=2.4, foreground='white')]
                 ax.text(point.x, point.y, '\n'.join(parts),
                         ha='center', va='center',
-                        fontsize=annotate_fontsize * th['font_scale'],
+                        fontproperties=_fp(lang, annotate_fontsize * th['font_scale']),
                         color=ink, zorder=6, **extra)
 
     # 底图只描边，叠在单元之上，格网越出行政区时能看出边界在哪
@@ -398,22 +430,25 @@ def plot_choropleth(table, units, value_col, ax=None, cmap='viridis',
 
     _setup_map_axes(ax, bounds, aspect)
     if title:
-        ax.set_title(title, color=th['ink'], fontsize=13 * th['font_scale'])
+        ax.set_title(title, color=th['ink'],
+                     fontproperties=_fp(lang, 13 * th['font_scale'], 'bold'))
 
     if colorbar:
         sm = plt.cm.ScalarMappable(norm=norm, cmap=cmap_obj)
         sm.set_array([])
-        cb = fig.colorbar(sm, ax=ax, shrink=0.68, label=label or value_col)
+        cb = fig.colorbar(sm, ax=ax, shrink=0.68)
         cb.ax.tick_params(colors=th['ink'], labelsize=8 * th['font_scale'])
-        cb.set_label(label or value_col, color=th['ink'],
-                     fontsize=8 * th['font_scale'])
-
+        cb.ax.set_title(label or value_col, color=th['ink'], pad=6,
+                        fontproperties=_fp(lang, 8 * th['font_scale']))
+    if dpi:
+        fig.set_dpi(dpi)
     return fig, ax
 
 
 def plot_kde(grid, ax=None, cmap='magma', levels=12, title=None,
              figsize=None, colorbar=True, linewidths=0.3, mask_ratio=0.0,
-             theme=None, coords='lonlat'):
+             theme=None, coords='lonlat', lang=None, style=None, fontsize=None,
+             dpi=None, cbar_label=None):
     """核密度等值线或热力，输入直接用 kde_grid 的结果。
 
     kde_grid 同时返回米制网格 x、y 与经纬度网格 lon、lat。画在边界底图
@@ -459,9 +494,7 @@ def plot_kde(grid, ax=None, cmap='magma', levels=12, title=None,
         fig, ax = plt.subplots(figsize=figsize)
     else:
         fig = ax.figure
-    th = get_theme(theme)
-    if theme is not None:
-        th = _apply_theme(fig, ax, theme)
+    th = _th(fig, ax, theme, style, fontsize, lang)
 
     mesh = ax.contourf(xx, yy, z, levels=levels, cmap=cmap)
     if linewidths and linewidths > 0:
@@ -471,12 +504,18 @@ def plot_kde(grid, ax=None, cmap='magma', levels=12, title=None,
     ax.set_aspect('equal', adjustable='box')
     ax.set_axis_off()
     if title:
-        ax.set_title(title, color=th['ink'], fontsize=13 * th['font_scale'])
+        ax.set_title(title, color=th['ink'],
+                     fontproperties=_fp(lang, 13 * th['font_scale'], 'bold'))
     if colorbar:
-        cb = fig.colorbar(mesh, ax=ax, shrink=0.68, label='点每平方公里')
+        from .. import _style
+
+        cb = fig.colorbar(mesh, ax=ax, shrink=0.68)
         cb.ax.tick_params(colors=th['ink'], labelsize=8 * th['font_scale'])
-        cb.set_label('点每平方公里', color=th['ink'],
-                     fontsize=8 * th['font_scale'])
+        cb.ax.set_title(cbar_label or _style.t('geo.density_unit', lang),
+                        color=th['ink'], pad=6,
+                        fontproperties=_fp(lang, 8 * th['font_scale']))
+    if dpi:
+        fig.set_dpi(dpi)
     return fig, ax
 
 
@@ -489,6 +528,14 @@ HOTSPOT_COLORS = [
     ('显著冷点', '#67a9cf'),
     ('极显著冷点', '#2166ac'),
 ]
+
+# 档位中文名到文案键的映射，出图时按语言取词，数据里的标签保持中文不变
+_HOTSPOT_KEY = {
+    '极显著热点': 'geo.hot.ext_hot', '显著热点': 'geo.hot.sig_hot',
+    '边缘热点': 'geo.hot.marg_hot', '不显著': 'geo.hot.ns',
+    '边缘冷点': 'geo.hot.marg_cold', '显著冷点': 'geo.hot.sig_cold',
+    '极显著冷点': 'geo.hot.ext_cold',
+}
 
 
 def classify_hotspot(z, alpha=0.05):
@@ -522,7 +569,8 @@ def plot_hotspot(table, units, z_col='z', ax=None, alpha=0.05,
                  id_field=None, time=None, figsize=None, legend=True,
                  aspect='equal', theme=None, legend_outside=True,
                  annotate=False, annotate_fontsize=7,
-                 annotate_min_area=0.0):
+                 annotate_min_area=0.0, lang=None, style=None, fontsize=None,
+                 dpi=None, ncol=1):
     """按 Gi* 的 z 分数画七级热点图，图例固定颜色顺序。
 
     图例默认挂在画布右侧外面：七档加一档无数据共八个条目，放在
@@ -546,9 +594,7 @@ def plot_hotspot(table, units, z_col='z', ax=None, alpha=0.05,
         fig, ax = plt.subplots(figsize=figsize)
     else:
         fig = ax.figure
-    th = get_theme(theme)
-    if theme is not None:
-        th = _apply_theme(fig, ax, theme)
+    th = _th(fig, ax, theme, style, fontsize, lang)
 
     for _, row in uframe.iterrows():
         geom = row['geometry']
@@ -569,30 +615,38 @@ def plot_hotspot(table, units, z_col='z', ax=None, alpha=0.05,
                 point = geom.centroid
                 ax.text(point.x, point.y, '%+.2f' % float(value),
                         ha='center', va='center',
-                        fontsize=annotate_fontsize * th['font_scale'],
+                        fontproperties=_fp(lang, annotate_fontsize * th['font_scale']),
                         color=text_ink(face), zorder=6)
 
     _setup_map_axes(ax, _unit_bounds(uframe), aspect)
     if title:
-        ax.set_title(title, color=th['ink'], fontsize=13 * th['font_scale'])
+        ax.set_title(title, color=th['ink'],
+                     fontproperties=_fp(lang, 13 * th['font_scale'], 'bold'))
 
     if legend:
-        handles = [mpatches.Patch(facecolor=c, edgecolor=edgecolor, label=n)
+        from .. import _style
+
+        handles = [mpatches.Patch(facecolor=c, edgecolor=edgecolor,
+                                  label=_style.t(_HOTSPOT_KEY.get(n, n), lang))
                    for n, c in HOTSPOT_COLORS]
         handles.append(mpatches.Patch(facecolor='#e8e8e8', edgecolor='#bbbbbb',
-                                      label='无数据'))
+                                      label=_style.t('geo.no_data', lang)))
         if legend_outside:
             ax.legend(handles=handles, loc='upper left',
                       bbox_to_anchor=(1.01, 1.0), frameon=False,
-                      fontsize=8, ncol=1, borderaxespad=0.0)
+                      prop=_fp(lang, 8 * th['font_scale']), ncol=ncol,
+                      borderaxespad=0.0)
         else:
             ax.legend(handles=handles, loc='lower left', frameon=False,
-                      fontsize=8, ncol=2)
+                      prop=_fp(lang, 8 * th['font_scale']), ncol=ncol or 2)
+    if dpi:
+        fig.set_dpi(dpi)
     return fig, ax
 
 
 def plot_labels(units, ax=None, id_field=None, fontsize=8, color='#1a1a1a',
-                theme=None, stroke=True, fmt=None, values=None):
+                theme=None, stroke=True, fmt=None, values=None, lang=None,
+                style=None, dpi=None):
     """在单元代表点上写名字，可选带数值。
 
     填色会盖住底图上的地名，文字必须单独叠一层；白描边让名字压在
@@ -606,9 +660,7 @@ def plot_labels(units, ax=None, id_field=None, fontsize=8, color='#1a1a1a',
         fig, ax = plt.subplots()
     else:
         fig = ax.figure
-    th = get_theme(theme)
-    if theme is not None:
-        th = _apply_theme(fig, ax, theme)
+    th = _th(fig, ax, theme, style, None, lang)
 
     vmap = {}
     if values is not None:
@@ -634,8 +686,10 @@ def plot_labels(units, ax=None, id_field=None, fontsize=8, color='#1a1a1a',
             extra['path_effects'] = [
                 peff.withStroke(linewidth=2.4, foreground='white')]
         ax.text(point.x, point.y, '\n'.join(parts), ha='center', va='center',
-                fontsize=fontsize * th['font_scale'], color=color, zorder=7,
-                **extra)
+                fontproperties=_fp(lang, fontsize * th['font_scale']), color=color,
+                zorder=7, **extra)
+    if dpi:
+        fig.set_dpi(dpi)
     return fig, ax
 
 
@@ -643,7 +697,8 @@ def plot_matrix(values, row_labels=None, col_labels=None, ax=None,
                 cmap='YlGnBu', vmin=None, vmax=None, annotate=True,
                 annotate_fmt='{:.2f}', annotate_fontsize=9, title=None,
                 cbar_label=None, colorbar=True, theme=None, figsize=None,
-                linewidth=1.4, gridcolor='white', aspect='auto'):
+                linewidth=1.4, gridcolor='white', aspect='auto', lang=None,
+                style=None, fontsize=None, dpi=None, labels=True):
     """矩阵热力图，行是单元或分组，列是主题、议题或年份。
 
     与填色图共用一套标注口径：数值压格，字色按底色反色。行列标签
@@ -671,9 +726,7 @@ def plot_matrix(values, row_labels=None, col_labels=None, ax=None,
         fig, ax = plt.subplots(figsize=figsize)
     else:
         fig = ax.figure
-    th = get_theme(theme)
-    if theme is not None:
-        th = _apply_theme(fig, ax, theme)
+    th = _th(fig, ax, theme, style, fontsize, lang)
 
     # pcolormesh 能直接给格子描边，比 imshow 再画白线省事
     mesh = ax.pcolormesh(np.arange(nx + 1), np.arange(ny + 1),
@@ -684,17 +737,19 @@ def plot_matrix(values, row_labels=None, col_labels=None, ax=None,
     ax.set_xlim(0, nx)
     ax.set_ylim(ny, 0)
 
-    if col_labels is not None:
+    if col_labels is not None and labels:
         ax.set_xticks(np.arange(nx) + 0.5)
-        ax.set_xticklabels([str(c) for c in col_labels])
+        ax.set_xticklabels([str(c) for c in col_labels],
+                           fontproperties=_fp(lang, 9 * th['font_scale']))
     else:
         ax.set_xticks([])
-    if row_labels is not None:
+    if row_labels is not None and labels:
         ax.set_yticks(np.arange(ny) + 0.5)
-        ax.set_yticklabels([str(r) for r in row_labels])
+        ax.set_yticklabels([str(r) for r in row_labels],
+                           fontproperties=_fp(lang, 9 * th['font_scale']))
     else:
         ax.set_yticks([])
-    ax.tick_params(length=0, colors=th['ink'], labelsize=9 * th['font_scale'])
+    ax.tick_params(length=0, colors=th['ink'])
     ax.set_aspect(aspect)
     for side in ('top', 'right', 'left', 'bottom'):
         ax.spines[side].set_visible(False)
@@ -707,7 +762,7 @@ def plot_matrix(values, row_labels=None, col_labels=None, ax=None,
                     continue
                 ax.text(j + 0.5, i + 0.5, annotate_fmt.format(v),
                         ha='center', va='center',
-                        fontsize=annotate_fontsize * th['font_scale'],
+                        fontproperties=_fp(lang, annotate_fontsize * th['font_scale']),
                         color=text_ink(cmap_obj(norm(v))))
 
     if colorbar:
@@ -715,18 +770,22 @@ def plot_matrix(values, row_labels=None, col_labels=None, ax=None,
         cb.ax.tick_params(colors=th['ink'], labelsize=8 * th['font_scale'])
         if cbar_label:
             # 窄图的竖排 label 会被 tight bbox 裁掉半截，改成横排压在色标顶端
-            cb.ax.set_title(cbar_label, color=th['ink'], fontsize=8 * th['font_scale'],
-                            pad=6)
+            cb.ax.set_title(cbar_label, color=th['ink'], pad=6,
+                            fontproperties=_fp(lang, 8 * th['font_scale']))
     if title:
-        ax.set_title(title, color=th['ink'], fontsize=13 * th['font_scale'])
+        ax.set_title(title, color=th['ink'],
+                     fontproperties=_fp(lang, 13 * th['font_scale'], 'bold'))
+    if dpi:
+        fig.set_dpi(dpi)
     return fig, ax
 
 
 def plot_stack(shares, ax=None, colors=None, cmap='tab10', x=None,
                xticklabels=None, annotate=True, annotate_min=0.10,
                annotate_fmt='{:.0f}%', annotate_fontsize=8, title=None,
-               ylabel='份额', theme=None, legend_outside=True,
-               figsize=None, alpha=0.92):
+               ylabel=None, theme=None, legend_outside=True,
+               figsize=None, alpha=0.92, lang=None, style=None, fontsize=None,
+               dpi=None, yticks=True):
     """百分百堆叠带，行是横轴位置，列是构成类别。
 
     份额此消彼长不是流量，所以用堆叠带不用桑基：桑基要求两端守恒，
@@ -755,9 +814,7 @@ def plot_stack(shares, ax=None, colors=None, cmap='tab10', x=None,
         fig, ax = plt.subplots(figsize=figsize)
     else:
         fig = ax.figure
-    th = get_theme(theme)
-    if theme is not None:
-        th = _apply_theme(fig, ax, theme)
+    th = _th(fig, ax, theme, style, fontsize, lang)
 
     if colors is None:
         cmap_obj = plt.get_cmap(cmap)
@@ -781,18 +838,29 @@ def plot_stack(shares, ax=None, colors=None, cmap='tab10', x=None,
                 xx = x[i] + pad if i == 0 else x[i] - pad if i == last else x[i]
                 ax.text(xx, bottom + v / 2.0, annotate_fmt.format(v * 100.0),
                         ha=ha, va='center',
-                        fontsize=annotate_fontsize * th['font_scale'],
-                        color='white', fontweight='600', zorder=5)
+                        fontproperties=_fp(lang, annotate_fontsize * th['font_scale'],
+                                           'semibold'),
+                        color='white', zorder=5)
 
     ax.set_ylim(0.0, 1.0)
     ax.set_yticks([0.0, 0.25, 0.5, 0.75, 1.0])
-    ax.set_yticklabels(['0', '25%', '50%', '75%', '100%'])
+    if yticks:
+        ax.set_yticklabels(['0', '25%', '50%', '75%', '100%'],
+                           fontproperties=_fp(lang, 8 * th['font_scale']))
+    else:
+        ax.set_yticklabels([])
     if xticklabels is not None:
         ax.set_xticks(list(x))
-        ax.set_xticklabels([str(t) for t in xticklabels])
+        ax.set_xticklabels([str(t) for t in xticklabels],
+                           fontproperties=_fp(lang, 9 * th['font_scale']))
     ax.tick_params(length=0, colors=th['ink'])
+    if ylabel is None:
+        from .. import _style
+
+        ylabel = _style.t('geo.share', lang)
     if ylabel:
-        ax.set_ylabel(ylabel, color=th['ink'], fontsize=9 * th['font_scale'])
+        ax.set_ylabel(ylabel, color=th['ink'],
+                      fontproperties=_fp(lang, 9 * th['font_scale']))
     for side in ('top', 'right', 'left', 'bottom'):
         ax.spines[side].set_visible(False)
     # 首末两期留边，文字才有地方落脚
@@ -801,11 +869,16 @@ def plot_stack(shares, ax=None, colors=None, cmap='tab10', x=None,
 
     if legend_outside:
         ax.legend(loc='upper left', bbox_to_anchor=(1.01, 1.0), frameon=False,
-                  fontsize=8, ncol=1, borderaxespad=0.0)
+                  prop=_fp(lang, 8 * th['font_scale']), ncol=1,
+                  borderaxespad=0.0, handlelength=1.2, handletextpad=0.5)
     else:
-        ax.legend(frameon=False, fontsize=8)
+        ax.legend(frameon=False, prop=_fp(lang, 8 * th['font_scale']),
+                  handlelength=1.2, handletextpad=0.5)
     if title:
-        ax.set_title(title, color=th['ink'], fontsize=13 * th['font_scale'])
+        ax.set_title(title, color=th['ink'],
+                     fontproperties=_fp(lang, 13 * th['font_scale'], 'bold'))
+    if dpi:
+        fig.set_dpi(dpi)
     return fig, ax
 
 
@@ -815,7 +888,8 @@ def plot_panels(tables, units, value_col, ncols=2, cmap='viridis',
                 id_field=None, suptitle=None, colorbar=True,
                 theme=None, annotate=False, annotate_fontsize=7,
                 annotate_fmt='{:.2f}', annotate_min_area=0.0,
-                cbar_label=None, aspect='equal'):
+                cbar_label=None, aspect='equal', lang=None, style=None, fontsize=None,
+                dpi=None):
     """多期并列面板，色标跨面板统一。
 
     统一色标是多期对比的前提，各图各自归一会让读者以为格局变了
@@ -862,7 +936,8 @@ def plot_panels(tables, units, value_col, ncols=2, cmap='viridis',
                         annotate_fontsize=annotate_fontsize,
                         annotate_fmt=annotate_fmt,
                         annotate_min_area=annotate_min_area,
-                        aspect=aspect)
+                        aspect=aspect, lang=lang, style=style,
+                        fontsize=fontsize)
 
     # 各格重新按同一视野锚定，避免某一期缺单元时被拉远拉近
     ub = _unit_bounds(units)
@@ -872,27 +947,34 @@ def plot_panels(tables, units, value_col, ncols=2, cmap='viridis',
     for j in range(n, axes.size):
         axes[j].set_axis_off()
 
-    th = get_theme(theme)
+    th = _th(fig, axes[0], theme, style, fontsize, lang)
+    for i in range(n):
+        if axes[i].get_title():
+            axes[i].title.set_fontproperties(
+                _fp(lang, 13 * th['font_scale'], 'bold'))
     if colorbar:
         colors_m = _colors()
         sm = plt.cm.ScalarMappable(norm=colors_m.Normalize(vmin=lo, vmax=hi),
                                    cmap=plt.get_cmap(cmap))
         sm.set_array([])
-        cb = fig.colorbar(sm, ax=axes.tolist(), shrink=0.75,
-                          label=cbar_label or value_col)
+        cb = fig.colorbar(sm, ax=axes.tolist(), shrink=0.75)
         cb.ax.tick_params(colors=th['ink'], labelsize=8 * th['font_scale'])
-        cb.set_label(cbar_label or value_col, color=th['ink'],
-                     fontsize=8 * th['font_scale'])
+        cb.ax.set_title(cbar_label or value_col, color=th['ink'], pad=8,
+                        fontproperties=_fp(lang, 9 * th['font_scale']))
     if suptitle:
-        fig.suptitle(suptitle, color=th['ink'], fontsize=15 * th['font_scale'])
+        fig.suptitle(suptitle, color=th['ink'],
+                     fontproperties=_fp(lang, 15 * th['font_scale'], 'bold'))
     fig.patch.set_facecolor(th['face'])
+    if dpi:
+        fig.set_dpi(dpi)
     return fig, axes
 
 
 def plot_series(data, ax=None, x=None, cmap='tab10', marker=None,
                 title=None, ylabel=None, legend=True, figsize=None,
                 linewidth=1.8, theme=None, legend_outside=True,
-                colors=None, xticklabels=None):
+                colors=None, xticklabels=None, lang=None, style=None,
+                fontsize=None, dpi=None):
     """时序折线，输入表按列画，或字典按主题画。
 
     colors 用来与堆叠带、桑基图共用一套类别色，同一份主题在多张图里
@@ -932,21 +1014,29 @@ def plot_series(data, ax=None, x=None, cmap='tab10', marker=None,
 
     ax.spines['top'].set_visible(False)
     ax.spines['right'].set_visible(False)
-    th = get_theme(theme)
-    if theme is not None:
-        th = _apply_theme(fig, ax, theme)
+    th = _th(fig, ax, theme, style, fontsize, lang)
+    for side in ('left', 'bottom'):
+        ax.spines[side].set_color(th['muted'])
+        ax.spines[side].set_linewidth(0.8)
+    ax.tick_params(colors=th['ink'], labelsize=8 * th['font_scale'])
     if title:
-        ax.set_title(title, color=th['ink'], fontsize=13 * th['font_scale'])
+        ax.set_title(title, color=th['ink'],
+                     fontproperties=_fp(lang, 13 * th['font_scale'], 'bold'))
     if ylabel:
-        ax.set_ylabel(ylabel, color=th['ink'], fontsize=9 * th['font_scale'])
+        ax.set_ylabel(ylabel, color=th['ink'],
+                      fontproperties=_fp(lang, 9 * th['font_scale']))
     if legend:
         if legend_outside:
             ax.legend(loc='upper left', bbox_to_anchor=(1.01, 1.0),
-                      frameon=False, fontsize=8, borderaxespad=0.0)
+                      frameon=False, prop=_fp(lang, 8 * th['font_scale']),
+                      borderaxespad=0.0, handlelength=1.6, handletextpad=0.5)
         else:
-            ax.legend(frameon=False, fontsize=8)
+            ax.legend(frameon=False, prop=_fp(lang, 8 * th['font_scale']),
+                      handlelength=1.6, handletextpad=0.5)
     if own_fig:
         fig.tight_layout()
+    if dpi:
+        fig.set_dpi(dpi)
     return fig, ax
 
 
@@ -965,7 +1055,8 @@ def _stack_nodes(totals, gap):
 
 def plot_sankey(flows, ax=None, cmap='tab20', node_width=0.06, gap=0.015,
                 alpha=0.55, title=None, figsize=(9.0, 6.0), label=True,
-                fontsize=8, order=None, theme=None):
+                fontsize=8, order=None, theme=None, lang=None, style=None, dpi=None,
+                node_color=None):
     """两阶段流向图，左列来源右列去向。
 
     只做两阶段是刻意的：三阶段以上该用 alluvial 或时间轴叠加，
@@ -1017,14 +1108,15 @@ def plot_sankey(flows, ax=None, cmap='tab20', node_width=0.06, gap=0.015,
         fig, ax = plt.subplots(figsize=figsize)
     else:
         fig = ax.figure
-    th = get_theme(theme)
-    if theme is not None:
-        th = _apply_theme(fig, ax, theme)
+    th = _th(fig, ax, theme, style, fontsize, lang)
 
     cmap_obj = plt.get_cmap(cmap)
-    node_color = {}
-    for i, (key, _) in enumerate(left_order):
-        node_color[key] = cmap_obj(i % cmap_obj.N)
+    if node_color is None:
+        node_color = {}
+        for i, (key, _) in enumerate(left_order):
+            node_color[key] = cmap_obj(i % cmap_obj.N)
+    else:
+        node_color = dict(node_color)
 
     left_cursor = {k: v[0] + v[1] for k, v in left_pos.items()}
     right_cursor = {k: v[0] + v[1] for k, v in right_pos.items()}
@@ -1068,30 +1160,40 @@ def plot_sankey(flows, ax=None, cmap='tab20', node_width=0.06, gap=0.015,
                                        edgecolor='none'))
         if label:
             ax.text(x0 - 0.01, y0 + h / 2.0, str(key), ha='right',
-                    va='center', fontsize=fontsize, color=th['ink'])
+                    va='center', fontproperties=_fp(lang, fontsize), color=th['ink'])
     for key, (y0, h) in right_pos.items():
         ax.add_patch(patches.Rectangle((x1, y0), node_width, h,
                                        facecolor='#888888', edgecolor='none'))
         if label:
             ax.text(x1 + node_width + 0.01, y0 + h / 2.0, str(key),
-                    ha='left', va='center', fontsize=fontsize, color=th['ink'])
+                    ha='left', va='center', fontproperties=_fp(lang, fontsize),
+                    color=th['ink'])
 
     ax.set_xlim(-0.18, 1.18)
     ax.set_ylim(-0.02, 1.02)
     ax.set_axis_off()
     if title:
-        ax.set_title(title, color=th['ink'], fontsize=13 * th['font_scale'])
+        ax.set_title(title, color=th['ink'],
+                     fontproperties=_fp(lang, 13 * th['font_scale'], 'bold'))
+    if dpi:
+        fig.set_dpi(dpi)
     return fig, ax
 
 
 def plot_cube(coords, values_by_time, times=None, cmap='Viridis',
               size=3.0, title=None, opacity=0.85, figsize=(9.0, 7.0),
-              z_label='时间'):
+              z_label=None, lang=None, style=None, fontsize=None, dpi=None,
+              cbar_label=None):
     """时空立方体，横纵为经纬度，竖向为时间。
 
     有 plotly 就用 3D 散点，能旋转缩放并导出 HTML；没有则回退
-    matplotlib 的 3D 散点，静态可用但不能交互。
+    matplotlib 的 3D 散点，静态可用但不能交互。轴名与色标文案
+    按 lang 取词，中文环境与英文环境出的图不混排。
     """
+    from .. import _style
+
+    _style.ensure_minus(lang)
+    z_label = z_label or _style.t('geo.time', lang)
     arr = np.asarray(coords, dtype='float64')
     if arr.ndim != 2 or arr.shape[1] < 2:
         raise ValueError('coords 需要 n 行 2 列')
@@ -1122,12 +1224,12 @@ def plot_cube(coords, values_by_time, times=None, cmap='Viridis',
             x=xs, y=ys, z=z_axis, mode='markers',
             marker=dict(size=size, color=flat_value, colorscale=cmap,
                         opacity=opacity,
-                        colorbar=dict(title=z_label)),
+                        colorbar=dict(title=cbar_label or z_label)),
         )])
         fig.update_layout(
             scene=dict(
-                xaxis_title='经度',
-                yaxis_title='纬度',
+                xaxis_title=_style.t('geo.lon', lang),
+                yaxis_title=_style.t('geo.lat', lang),
                 zaxis=dict(title=z_label, tickvals=list(range(n_time)),
                            ticktext=[str(t) for t in times]),
             ),
@@ -1145,12 +1247,18 @@ def plot_cube(coords, values_by_time, times=None, cmap='Viridis',
         ys = np.tile(lat, n_time)
         sc = ax.scatter(xs, ys, z_axis, c=flat_value, cmap=cmap.lower(),
                         s=size * 4, alpha=opacity)
+        base = 10.0 if fontsize is None else float(fontsize)
         ax.set_zticks(list(range(n_time)))
-        ax.set_zticklabels([str(t) for t in times])
-        ax.set_xlabel('经度')
-        ax.set_ylabel('纬度')
-        ax.set_zlabel(z_label)
+        ax.set_zticklabels([str(t) for t in times],
+                           fontproperties=_fp(lang, base * 0.7))
+        ax.set_xlabel(_style.t('geo.lon', lang), fontproperties=_fp(lang, base * 0.8))
+        ax.set_ylabel(_style.t('geo.lat', lang), fontproperties=_fp(lang, base * 0.8))
+        ax.set_zlabel(z_label, fontproperties=_fp(lang, base * 0.8))
         if title:
-            ax.set_title(title)
-        fig.colorbar(sc, ax=ax, shrink=0.6, label=z_label)
+            ax.set_title(title, fontproperties=_fp(lang, base * 1.1, 'bold'))
+        cb = fig.colorbar(sc, ax=ax, shrink=0.6)
+        cb.ax.set_title(cbar_label or z_label, pad=6,
+                        fontproperties=_fp(lang, base * 0.7))
+        if dpi:
+            fig.set_dpi(dpi)
         return fig, ax

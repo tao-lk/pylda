@@ -17,59 +17,76 @@ import numpy as np
 def _plt():
     import matplotlib.pyplot as plt
 
-    for name in ('Microsoft YaHei', 'SimHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei'):
-        try:
-            plt.rcParams['font.sans-serif'] = [name] + list(plt.rcParams['font.sans-serif'])
-            break
-        except Exception:
-            continue
-    plt.rcParams['axes.unicode_minus'] = False
+    from .. import _style
+
+    _style.ensure_minus()
     return plt
 
 
-CONCORD = '#2E6B4F'      # 一致区，绿
-CONCORD_FILL = '#EAF3E7'
-DISCORD = '#B0553F'      # 不一致，红
-GRID = '#D8D8D8'
-
-# 解类型的中文名，图上写中文，不把 API 里的英文键直接摆在标题里
-_TYPE_CN = {'complex': '复杂解', 'intermediate': '中间解',
-            'parsimonious': '简约解'}
+def _sizes(fontsize=None):
+    base = 10.0 if fontsize is None else float(fontsize)
+    return {
+        'title': base, 'axis': base - 1.0, 'tick': base - 2.0,
+        'zone': base - 2.5, 'box': base - 1.5, 'legend': base - 2.5,
+    }
 
 
-def _frame(ax, xlab, ylab):
+def _frame(ax, xlab, ylab, lang=None, style=None, fontsize=None, zones=True):
     """两张图共用的底图：一致区阴影、对角线、0.5 参考线与四角注记。"""
+    from .. import _style
+
+    conf = _style.colors(style)
+    sz = _sizes(fontsize)
+    fp = lambda s, w='normal': _style.font(s, w, lang=lang)  # noqa: E731
+
     # 一致区：y 不小于 x，即 min(x,y)=x，条件隶属度被完整兑现
-    ax.fill_between([0, 1], [0, 1], [1, 1], color=CONCORD_FILL, zorder=0)
-    ax.plot([0, 1], [0, 1], color='#8C8C8C', linestyle='--', linewidth=1.0,
+    ax.fill_between([0, 1], [0, 1], [1, 1], color=conf['categorical'][0], alpha=0.10,
+                    zorder=0)
+    ax.plot([0, 1], [0, 1], color=conf['muted'], linestyle='--', linewidth=1.0,
             zorder=2, label='y = x')
-    ax.axhline(0.5, color=GRID, linestyle=':', linewidth=0.9, zorder=1)
-    ax.axvline(0.5, color=GRID, linestyle=':', linewidth=0.9, zorder=1)
+    ax.axhline(0.5, color=conf['grid'], linestyle=':', linewidth=0.9, zorder=1)
+    ax.axvline(0.5, color=conf['grid'], linestyle=':', linewidth=0.9, zorder=1)
     ax.set_xlim(-0.03, 1.03)
     ax.set_ylim(-0.03, 1.03)
-    ax.set_xlabel(xlab, fontsize=9)
-    ax.set_ylabel(ylab, fontsize=9)
-    ax.tick_params(labelsize=8)
+    ax.set_xlabel(xlab, fontproperties=fp(sz['axis']), color=conf['muted'])
+    ax.set_ylabel(ylab, fontproperties=fp(sz['axis']), color=conf['muted'])
+    ax.tick_params(labelsize=sz['tick'], colors=conf['muted'])
 
-    # 区域注记压得很淡，只作路标，不与数据抢视线；贴角放，给散点让出中间
-    small = dict(fontsize=7.5, color='#9A9A9A', va='center')
-    ax.text(0.06, 0.62, '条件低于结果\n拉低一致性', ha='left', **small)
-    ax.text(0.94, 0.30, '条件高于结果\n未被结果兑现', ha='right', **small)
-    ax.text(0.5, 0.5, '0.5', fontsize=7.5, color='#9A9A9A',
-            ha='center', va='center',
-            bbox=dict(facecolor='white', edgecolor='none', alpha=0.85, pad=1.2))
+    texts = []
+    if zones:
+        # 区域注记压得很淡，只作路标，不与数据抢视线；贴角放，给散点让出中间。
+        # 白底不透明度压在半透之间，文字既压在虚线上也能读，又不遮散点
+        veil = dict(facecolor='white', edgecolor='none', alpha=0.72, pad=1.6)
+        texts.append(ax.text(0.06, 0.62, _style.t('qca.zone_low', lang), ha='left',
+                             fontproperties=fp(sz['zone']), color=conf['muted'],
+                             va='center', zorder=4, bbox=veil))
+        texts.append(ax.text(0.94, 0.30, _style.t('qca.zone_high', lang), ha='right',
+                             fontproperties=fp(sz['zone']), color=conf['muted'],
+                             va='center', zorder=4, bbox=veil))
+    for side in ('top', 'right'):
+        ax.spines[side].set_visible(False)
+    for side in ('left', 'bottom'):
+        ax.spines[side].set_color(conf['spine'])
+        ax.spines[side].set_linewidth(0.8)
+    return texts
 
 
-def _stat_box(ax, lines, xy=(0.035, 0.965)):
-    """左上角的信息框，白底半透明，压住散点也不影响读数的位置。"""
-    ax.text(xy[0], xy[1], '\n'.join(lines), transform=ax.transAxes,
-            va='top', ha='left', fontsize=8.5, linespacing=1.5,
-            bbox=dict(facecolor='white', edgecolor='#DADADA', linewidth=0.7,
-                      boxstyle='round,pad=0.45', alpha=0.92), zorder=6)
+def _box(ax, text, xy, lang=None, style=None, fontsize=None, ha='left', va='top'):
+    """白底信息框，压住散点也不影响读数的位置。"""
+    from .. import _style
+
+    conf = _style.colors(style)
+    sz = _sizes(fontsize)
+    return ax.text(xy[0], xy[1], text, transform=ax.transAxes, va=va, ha=ha,
+                   fontproperties=_style.font(sz['box'], lang=lang), linespacing=1.5,
+                   color=conf['ink'],
+                   bbox=dict(facecolor='white', edgecolor=conf['spine'], linewidth=0.7,
+                             boxstyle='round,pad=0.45', alpha=0.92), zorder=6)
 
 
-def plot_xy(condition, outcome, ax=None, label=None, color='#3B6EA5', s=28,
-            quadrants=True):
+def plot_xy(condition, outcome, ax=None, label=None, color=None, s=28,
+            quadrants=True, lang=None, style=None, fontsize=None,
+            figsize=(4.8, 3.9), dpi=None, stats=True, ylabel=None):
     """条件与结果的 XY 散点，附一致性、覆盖度与读图要素。
 
     Parameters
@@ -78,10 +95,24 @@ def plot_xy(condition, outcome, ax=None, label=None, color='#3B6EA5', s=28,
         一维隶属度，取值 0 到 1。
     label : str, optional
         横轴标题，通常写条件名。
+    ylabel : str, optional
+        纵轴标题，缺省取主题文案。
     quadrants : bool
         是否画四角注记。图很小或嵌在多面板里时可以关掉。
+    stats : bool
+        是否把一致性与覆盖度写进标题。
+    lang, style, fontsize, figsize, dpi
+        出图语言与样式覆盖，缺省取全局主题。
     """
+    from .. import _style
+
     plt = _plt()
+    conf = _style.colors(style)
+    sz = _sizes(fontsize)
+    _style.cfg(lang=lang)
+    fp = lambda s_, w='normal': _style.font(s_, w, lang=lang)  # noqa: E731
+    color = color or conf['categorical'][3]
+
     x = np.asarray(condition, dtype=float).ravel()
     y = np.asarray(outcome, dtype=float).ravel()
     if len(x) != len(y):
@@ -99,26 +130,29 @@ def plot_xy(condition, outcome, ax=None, label=None, color='#3B6EA5', s=28,
     if ax is None:
         # 宽高比放宽一档：一致性差的案例都挤在两条 0.5 线外侧的低值区，
         # 方图上下两角长期空着，扁一些反而把点摊开
-        _, ax = plt.subplots(figsize=(4.8, 3.9))
-    _frame(ax, label or '条件隶属度', '结果隶属度')
-    if not quadrants:
-        for t in list(ax.texts):
-            if '条件低于结果' in t.get_text() or '条件高于结果' in t.get_text():
-                t.set_visible(False)
+        _, ax = plt.subplots(figsize=figsize)
+    _frame(ax, label or _style.t('qca.cond_mem', lang),
+           ylabel or _style.t('qca.out_mem', lang), lang=lang, style=style,
+           fontsize=fontsize, zones=quadrants)
 
     ax.scatter(x, y, s=s, color=color, alpha=0.80, edgecolors='white',
                linewidths=0.6, zorder=3)
 
     # 统计量写到坐标区上方的标题行里。四面板时画布本来就小，左上角的
     # 白底信息框会压掉 x 接近 0 那一列的点，而零点在模糊集里很常见
-    ax.set_title('一致性 %.3f　覆盖度 %.3f\n一致区 %d/%d 例　条件高 %d 例，结果高 %d 例'
-                 % (incl, cov, above, len(x), hi_x, hi_both),
-                 fontsize=10.0, linespacing=1.45, color='#333333')
+    if stats:
+        ax.set_title(_style.t('qca.xy_title', lang, incl, cov, above, len(x), hi_x,
+                              hi_both),
+                     fontproperties=fp(sz['title'], 'bold'), linespacing=1.45,
+                     color=conf['ink'], pad=8)
+    if dpi:
+        ax.figure.set_dpi(dpi)
     return ax
 
 
-def plot_solution(result, conditions, outcome, ax=None, color='#C0504D', s=30,
-                  list_terms=True, terms_max=4):
+def plot_solution(result, conditions, outcome, ax=None, color=None, s=30,
+                  list_terms=True, terms_max=4, lang=None, style=None,
+                  fontsize=None, figsize=(5.6, 3.6), dpi=None, labels=True):
     """解的整体隶属度与结果的散点，附一致性、覆盖度、PRI 与解项清单。
 
     Parameters
@@ -129,55 +163,72 @@ def plot_solution(result, conditions, outcome, ax=None, color='#C0504D', s=30,
         与 ``minimize`` 同源，用于重算解隶属度。
     list_terms : bool
         是否在右下角列出解项。项数超过 ``terms_max`` 时只列前几项。
+    labels : bool
+        是否画图例。
+    lang, style, fontsize, figsize, dpi
+        出图语言与样式覆盖，缺省取全局主题。
     """
+    from .. import _style
     from ._minimize import solution_membership
 
     plt = _plt()
+    conf = _style.colors(style)
+    sz = _sizes(fontsize)
+    _style.cfg(lang=lang)
+    fp = lambda s_, w='normal': _style.font(s_, w, lang=lang)  # noqa: E731
+    color = color or conf['categorical'][2]
+
     terms = result['terms']
     patterns = [t['pattern'] for t in terms]
     membership = solution_membership(patterns, conditions)
     y = np.asarray(outcome, dtype=float)
 
-    if ax is None:
-        _, ax = plt.subplots(figsize=(5.6, 3.6))
-    _frame(ax, '解隶属度', '结果隶属度')
+    own_ax = ax is None
+    if own_ax:
+        _, ax = plt.subplots(figsize=figsize)
+    _frame(ax, _style.t('qca.sol_mem', lang), _style.t('qca.out_mem', lang),
+           lang=lang, style=style, fontsize=fontsize)
 
     covered = membership >= 0.5
     ax.scatter(membership[~covered], y[~covered], s=s, facecolors='white',
                edgecolors=color, linewidths=0.9, alpha=0.9, zorder=3,
-               label='解隶属 < 0.5')
+               label=_style.t('qca.mem_lo', lang))
     ax.scatter(membership[covered], y[covered], s=s, color=color, alpha=0.80,
                edgecolors='white', linewidths=0.6, zorder=3,
-               label='解隶属 ≥ 0.5')
+               label=_style.t('qca.mem_hi', lang))
 
+    # 统计量并入标题而不放图内：解隶属度常在低值一侧密集，左上角放信息框
+    # 会压掉 x 接近 0 那一列的点，而零点在模糊集里很常见
     st = result['stats']
-    overall = '整体一致性 %.3f\n整体覆盖度 %.3f\nPRI %.3f' % (
-        st['incl'], st['cov'], st['pri'])
-    ax.text(0.035, 0.965, overall, transform=ax.transAxes, va='top', ha='left',
-            fontsize=8.5, linespacing=1.5,
-            bbox=dict(facecolor='white', edgecolor='#DADADA', linewidth=0.7,
-                      boxstyle='round,pad=0.45', alpha=0.92), zorder=6)
-
-    label = _TYPE_CN.get(result.get('solution_type'), result.get('solution_type', '解'))
-    ax.set_title('%s：%d 个解项，覆盖 %d/%d 例，解隶属不低于 0.5'
-                 % (label, len(terms), int(covered.sum()), len(y)), fontsize=9.5)
+    kind = result.get('solution_type', '') or 'free'
+    label = _style.t('qca.type.%s' % kind, lang) if _style.has(
+        'qca.type.%s' % kind) else _style.t('qca.type.free', lang)
+    ax.set_title('%s\n%s' % (_style.t('qca.sol_title', lang, label, len(terms),
+                                      int(covered.sum()), len(y)),
+                             _style.t('qca.info_inline', lang, st['incl'], st['cov'],
+                                      st['pri'])),
+                 fontproperties=fp(sz['title'], 'bold'), color=conf['ink'],
+                 pad=10, linespacing=1.5)
 
     if list_terms and terms:
-        # 一个解项一行，不按列对齐：模式串是变长的，中文表头又难与
-        # 等宽列对齐，逐行写反而读得快
-        lines = []
-        for t in terms[:terms_max]:
-            lines.append('%s　一致性 %.2f，覆盖 %.2f'
-                         % (t['pattern'], t.get('incl', float('nan')),
-                            t.get('cov', float('nan'))))
+        # 解项清单挪到坐标区下方：模式串是变长的，压在画布内会盖住右下角
+        # 的散点与区域注记，放在图外一行一项反而读得快
+        lines = [_style.t('qca.terms_head', lang)]
+        for t_ in terms[:terms_max]:
+            lines.append(_style.t('qca.term_line', lang, t_['pattern'],
+                                  t_.get('incl', float('nan')),
+                                  t_.get('cov', float('nan'))))
         if len(terms) > terms_max:
-            lines.append('另有 %d 项未列' % (len(terms) - terms_max))
-        ax.text(0.975, 0.04, '模式串按条件顺序，1 存在 0 缺席 - 无关\n' + '\n'.join(lines),
-                transform=ax.transAxes, va='bottom', ha='right', fontsize=7.5,
-                linespacing=1.6,
-                bbox=dict(facecolor='white', edgecolor='#DADADA', linewidth=0.7,
-                          boxstyle='round,pad=0.4', alpha=0.92), zorder=6)
+            lines.append(_style.t('qca.more', lang, len(terms) - terms_max))
+        ax.text(0.0, -0.28, '\n'.join(lines), transform=ax.transAxes, va='top',
+                ha='left', fontproperties=_style.font(sz['box'], lang=lang),
+                linespacing=1.55, color=conf['ink'], clip_on=False)
+        if own_ax:
+            ax.figure.subplots_adjust(bottom=0.44)
 
-    ax.legend(fontsize=7.5, frameon=False, loc='upper right',
-              bbox_to_anchor=(1.0, 0.99))
+    if labels:
+        ax.legend(prop=fp(sz['legend']), frameon=False, loc='upper left',
+                  bbox_to_anchor=(0.02, 0.99), handletextpad=0.4)
+    if dpi:
+        ax.figure.set_dpi(dpi)
     return ax

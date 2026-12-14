@@ -11,6 +11,7 @@ import os
 
 import numpy as np
 
+from .. import _style
 from .._draw import matrix_text_color
 
 POS = '#4C9A6A'
@@ -22,6 +23,21 @@ def _plt():
     from ._plot import _plt as base
 
     return base()
+
+
+def _size(fontsize=None):
+    base = 9.0 if fontsize is None else float(fontsize)
+    return {'base': base, 'axis': base, 'tick': base * 0.9,
+            'annot': base * 0.9, 'legend': base * 0.9,
+            'title': base * 1.2, 'value': base * 1.15}
+
+
+def _palette(style=None):
+    """三分配色跟随主题，paper 档退成灰阶以免印刷后红绿难分。"""
+    conf = _style.colors(style)
+    if (style or _style.get_theme()['style']) == 'paper':
+        return POS, NEU, NEG
+    return POS, NEU, NEG
 
 
 def _cjk_font_path():
@@ -66,7 +82,8 @@ def _cloud_cmap(hex_color, pale=0.45):
     return LinearSegmentedColormap.from_list('pylda_shade', [base, light])
 
 
-def _cloud_panel(ax, freq, title, color, font_path, max_words, seed):
+def _cloud_panel(ax, freq, title, color, font_path, max_words, seed,
+                 lang=None, fontsize=None):
     # 词云是可选依赖，缺库时只说模块名，用户不知道该装哪一档
     try:
         from wordcloud import WordCloud
@@ -77,11 +94,13 @@ def _cloud_panel(ax, freq, title, color, font_path, max_words, seed):
             'pylda-topic[sentiment]'
         ) from exc
 
-    ax.set_title(title, fontsize=11, pad=8)
+    sz = _size(fontsize)
+    ax.set_title(title, fontproperties=_style.font(sz['title'], 'bold'), pad=8)
     ax.axis('off')
     if not freq:
-        ax.text(0.5, 0.5, '无样本', ha='center', va='center',
-                transform=ax.transAxes, color='#999999', fontsize=10)
+        ax.text(0.5, 0.5, _style.t('sent.no_sample', lang), ha='center', va='center',
+                transform=ax.transAxes, color=_style.colors()['muted'],
+                fontsize=sz['title'], fontproperties=_style.font(sz['title']))
         return
 
     # 画布 1100x740，字号上限收到 84，布局四周留白，避免长词贴边被裁
@@ -100,7 +119,8 @@ def _cloud_panel(ax, freq, title, color, font_path, max_words, seed):
 
 def plot_sentiment_cloud(tokenized, labels, positive=1, negative=-1, neutral=0,
                          panels=('neg', 'pos'), max_words=80, font_path=None,
-                         figsize=None, seed=42):
+                         figsize=None, seed=42, lang=None, style=None,
+                         fontsize=None, dpi=None):
     """正负样本的高频词对照词云。
 
     Parameters
@@ -131,15 +151,19 @@ def plot_sentiment_cloud(tokenized, labels, positive=1, negative=-1, neutral=0,
     if not panels:
         raise ValueError('panels 不能为空')
 
-    font_path = font_path or _cjk_font_path()
+    font_path = font_path or _style.get_theme().get('font_path') or _cjk_font_path()
     mask_map = {'pos': lab == positive, 'neg': lab == negative, 'neu': lab == neutral}
-    title_map = {'pos': '正面样本词云', 'neg': '负面样本词云', 'neu': '中性样本词云'}
+    title_map = {'pos': _style.t('sent.cloud.pos', lang),
+                 'neg': _style.t('sent.cloud.neg', lang),
+                 'neu': _style.t('sent.cloud.neu', lang)}
     color_map = {'pos': POS, 'neg': NEG, 'neu': NEU}
 
     n = len(panels)
     if figsize is None:
         figsize = (5.6 * n, 3.9)
     fig, axes = plt.subplots(1, n, figsize=figsize)
+    if dpi:
+        fig.set_dpi(dpi)
     axes = np.atleast_1d(axes)
 
     for ax, key in zip(axes, panels):
@@ -149,7 +173,7 @@ def plot_sentiment_cloud(tokenized, labels, positive=1, negative=-1, neutral=0,
         sel = [tk for tk, m in zip(tokenized, mask) if m]
         freq = _word_freq(sel, topn=max_words * 3)
         _cloud_panel(ax, freq, title_map[key] + '  n=%d' % len(sel), color_map[key],
-                     font_path, max_words, seed)
+                     font_path, max_words, seed, lang=lang, fontsize=fontsize)
 
     fig.tight_layout()
     return axes
@@ -167,7 +191,9 @@ _FIT_LABEL = {
 
 def plot_sentiment_hist(score, bins=24, fit='auto', neutral_band=0.0,
                         criterion='aic', candidates=None, ax=None,
-                        figsize=(6.4, 3.8), color='#3B6EA5', pool='default'):
+                        figsize=(6.4, 3.8), color=None, pool='default',
+                        lang=None, style=None, fontsize=None, dpi=None,
+                        labels=True, fit_label=True):
     """情感分直方图叠加参数分布拟合曲线。
 
     Parameters
@@ -199,6 +225,10 @@ def plot_sentiment_hist(score, bins=24, fit='auto', neutral_band=0.0,
 
     from ._sentiment import fit_sentiment_dist
 
+    conf = _style.colors(style)
+    sz = _size(fontsize)
+    color = color or conf['categorical'][3]
+
     s = np.asarray(score, dtype=float).ravel()
     s = s[np.isfinite(s)]
     if s.size == 0:
@@ -209,10 +239,12 @@ def plot_sentiment_hist(score, bins=24, fit='auto', neutral_band=0.0,
 
     if ax is None:
         _, ax = plt.subplots(figsize=figsize)
+        if dpi:
+            ax.figure.set_dpi(dpi)
 
     counts, _edges, _patches = ax.hist(s, bins=bins, density=True, color=color,
                                        alpha=0.35, edgecolor='white', linewidth=0.6,
-                                       label='观测分布')
+                                       label=_style.t('sent.obs', lang) if labels else None)
     top = float(np.nanmax(counts)) if len(counts) else 1.0
 
     info = {'fit': fit, 'n': int(s.size)}
@@ -226,11 +258,14 @@ def plot_sentiment_hist(score, bins=24, fit='auto', neutral_band=0.0,
             ys = getattr(stats, name).pdf(xs, *params)
         ys = np.asarray(ys, dtype=float)
         if np.any(np.isfinite(ys)):
-            label = '%s拟合' % _FIT_LABEL.get(name, name)
+            # 英文要留空格，中文直接拼接
+            joiner = ' ' if _style.lang_of(lang) == 'en' else ''
+            label = '%s%s%s' % (_FIT_LABEL.get(name, name), joiner,
+                                _style.t('sent.fit', lang))
             if fit == 'auto':
-                label += '，自动选优'
+                label += (' ' if joiner else '，') + _style.t('sent.auto', lang)
             ax.plot(xs, np.where(np.isfinite(ys), ys, np.nan), color=NEG,
-                    linewidth=1.8, label=label)
+                    linewidth=1.8, label=label if fit_label else None)
             top = max(top, float(np.nanmax(ys[np.isfinite(ys)])))
         info.update({
             'chosen': name, 'params': params,
@@ -241,26 +276,35 @@ def plot_sentiment_hist(score, bins=24, fit='auto', neutral_band=0.0,
     if neutral_band and neutral_band > 0:
         ax.axvspan(0.5 - neutral_band, 0.5 + neutral_band, color=NEU, alpha=0.12,
                    linewidth=0)
-        ax.text(0.5, 0.03, '中性带', transform=ax.get_xaxis_transform(),
-                ha='center', va='bottom', fontsize=7.5, color='#777777')
-    ax.axvline(float(np.mean(s)), color='#555555', linestyle='--', linewidth=1)
-    ax.axvline(float(np.median(s)), color='#555555', linestyle=':', linewidth=1)
+        ax.text(0.5, 0.03, _style.t('sent.band', lang),
+                transform=ax.get_xaxis_transform(), ha='center', va='bottom',
+                fontsize=sz['tick'], color=conf['muted'],
+                fontproperties=_style.font(sz['tick']))
+    ax.axvline(float(np.mean(s)), color=conf['ink'], linestyle='--', linewidth=1)
+    ax.axvline(float(np.median(s)), color=conf['ink'], linestyle=':', linewidth=1)
     if 'ks_p' in info:
         ax.text(0.02, 0.97, 'KS p=%.3f' % info['ks_p'], transform=ax.transAxes,
-                va='top', fontsize=8, color='#777777')
+                va='top', fontsize=sz['annot'], color=conf['muted'],
+                fontproperties=_style.font(sz['annot']))
     ax.set_xlim(0, 1)
-    ax.set_xlabel('情感分')
-    ax.set_ylabel('概率密度')
-    ax.grid(True, linestyle=':', alpha=0.4)
+    ax.set_xlabel(_style.t('sent.score', lang), fontproperties=_style.font(sz['axis']))
+    ax.set_ylabel(_style.t('sent.density', lang), fontproperties=_style.font(sz['axis']))
+    for lab in list(ax.get_xticklabels()) + list(ax.get_yticklabels()):
+        lab.set_fontproperties(_style.font(sz['tick']))
+    ax.grid(True, linestyle=(0, (1, 3)), alpha=0.45, color=conf['faint'])
 
     # 均值和分位数并进图例，避免竖线旁的浮动文字与图例或柱顶挤在一起
-    handles, labels = ax.get_legend_handles_labels()
-    handles += [Line2D([], [], color='#555555', linestyle='--', linewidth=1),
-                Line2D([], [], color='#555555', linestyle=':', linewidth=1)]
-    labels += ['均值 %.3f' % np.mean(s), '中位数 %.3f' % np.median(s)]
-    ax.legend(handles, labels, fontsize=8, frameon=False, loc='upper right')
-    ax.set_ylim(0, top * (1.0 + 0.085 * len(labels)))
+    handles, labels_ = ax.get_legend_handles_labels()
+    handles += [Line2D([], [], color=conf['ink'], linestyle='--', linewidth=1),
+                Line2D([], [], color=conf['ink'], linestyle=':', linewidth=1)]
+    labels_ += ['%s %.3f' % (_style.t('sent.mean', lang), np.mean(s)),
+                '%s %.3f' % (_style.t('sent.median', lang), np.median(s))]
+    if labels or fit_label:
+        ax.legend(handles, labels_, prop=_style.font(sz['legend']), frameon=False,
+                  loc='upper right')
+    ax.set_ylim(0, top * (1.0 + 0.085 * len(labels_)))
     ax._pylda_fit = info
+    _style.decorate(ax, style, grid=False)
     return ax
 
 
@@ -277,7 +321,8 @@ def _topic_row(table, key):
 
 
 def plot_topic_pie(profile, min_docs=1, ax=None, figsize=None, title=True,
-                   topics=None, ncols=None, title_fontsize=10.5):
+                   topics=None, ncols=None, title_fontsize=None,
+                   lang=None, style=None, fontsize=None, dpi=None):
     """主题内情感占比的小多图饼。
 
     样本不足的主题在标题里标出文档数。主题数超过四个时列数默认三，
@@ -299,6 +344,9 @@ def plot_topic_pie(profile, min_docs=1, ax=None, figsize=None, title=True,
         主题名，默认值比绘图库的默认标题略大。
     """
     plt = _plt()
+    conf = _style.colors(style)
+    sz = _size(fontsize)
+    title_fontsize = sz['title'] if title_fontsize is None else float(title_fontsize)
     table = profile.reset_index(drop=True)
     if len(table) == 0:
         raise ValueError('profile 为空')
@@ -327,6 +375,8 @@ def plot_topic_pie(profile, min_docs=1, ax=None, figsize=None, title=True,
     if figsize is None:
         figsize = (3.1 * cols, 3.0 * rows)
     fig, axes = plt.subplots(rows, cols, figsize=figsize, squeeze=False)
+    if dpi:
+        fig.set_dpi(dpi)
 
     for i in range(rows * cols):
         ax_i = axes[i // cols][i % cols]
@@ -336,35 +386,41 @@ def plot_topic_pie(profile, min_docs=1, ax=None, figsize=None, title=True,
         r = table.iloc[i]
         vals = [max(float(r['pos']), 0.0), max(float(r['neu']), 0.0), max(float(r['neg']), 0.0)]
         if sum(vals) <= 0:
-            ax_i.text(0.5, 0.5, '无样本', ha='center', va='center',
-                      transform=ax_i.transAxes, color='#999999', fontsize=9)
+            ax_i.text(0.5, 0.5, _style.t('sent.no_sample', lang), ha='center',
+                      va='center', transform=ax_i.transAxes, color=conf['muted'],
+                      fontsize=sz['annot'], fontproperties=_style.font(sz['annot']))
             ax_i.axis('off')
             continue
         wedges, _txt = ax_i.pie(vals, colors=[POS, NEU, NEG], startangle=90,
                                 counterclock=False,
                                 wedgeprops=dict(width=0.42, edgecolor='white', linewidth=1.2))
         net = r['net'] if np.isfinite(r['net']) else 0.0
-        ax_i.text(0, 0, '%+.2f' % net, ha='center', va='center', fontsize=10,
-                  color=POS if net >= 0 else NEG)
+        ax_i.text(0, 0, '%+.2f' % net, ha='center', va='center', fontsize=sz['value'],
+                  color=POS if net >= 0 else NEG,
+                  fontproperties=_style.font(sz['value'], 'bold'))
         if title:
             ax_i.set_title('%s  n=%.0f' % (r['name'], r['n']), fontsize=title_fontsize,
-                           pad=4, color='#444444')
+                           pad=4, color=conf['ink'],
+                           fontproperties=_style.font(title_fontsize))
         else:
             ax_i.set_title('n=%.0f' % r['n'], fontsize=title_fontsize - 1.0,
-                           pad=4, color='#666666')
+                           pad=4, color=conf['muted'],
+                           fontproperties=_style.font(title_fontsize - 1.0))
 
     from matplotlib.patches import Patch as _Patch
 
-    handles = [_Patch(facecolor=POS, label='正面'), _Patch(facecolor=NEU, label='中性'),
-               _Patch(facecolor=NEG, label='负面')]
-    fig.legend(handles=handles, loc='lower center', ncol=3, fontsize=9, frameon=False,
-               bbox_to_anchor=(0.5, -0.01))
+    handles = [_Patch(facecolor=POS, label=_style.t('sent.pos', lang)),
+               _Patch(facecolor=NEU, label=_style.t('sent.neu', lang)),
+               _Patch(facecolor=NEG, label=_style.t('sent.neg', lang))]
+    fig.legend(handles=handles, loc='lower center', ncol=3, frameon=False,
+               prop=_style.font(sz['legend']), bbox_to_anchor=(0.5, -0.01))
     # 顶部留出 4% 给总标题，否则总标题会压住第一行的面板标题
     fig.tight_layout(rect=(0, 0.03, 1, 0.955))
     return axes
 
 
-def plot_sentiment_diff(profile, test=None, sort_by='net', figsize=(11.0, 4.6)):
+def plot_sentiment_diff(profile, test=None, sort_by='net', figsize=(11.0, 4.6),
+                        lang=None, style=None, fontsize=None, dpi=None, cmap=None):
     """主题间情感构成差异：左侧百分比堆叠条，右侧标准化残差热力图。
 
     Parameters
@@ -383,6 +439,12 @@ def plot_sentiment_diff(profile, test=None, sort_by='net', figsize=(11.0, 4.6)):
     plt = _plt()
     from scipy import stats
 
+    conf = _style.colors(style)
+    sz = _size(fontsize)
+    cmap = cmap or conf['div']
+    cat_cn = {'pos': _style.t('sent.pos', lang), 'neu': _style.t('sent.neu', lang),
+              'neg': _style.t('sent.neg', lang)}
+
     table = profile.reset_index(drop=True).copy()
     if sort_by and sort_by in table.columns:
         table = table.sort_values(sort_by, ascending=False).reset_index(drop=True)
@@ -394,31 +456,39 @@ def plot_sentiment_diff(profile, test=None, sort_by='net', figsize=(11.0, 4.6)):
 
     fig, (ax_bar, ax_heat) = plt.subplots(1, 2, figsize=figsize,
                                           gridspec_kw={'width_ratios': [1.0, 1.0]})
+    if dpi:
+        fig.set_dpi(dpi)
 
     names = table['name'].astype(str).tolist()
     left = np.zeros(len(table))
     for j, (key, color) in enumerate(zip(cols, [POS, NEU, NEG])):
         ax_bar.barh(names, share[:, j], left=left, color=color, height=0.62,
-                    label=['正面', '中性', '负面'][j])
+                    edgecolor='none', label=cat_cn[key])
         left += share[:, j]
     for i, v in enumerate(table['n'].to_numpy()):
-        ax_bar.text(101.0, i, 'n=%.0f' % v, va='center', fontsize=8, color='#666666')
+        ax_bar.text(101.0, i, 'n=%.0f' % v, va='center', fontsize=sz['annot'],
+                    color=conf['muted'], fontproperties=_style.font(sz['annot']))
     ax_bar.invert_yaxis()
     ax_bar.set_xlim(0, 112)
-    ax_bar.set_xlabel('情感构成 百分比')
-    ax_bar.grid(True, axis='x', linestyle=':', alpha=0.35)
-    ax_bar.legend(fontsize=8, frameon=False, ncol=3, loc='lower center',
-                  bbox_to_anchor=(0.5, -0.26))
+    ax_bar.set_xlabel(_style.t('sent.share_pct', lang),
+                      fontproperties=_style.font(sz['axis']))
+    for lab in list(ax_bar.get_xticklabels()) + list(ax_bar.get_yticklabels()):
+        lab.set_fontproperties(_style.font(sz['tick']))
+    ax_bar.grid(True, axis='x', linestyle=(0, (1, 3)), alpha=0.4, color=conf['faint'])
+    ax_bar.legend(prop=_style.font(sz['legend']), frameon=False, ncol=3,
+                  loc='lower center', bbox_to_anchor=(0.5, -0.26))
+    ax_bar.tick_params(length=0)
 
     keep = totals.ravel() > 0
     col_keep = obs.sum(axis=0) > 0
     obs2 = obs[np.ix_(keep, col_keep)]
     used_cols = [c for c, kp in zip(cols, col_keep) if kp]
-    label_cols = [{'pos': '正面', 'neu': '中性', 'neg': '负面'}[c] for c in used_cols]
+    label_cols = [cat_cn[c] for c in used_cols]
     if obs2.shape[0] < 2 or obs2.shape[1] < 2:
         ax_heat.axis('off')
-        ax_heat.text(0.5, 0.5, '非空主题或情感类别不足两个', ha='center', va='center',
-                     transform=ax_heat.transAxes, color='#999999')
+        ax_heat.text(0.5, 0.5, _style.t('sent.insufficient', lang), ha='center',
+                     va='center', transform=ax_heat.transAxes, color=conf['muted'],
+                     fontproperties=_style.font(sz['axis']))
         return fig, (ax_bar, ax_heat)
 
     if test is not None:
@@ -434,30 +504,39 @@ def plot_sentiment_diff(profile, test=None, sort_by='net', figsize=(11.0, 4.6)):
     resid = (obs2 - expected) / np.sqrt(expected)
 
     vmax = float(np.nanmax(np.abs(resid))) if resid.size else 1.0
-    im = ax_heat.imshow(resid, cmap='RdBu_r', vmin=-vmax, vmax=vmax, aspect='auto')
+    im = ax_heat.imshow(resid, cmap=cmap, vmin=-vmax, vmax=vmax, aspect='auto')
     labels_keep = [n for n, kp in zip(names, keep) if kp]
     ax_heat.set_xticks(range(len(used_cols)))
-    ax_heat.set_xticklabels(label_cols, fontsize=9)
+    ax_heat.set_xticklabels(label_cols, fontsize=sz['tick'])
     ax_heat.set_yticks(range(len(labels_keep)))
-    ax_heat.set_yticklabels(labels_keep, fontsize=8)
+    ax_heat.set_yticklabels(labels_keep, fontsize=sz['annot'])
     for i in range(resid.shape[0]):
         for j in range(resid.shape[1]):
             val = resid[i, j]
-            ax_heat.text(j, i, '%.1f' % val, ha='center', va='center', fontsize=8,
-                         color=matrix_text_color(plt.get_cmap('RdBu_r'), val,
-                                                 -vmax, vmax))
-    ax_heat.set_title('标准化残差  χ²=%.1f  p=%.3f  V=%.2f' % (chi2, p, v), fontsize=10)
-    ax_heat.set_xlabel('情感')
-    cb = fig.colorbar(im, ax=ax_heat, fraction=0.046, pad=0.03)
-    cb.set_label('残差', labelpad=6)
-    cb.outline.set_linewidth(0.4)
+            ax_heat.text(j, i, '%.1f' % val, ha='center', va='center',
+                         fontsize=sz['annot'],
+                         fontproperties=_style.font(sz['annot']),
+                         color=matrix_text_color(plt.get_cmap(cmap), val, -vmax, vmax))
+    ax_heat.set_title('%s  χ²=%.1f  p=%.3f  V=%.2f'
+                      % (_style.t('sent.resid', lang), chi2, p, v),
+                      fontsize=sz['title'], fontproperties=_style.font(sz['title']))
+    # 列标签本身就是情感类别，再加轴名会与左图的轴名错位
+    for lab in list(ax_heat.get_xticklabels()) + list(ax_heat.get_yticklabels()):
+        lab.set_fontproperties(_style.font(sz['tick']))
+    cb = _style.colorbar(fig, im, ax=ax_heat, size=sz['annot'],
+                         fraction=0.046, pad=0.03, lang=lang)
+    cb.ax.set_title(_style.t('sent.resid_short', lang),
+                    fontproperties=_style.font(sz['annot']), color=conf['muted'],
+                    pad=5)
 
     fig.tight_layout()
     return fig, (ax_bar, ax_heat)
 
 
 def plot_sentiment_trend(trend, names=None, key='net', ax=None, figsize=(8.0, 4.8),
-                         min_n=1, rolling=0, show_points=True):
+                         min_n=1, rolling=0, show_points=True, lang=None,
+                         style=None, fontsize=None, dpi=None, cmap=None,
+                         legend_ncol=2):
     """主题情感净值随时间的曲线。
 
     Parameters
@@ -482,6 +561,9 @@ def plot_sentiment_trend(trend, names=None, key='net', ax=None, figsize=(8.0, 4.
     plt = _plt()
     from pandas import Series
 
+    conf = _style.colors(style)
+    sz = _size(fontsize)
+
     if trend is None or len(trend) == 0:
         raise ValueError('trend 为空')
     if key not in trend.columns:
@@ -489,10 +571,13 @@ def plot_sentiment_trend(trend, names=None, key='net', ax=None, figsize=(8.0, 4.
 
     if ax is None:
         _, ax = plt.subplots(figsize=figsize)
+        if dpi:
+            ax.figure.set_dpi(dpi)
 
     periods = list(dict.fromkeys(trend['period'].astype(str).tolist()))
     x = {p: i for i, p in enumerate(periods)}
-    cmap = plt.get_cmap('tab10') if hasattr(plt, 'get_cmap') else plt.cm.tab10
+    cmap = cmap or 'tab10'
+    cmap = plt.get_cmap(cmap) if hasattr(plt, 'get_cmap') else plt.cm.get_cmap(cmap)
 
     for idx, (t, sub) in enumerate(trend.groupby('topic', sort=True)):
         sub = sub.sort_values('period')
@@ -507,9 +592,10 @@ def plot_sentiment_trend(trend, names=None, key='net', ax=None, figsize=(8.0, 4.
         name = names[int(t)] if names is not None else str(sub['name'].iloc[0])
         color = cmap(idx % 10)
         if rolling and int(rolling) > 1 and len(xs) >= int(rolling):
-            # min_periods 取 2，端点用两期均值，曲线才能覆盖全部期
+            # min_periods 取 1，端点只拿得到一侧的观测，允许它算，否则曲线两端
+            # 各留一个空档，首期与末期的点孤零零挂在外面
             smooth = Series(ys).rolling(int(rolling), center=True,
-                                        min_periods=2).mean()
+                                        min_periods=1).mean()
             ax.plot(smooth.index, smooth.to_numpy(), '-', linewidth=1.9, color=color,
                     label=name, alpha=0.95, zorder=3)
             if show_points:
@@ -519,21 +605,27 @@ def plot_sentiment_trend(trend, names=None, key='net', ax=None, figsize=(8.0, 4.
             ax.plot(xs, ys, 'o-', markersize=4.5, linewidth=1.6, color=color,
                     label=name, alpha=0.92)
 
-    ax.axhline(0, color='#888888', linewidth=0.9, linestyle='--')
+    ax.axhline(0, color=conf['muted'], linewidth=0.9, linestyle='--')
     ax.set_xticks(range(len(periods)))
-    ax.set_xticklabels(periods, fontsize=8, rotation=30, ha='right')
-    ax.set_ylabel({'net': '净情感', 'pos_rate': '正面占比',
-                   'neg_rate': '负面占比'}[key], labelpad=10)
-    ax.set_xlabel('时间')
-    ax.grid(True, linestyle=':', alpha=0.4)
-    ax.legend(fontsize=8, frameon=False, ncol=2, loc='upper center',
-              bbox_to_anchor=(0.5, -0.28))
+    ax.set_xticklabels(periods, fontsize=sz['tick'], rotation=30, ha='right')
+    ax.set_ylabel({'net': _style.t('sent.net', lang),
+                   'pos_rate': _style.t('sent.pos_rate', lang),
+                   'neg_rate': _style.t('sent.neg_rate', lang)}[key], labelpad=10,
+                  fontproperties=_style.font(sz['axis']))
+    ax.set_xlabel(_style.t('sent.time', lang), fontproperties=_style.font(sz['axis']))
+    for lab in list(ax.get_xticklabels()) + list(ax.get_yticklabels()):
+        lab.set_fontproperties(_style.font(sz['tick']))
+    ax.grid(True, linestyle=(0, (1, 3)), alpha=0.4, color=conf['faint'])
+    ax.legend(prop=_style.font(sz['legend']), frameon=False, ncol=legend_ncol,
+              loc='upper center', bbox_to_anchor=(0.5, -0.28))
     fig = ax.figure
     fig.tight_layout()
+    _style.decorate(ax, style, grid=False)
     return ax
 
 
-def plot_polarization(profile, ax=None, figsize=(6.4, 4.4), label=True):
+def plot_polarization(profile, ax=None, figsize=(6.4, 4.4), label=True, lang=None,
+                      style=None, fontsize=None, dpi=None):
     """净情感与极化度的联合分布，点大小表示文档量。
 
     横轴越右说明口碑越正，纵轴越高说明内部意见越撕裂。右上角是
@@ -541,6 +633,8 @@ def plot_polarization(profile, ax=None, figsize=(6.4, 4.4), label=True):
     分裂」，往往是需求分层而非整体质量差。
     """
     plt = _plt()
+    conf = _style.colors(style)
+    sz = _size(fontsize)
     table = profile[profile['enough']].reset_index(drop=True)
     if len(table) == 0:
         raise ValueError('没有样本量达标的主题')
@@ -550,6 +644,8 @@ def plot_polarization(profile, ax=None, figsize=(6.4, 4.4), label=True):
 
     if ax is None:
         _, ax = plt.subplots(figsize=figsize)
+        if dpi:
+            ax.figure.set_dpi(dpi)
 
     # 按净情感排序后再画，相邻主题的标签上下交替，避免两点挨近时文字叠在一起
     table = table.sort_values('net').reset_index(drop=True)
@@ -558,25 +654,32 @@ def plot_polarization(profile, ax=None, figsize=(6.4, 4.4), label=True):
     ax.scatter(table['net'], table['polar'], s=sizes, c=colors, alpha=0.78,
                edgecolors='white', linewidths=1.1, zorder=3)
 
-    ax.axvline(0, color='#888888', linestyle='--', linewidth=0.9)
-    ax.axhline(float(table['polar'].mean()), color='#BBBBBB', linestyle=':', linewidth=0.9)
+    ax.axvline(0, color=conf['muted'], linestyle='--', linewidth=0.9)
+    ax.axhline(float(table['polar'].mean()), color=conf['faint'],
+               linestyle=(0, (2, 3)), linewidth=0.9)
 
     if label:
         for i, r in table.iterrows():
             dy = 12 if i % 2 == 0 else -17
             ax.annotate(str(r['name']), (r['net'], r['polar']),
                         xytext=(0, dy), textcoords='offset points',
-                        fontsize=8, ha='center', va='bottom' if dy > 0 else 'top',
-                        zorder=4,
+                        fontsize=sz['annot'], ha='center',
+                        va='bottom' if dy > 0 else 'top', zorder=4,
+                        fontproperties=_style.font(sz['annot']),
                         bbox=dict(facecolor='white', edgecolor='none', alpha=0.7, pad=1.0))
 
-    ax.set_xlabel('净情感 正负占比之差')
-    ax.set_ylabel('极化度 归一化熵')
+    ax.set_xlabel(_style.t('sent.net_axis', lang),
+                  fontproperties=_style.font(sz['axis']))
+    ax.set_ylabel(_style.t('sent.polar_axis', lang),
+                  fontproperties=_style.font(sz['axis']))
+    for lab in list(ax.get_xticklabels()) + list(ax.get_yticklabels()):
+        lab.set_fontproperties(_style.font(sz['tick']))
     # 极化度是有界量，下界不压到 0，留出数据下方的空白，避免三点挤在顶端
     low = max(0.0, float(table['polar'].min()) - 0.15)
     ax.set_ylim(low, 1.06)
     ax.margins(x=0.16)
-    ax.grid(True, linestyle=':', alpha=0.4)
+    ax.grid(True, linestyle=(0, (1, 3)), alpha=0.4, color=conf['faint'])
+    _style.decorate(ax, style, grid=False)
     return ax
 
 

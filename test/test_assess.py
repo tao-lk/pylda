@@ -366,3 +366,52 @@ def test_fit_sentiment_dist_supports_zero_symmetric_bounds():
     table = assess.fit_sentiment_dist(s, candidates=['beta'], bounds=(-1.0, 1.0))
     # 定义域交给 bounds，beta 的 loc 与 scale 应被钉到 -1 与 2
     assert table.loc[0, 'params'][-2:] == (-1.0, 2.0)
+
+
+def test_quadrant_labels_sit_on_their_own_side():
+    import matplotlib
+
+    matplotlib.use('Agg')
+
+    # 左右各两点，同侧两点的纵坐标贴近，用来验交错
+    table = assess.ipa([0.1, 0.12, 0.3, 0.32], [0.4, 0.41, 0.6, 0.61],
+                       labels=['左一', '左二', '右一', '右二'], split=(0.2, 0.5))
+    ax = assess.plot_quadrant(table)
+
+    anns = {a.get_text(): a for a in ax.texts if a.get_text() in set(table['label'])}
+    assert len(anns) == 4
+
+    for _, row in table.iterrows():
+        ann = anns[row['label']]
+        dx, _ = ann.xyann
+        ha = ann.get_ha()
+        # 字的方向与偏移同向：左对齐配正偏移，右对齐配负偏移，
+        # 居中兜底不带横向偏移，不允许反过来摆
+        if ha == 'left':
+            assert dx > 0
+        elif ha == 'right':
+            assert dx < 0
+        else:
+            assert ha == 'center' and dx == 0
+
+    # 同侧上下相差不到 6% 纵向跨度时上下错开，不叠在同一高度
+    assert anns['左一'].xyann[1] != anns['左二'].xyann[1]
+    assert anns['右一'].xyann[1] != anns['右二'].xyann[1]
+
+    # 落位之后按像素复核：字不压任何点，字之间不叠，也不伸出轴框
+    fig = ax.figure
+    fig.canvas.draw()
+    r = fig.canvas.get_renderer()
+    pts = ax.transData.transform(table[['x', 'y']].to_numpy(dtype=float))
+    axb = ax.get_window_extent(renderer=r)
+    boxes = []
+    for name, ann in anns.items():
+        bb = ann.get_window_extent(renderer=r)
+        boxes.append((name, bb))
+        assert axb.x0 - 1 <= bb.x0 and bb.x1 <= axb.x1 + 1
+        assert axb.y0 - 1 <= bb.y0 and bb.y1 <= axb.y1 + 1
+        for px, py in pts:
+            assert not (bb.x0 <= px <= bb.x1 and bb.y0 <= py <= bb.y1), name + ' 压住了点'
+    for i in range(len(boxes)):
+        for j in range(i + 1, len(boxes)):
+            assert not boxes[i][1].overlaps(boxes[j][1]), boxes[i][0] + ' 与 ' + boxes[j][0] + ' 叠在一起'

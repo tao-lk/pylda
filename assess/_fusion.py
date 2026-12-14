@@ -388,25 +388,60 @@ def fusion_baseline(rf, weights=(0.5, 0.3, 0.2),
     }
 
 
-def plot_fusion(result, figsize=(11.4, 4.6), cmap='YlGnBu', annotate=True):
+def _sizes(fontsize=None):
+    base = 10.0 if fontsize is None else float(fontsize)
+    return {
+        'title': base + 1.0, 'axis': base, 'tick': base - 1.5,
+        'annot': base - 2.5, 'legend': base - 1.5, 'cbar': base - 2.0,
+    }
+
+
+def plot_fusion(result, figsize=(11.4, 4.6), cmap='YlGnBu', annotate=True,
+                lang=None, style=None, fontsize=None, dpi=None, labels=True):
     """左panel 画各方法的主题排名，右panel 画两两 Kendall 矩阵。
 
-    排名用反向色阶，颜色越深名次越靠前。右panel 只看上三角之外的对称格，
-    从 1 到 0.5 一路变浅，低于 0.6 说明换一种融合方式结论就会变。
+    排名色阶越深名次越靠后，浅色才是排在前面的主题。右panel 只看上三角
+    之外的对称格，从 1 到 0.5 一路变浅，低于 0.6 说明换一种融合方式结论
+    就会变。
+
+    Parameters
+    ----------
+    cmap : str, optional
+        左panel 色阶。缺省取当前主题的双向色阶。
+    lang : {'zh', 'en'}, optional
+        出图语言，缺省取全局主题。
+    style, fontsize, dpi
+        与 :func:`pylda.set_theme` 同义，此处只覆盖本次调用。
+    labels : bool
+        是否画坐标轴标签，只想要纯色块拼图时关掉。
     """
+    from .. import _style
+
     plt = _plt()
+    _style.ensure_minus(lang)
+    conf = _style.colors(style)
+    sz = _sizes(fontsize)
+    base = _style.cfg(lang=lang, fontsize=sz['tick'])
+    fp = lambda s, w='normal': _style.font(s, w, lang=lang)  # noqa: E731
+
     ranks = result['ranks']
     tau = result['kendall']
+    cmap = cmap or conf['div']
 
     fig, (ax_l, ax_r) = plt.subplots(1, 2, figsize=figsize,
                                      gridspec_kw={'width_ratios': [1.05, 1.0]})
     image = ax_l.imshow(ranks.to_numpy(), cmap=cmap, aspect='auto', vmin=1,
                         vmax=float(ranks.to_numpy().max()))
     ax_l.set_xticks(np.arange(ranks.shape[1]))
-    ax_l.set_xticklabels(ranks.columns, rotation=35, ha='right', fontsize=8)
+    ax_l.set_xticklabels(ranks.columns, rotation=35, ha='right',
+                         fontproperties=fp(sz['tick']))
     ax_l.set_yticks(np.arange(ranks.shape[0]))
-    ax_l.set_yticklabels(ranks.index, fontsize=8)
-    ax_l.set_title('各融合方式下的名次', fontsize=10)
+    if labels:
+        ax_l.set_yticklabels(ranks.index, fontproperties=fp(sz['tick']))
+    else:
+        ax_l.set_yticklabels([])
+    ax_l.set_title(_style.t('fusion.rank', lang), fontproperties=fp(sz['title'], 'bold'),
+                   pad=8, color=conf['ink'])
     if annotate:
         cm = plt.get_cmap(cmap)
         vmax_r = float(ranks.to_numpy().max())
@@ -415,56 +450,103 @@ def plot_fusion(result, figsize=(11.4, 4.6), cmap='YlGnBu', annotate=True):
                 v = int(ranks.iat[i, j])
                 # 名次用的是反向色阶，深色是名次靠后。字色按格子实际底色算，
                 # 不能按数值大小猜，否则浅黄格子上会出现看不见的白字
-                ax_l.text(j, i, str(v), ha='center', va='center', fontsize=7,
+                ax_l.text(j, i, str(v), ha='center', va='center',
+                          fontproperties=fp(sz['annot']),
                           color=matrix_text_color(cm, v, 1, vmax_r))
-    fig.colorbar(image, ax=ax_l, fraction=0.035, pad=0.02).set_label('名次', fontsize=8)
+    cb1 = fig.colorbar(image, ax=ax_l, fraction=0.035, pad=0.02, shrink=0.88,
+                       anchor=(0.0, 0.0))
+    cb1.ax.set_title(_style.t('fusion.rank_cb', lang), fontproperties=fp(sz['cbar']),
+                     color=conf['muted'], pad=16, loc='left')
+    cb1.ax.tick_params(labelsize=sz['cbar'], colors=conf['muted'])
+    _style.decorate(ax_l, conf, grid=False)
 
     lo = min(0.0, float(np.nanmin(tau.to_numpy())))
     im2 = ax_r.imshow(tau.to_numpy(), cmap='magma', aspect='auto',
                       vmin=lo, vmax=1.0)
     ax_r.set_xticks(np.arange(tau.shape[1]))
-    ax_r.set_xticklabels(tau.columns, rotation=35, ha='right', fontsize=8)
+    ax_r.set_xticklabels(tau.columns, rotation=35, ha='right',
+                         fontproperties=fp(sz['tick']))
     ax_r.set_yticks(np.arange(tau.shape[0]))
-    ax_r.set_yticklabels(tau.index, fontsize=8)
-    ax_r.set_title('两两 Kendall 秩相关', fontsize=10)
+    if labels:
+        ax_r.set_yticklabels(tau.index, fontproperties=fp(sz['tick']))
+    else:
+        ax_r.set_yticklabels([])
+    ax_r.set_title(_style.t('fusion.tau', lang), fontproperties=fp(sz['title'], 'bold'),
+                   pad=8, color=conf['ink'])
     if annotate:
         cm2 = plt.get_cmap('magma')
         for i in range(tau.shape[0]):
             for j in range(tau.shape[1]):
                 v = float(tau.iat[i, j])
-                ax_r.text(j, i, '%.2f' % v, ha='center', va='center', fontsize=7,
+                ax_r.text(j, i, '%.2f' % v, ha='center', va='center',
+                          fontproperties=fp(sz['annot']),
                           color=matrix_text_color(cm2, v, lo, 1.0))
-    fig.colorbar(im2, ax=ax_r, fraction=0.035, pad=0.02).set_label('Kendall τ', fontsize=8)
+    cb2 = fig.colorbar(im2, ax=ax_r, fraction=0.035, pad=0.02, shrink=0.88,
+                       anchor=(0.0, 0.0))
+    cb2.ax.set_title(_style.t('fusion.tau_cb', lang), fontproperties=fp(sz['cbar']),
+                     color=conf['muted'], pad=16, loc='left')
+    cb2.ax.tick_params(labelsize=sz['cbar'], colors=conf['muted'])
+    _style.decorate(ax_r, conf, grid=False)
 
     fig.tight_layout()
+    if dpi:
+        fig.set_dpi(dpi)
     return fig, (ax_l, ax_r)
 
 
-def plot_perturb(result, figsize=(11.4, 4.4), bins=16, sort_by='base'):
+def plot_perturb(result, figsize=(11.4, 4.4), bins=16, sort_by='base',
+                 lang=None, style=None, fontsize=None, dpi=None, labels=True):
     """左panel 画各主题得分的扰动区间，右panel 画样本秩相关分布。
 
     区间取 5 到 95 分位，两端须与中位数一起读：区间宽说明这个主题的名次
     换权重就会松动，区间窄也不代表融合方式合理，只说明它对权重不敏感。
+
+    Parameters
+    ----------
+    sort_by : {'base', 'name'}
+        主题按基准得分升序或按名称排列。
+    lang, style, fontsize, dpi
+        出图语言与样式覆盖。
+    labels : bool
+        是否画主题名。
     """
+    from .. import _style
+
     plt = _plt()
+    _style.ensure_minus(lang)
+    conf = _style.colors(style)
+    sz = _sizes(fontsize)
+    _style.cfg(lang=lang)
+    fp = lambda s, w='normal': _style.font(s, w, lang=lang)  # noqa: E731
+
     band = result['score_band']
     if sort_by == 'base':
         band = band.sort_values('base', ascending=True)
+    else:
+        band = band.sort_index()
     kendall = result['kendall'].dropna()
 
     fig, (ax_l, ax_r) = plt.subplots(1, 2, figsize=figsize,
                                      gridspec_kw={'width_ratios': [1.15, 1.0]})
     y = np.arange(len(band))
-    ax_l.hlines(y, band['p5'], band['p95'], color='#8FA6BF', linewidth=5, alpha=0.85,
-                label='5 到 95 分位')
-    ax_l.hlines(y, band['min'], band['max'], color='#B9C7D6', linewidth=1.2)
-    ax_l.plot(band['base'], y, 'o', color='#2F5597', markersize=5, label='基准得分')
+    ax_l.hlines(y, band['p5'], band['p95'], color=conf['categorical'][3], linewidth=5,
+                alpha=0.45, label=_style.t('fusion.band_cb', lang))
+    ax_l.hlines(y, band['min'], band['max'], color=conf['categorical'][3], linewidth=1.0,
+                alpha=0.5)
+    ax_l.plot(band['base'], y, 'o', color=conf['categorical'][2], markersize=5,
+              label=_style.t('fusion.base', lang))
     ax_l.set_yticks(y)
-    ax_l.set_yticklabels(band.index, fontsize=8)
-    ax_l.set_xlabel('综合得分')
-    ax_l.set_title('权重扰动下的得分区间', fontsize=10)
-    ax_l.grid(axis='x', linestyle=':', alpha=0.4)
-    ax_l.legend(fontsize=8, frameon=False, loc='lower right')
+    if labels:
+        ax_l.set_yticklabels(band.index, fontproperties=fp(sz['tick']))
+    else:
+        ax_l.set_yticklabels([])
+    ax_l.set_xlabel(_style.t('assess.composite', lang), fontproperties=fp(sz['axis']),
+                    color=conf['muted'])
+    ax_l.set_title(_style.t('fusion.band', lang), fontproperties=fp(sz['title'], 'bold'),
+                   pad=8, color=conf['ink'])
+    _style.decorate(ax_l, conf, grid=True)
+    ax_l.legend(prop=fp(sz['legend']), frameon=False, loc='lower right',
+                handlelength=1.2, handletextpad=0.5)
     # 右侧偏移标签画在区间末端外侧，坐标轴按数据自动取界时最右那个标签
     # 会被裁掉，这里按跨度留出一成空白专门给它
     lo_x = float(min(band['min'].min(), band['base'].min()))
@@ -474,21 +556,33 @@ def plot_perturb(result, figsize=(11.4, 4.4), bins=16, sort_by='base'):
     if len(band) <= 12:
         for yi, (_, r) in zip(y, band.iterrows()):
             ax_l.annotate('%+.2f' % r['shift'], (r['max'], yi), xytext=(3, 0),
-                          textcoords='offset points', fontsize=7, va='center',
-                          color='#666666')
+                          textcoords='offset points', fontproperties=fp(sz['annot']),
+                          va='center', color=conf['muted'])
 
-    ax_r.hist(kendall.to_numpy(), bins=bins, color='#7A9E7E', alpha=0.65,
+    ax_r.hist(kendall.to_numpy(), bins=bins, color=conf['categorical'][0], alpha=0.55,
               edgecolor='white', linewidth=0.6)
     mean = float(kendall.mean()) if len(kendall) else np.nan
     if np.isfinite(mean):
-        ax_r.axvline(mean, color='#2F5597', linestyle='--', linewidth=1.2,
-                     label='均值 %.3f' % mean)
-        ax_r.axvline(float(np.percentile(kendall, 5)), color='#C0504D', linestyle=':',
-                     linewidth=1.2, label='5 分位 %.3f' % np.percentile(kendall, 5))
-    ax_r.set_xlabel('与基准的 Kendall τ')
-    ax_r.set_ylabel('样本数')
-    ax_r.set_title('秩相关分布', fontsize=10)
-    ax_r.legend(fontsize=8, frameon=False, loc='upper left')
+        ax_r.axvline(mean, color=conf['categorical'][2], linestyle='--', linewidth=1.2,
+                     label='%s %.3f' % (_style.t('fusion.mean', lang), mean))
+        p5 = float(np.percentile(kendall, 5))
+        ax_r.axvline(p5, color=conf['categorical'][1], linestyle=':',
+                     linewidth=1.2,
+                     label='%s %.3f' % (_style.t('fusion.p5', lang), p5))
+    ax_r.set_xlabel(_style.t('fusion.tau_axis', lang), fontproperties=fp(sz['axis']),
+                    color=conf['muted'])
+    ax_r.set_ylabel(_style.t('fusion.samples', lang), fontproperties=fp(sz['axis']),
+                    color=conf['muted'])
+    ax_r.set_title(_style.t('fusion.dist', lang), fontproperties=fp(sz['title'], 'bold'),
+                   pad=8, color=conf['ink'])
+    _style.decorate(ax_r, conf, grid=True)
+    ax_r.legend(prop=fp(sz['legend']), frameon=False, loc='upper left',
+                handlelength=1.2, handletextpad=0.5)
 
     fig.tight_layout()
+    if dpi:
+        fig.set_dpi(dpi)
     return fig, (ax_l, ax_r)
+
+
+

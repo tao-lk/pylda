@@ -9,22 +9,52 @@ from .._draw import matrix_text_color
 def _plt():
     import matplotlib.pyplot as plt
 
-    for name in ('Microsoft YaHei', 'SimHei', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei'):
-        try:
-            plt.rcParams['font.sans-serif'] = [name] + list(plt.rcParams['font.sans-serif'])
-            break
-        except Exception:
-            continue
-    plt.rcParams['axes.unicode_minus'] = False
+    from .. import _style
+
+    _style.ensure_minus()
     return plt
 
 
-def plot_mapping(table, matrix, dims, ax=None, cmap='YlGnBu', annotate=True):
-    """主题乘维度的映射矩阵热力图。"""
+def _sizes(fontsize=None):
+    base = 10.0 if fontsize is None else float(fontsize)
+    return {
+        'title': base + 1.0, 'axis': base, 'tick': base - 1.0,
+        'annot': base - 2.5, 'legend': base - 1.5, 'cbar': base - 2.0,
+    }
+
+
+def plot_mapping(table, matrix, dims, ax=None, cmap='YlGnBu', annotate=True,
+                 lang=None, style=None, fontsize=None, figsize=None, dpi=None,
+                 title=None, grid_lines=True):
+    """主题乘维度的映射矩阵热力图。
+
+    Parameters
+    ----------
+    cmap : str
+        色阶，缺省 YlGnBu，与构念份额自小到大的方向一致。
+    annotate : bool
+        是否逐格标数。
+    lang : {'zh', 'en'}, optional
+        出图语言，缺省取全局主题。
+    style, fontsize, figsize, dpi
+        与 :func:`pylda.set_theme` 同义，此处只覆盖本次调用。
+    title : str, optional
+        图题，不给则不画。
+    grid_lines : bool
+        是否画白色格线。整块铺色后没有格线，相邻格子的边界看不出来。
+    """
+    from .. import _style
+
     plt = _plt()
+    conf = _style.colors(style)
+    sz = _sizes(fontsize)
+    _style.cfg(lang=lang)
+    fp = lambda s, w='normal': _style.font(s, w, lang=lang)  # noqa: E731
+
     m = np.asarray(matrix, dtype=float)
     if ax is None:
-        figsize = (max(4.2, 0.62 * len(dims) + 2.0), max(3.0, 0.32 * len(table) + 1.4))
+        if figsize is None:
+            figsize = (max(4.2, 0.62 * len(dims) + 2.0), max(3.0, 0.32 * len(table) + 1.4))
         _, ax = plt.subplots(figsize=figsize)
 
     # 软映射的最大值常远小于 1，固定 vmax 为 1 会把所有格子压成同一片浅色
@@ -33,9 +63,9 @@ def plot_mapping(table, matrix, dims, ax=None, cmap='YlGnBu', annotate=True):
     # 统一按色阶铺满才能看清映射矩阵本身的形状
     im = ax.imshow(m, aspect='auto', cmap=plt.get_cmap(cmap), vmin=0.0, vmax=vmax)
     ax.set_xticks(range(len(dims)))
-    ax.set_xticklabels(dims, rotation=30, ha='right', fontsize=9)
+    ax.set_xticklabels(dims, rotation=30, ha='right', fontproperties=fp(sz['tick']))
     ax.set_yticks(range(len(table)))
-    ax.set_yticklabels(['T%d' % i for i in table['topic']], fontsize=8)
+    ax.set_yticklabels(['T%d' % i for i in table['topic']], fontproperties=fp(sz['tick']))
 
     if annotate:
         cm = plt.get_cmap(cmap)
@@ -45,18 +75,34 @@ def plot_mapping(table, matrix, dims, ax=None, cmap='YlGnBu', annotate=True):
             for j in range(m.shape[1]):
                 v = m[i, j]
                 ax.text(j, i, '%.2f' % v if v < 0.999 else '1.00',
-                        ha='center', va='center', fontsize=7,
+                        ha='center', va='center', fontproperties=fp(sz['annot']),
                         color=matrix_text_color(cm, v, 0.0, vmax))
 
-    # 整块铺色后没有留白分隔，浅灰网格线把单元格边界重新分出来
-    ax.set_xticks(np.arange(-0.5, len(dims), 1.0), minor=True)
-    ax.set_yticks(np.arange(-0.5, len(table), 1.0), minor=True)
-    ax.grid(which='minor', color='#FFFFFF', linewidth=1.2)
-    ax.tick_params(which='minor', length=0)
-    cb = ax.figure.colorbar(im, ax=ax, fraction=0.035, pad=0.02)
-    cb.set_label('构念份额', labelpad=8)
-    ax.set_xlabel('构念')
-    ax.set_ylabel('主题')
+    if grid_lines:
+        # 整块铺色后没有留白分隔，浅白网格线把单元格边界重新分出来
+        ax.set_xticks(np.arange(-0.5, len(dims), 1.0), minor=True)
+        ax.set_yticks(np.arange(-0.5, len(table), 1.0), minor=True)
+        ax.grid(which='minor', color='#FFFFFF', linewidth=1.2)
+        ax.tick_params(which='minor', length=0)
+    cb = ax.figure.colorbar(im, ax=ax, fraction=0.035, pad=0.02, shrink=0.88,
+                            anchor=(0.0, 0.0))
+    cb.ax.set_title(_style.t('construct.share', lang), fontproperties=fp(sz['cbar']),
+                    color=conf['muted'], pad=16, loc='left')
+    cb.ax.tick_params(labelsize=sz['cbar'], colors=conf['muted'])
+    ax.set_xlabel(_style.t('construct.dim', lang), fontproperties=fp(sz['axis']),
+                  color=conf['muted'])
+    ax.set_ylabel(_style.t('construct.topic', lang), fontproperties=fp(sz['axis']),
+                  color=conf['muted'])
+    for side in ('top', 'right'):
+        ax.spines[side].set_visible(False)
+    for side in ('left', 'bottom'):
+        ax.spines[side].set_color(conf['spine'])
+        ax.spines[side].set_linewidth(0.8)
+    if title:
+        ax.set_title(title, fontproperties=fp(sz['title'], 'bold'), pad=8,
+                     color=conf['ink'])
+    if dpi:
+        ax.figure.set_dpi(dpi)
     return ax
 
 
@@ -69,7 +115,8 @@ def _wrap_label(text, width=7):
 
 
 def plot_radar(scores, dims=None, labels=None, ax=None, cmap=None,
-               label_width=7, rpad=1.22):
+               label_width=7, rpad=1.22, lang=None, style=None, fontsize=None,
+               figsize=None, dpi=None, title=None, fill=0.10, ncol=None):
     """多案例的构念画像。
 
     Parameters
@@ -84,13 +131,28 @@ def plot_radar(scores, dims=None, labels=None, ax=None, cmap=None,
         构念名每行字数，超过就折行。中文按字计，六个维度时建议 6 到 8。
     rpad : float
         半径上限相对数据最大值的倍数。留白不够时标签会压在外圈上。
+    lang : {'zh', 'en'}, optional
+        出图语言，缺省取全局主题。
+    style, fontsize, figsize, dpi
+        与 :func:`pylda.set_theme` 同义，此处只覆盖本次调用。
+    fill : float
+        填充透明度。
+    ncol : int, optional
+        图例列数，不给按案例数自动取。
 
     Notes
     -----
     指标本身的量纲不会变，这里只是把半径上限放大到数据最大值之上，
     让刻度标签与构念名落在空白区。刻度值仍按数据最大值取。
     """
+    from .. import _style
+
     plt = _plt()
+    conf = _style.colors(style)
+    sz = _sizes(fontsize)
+    _style.cfg(lang=lang)
+    fp = lambda s, w='normal': _style.font(s, w, lang=lang)  # noqa: E731
+
     s = np.asarray(scores, dtype=float)
     if s.ndim == 1:
         s = s[None, :]
@@ -104,21 +166,28 @@ def plot_radar(scores, dims=None, labels=None, ax=None, cmap=None,
 
     own_ax = ax is None
     if own_ax:
-        side = max(5.6, 0.58 * len(dims) + 3.8)
-        _, ax = plt.subplots(figsize=(side, side * 0.94),
-                             subplot_kw={'polar': True})
+        if figsize is None:
+            side = max(5.6, 0.58 * len(dims) + 3.8)
+            figsize = (side, side * 0.94)
+        _, ax = plt.subplots(figsize=figsize, subplot_kw={'polar': True})
 
-    colors = cmap or plt.cm.tab10.colors
+    if cmap is None:
+        palette = conf['categorical']
+    elif isinstance(cmap, str):
+        palette = plt.get_cmap(cmap).colors
+    else:
+        palette = list(cmap)
     for i in range(s.shape[0]):
         values = s[i].tolist()
         values += values[:1]
         name = labels[i] if labels is not None else 'case %d' % i
-        ax.plot(angles, values, linewidth=1.6, label=str(name),
-                color=colors[i % len(colors)])
-        ax.fill(angles, values, alpha=0.10, color=colors[i % len(colors)])
+        color = palette[i % len(palette)]
+        ax.plot(angles, values, linewidth=1.6, label=str(name), color=color)
+        ax.fill(angles, values, alpha=fill, color=color)
 
     ax.set_xticks(angles[:-1])
-    ax.set_xticklabels([_wrap_label(d, label_width) for d in dims], fontsize=9)
+    ax.set_xticklabels([_wrap_label(d, label_width) for d in dims],
+                       fontproperties=fp(sz['tick'] + 0.5))
     # 圆周外再留一段空白，标签与外圈脱离接触
     ax.tick_params(axis='x', pad=12)
 
@@ -127,18 +196,28 @@ def plot_radar(scores, dims=None, labels=None, ax=None, cmap=None,
     # 刻度落在数据范围内，不跟着留白一起放大，否则读数与曲线对不上
     ticks = [top / 3.0, top * 2.0 / 3.0, top]
     ax.set_yticks(ticks)
-    ax.set_yticklabels(['%.2f' % t for t in ticks], fontsize=7, color='#8A8A8A')
+    ax.set_yticklabels(['%.2f' % t for t in ticks], fontproperties=fp(sz['cbar']),
+                       color=conf['faint'])
     ax.set_rlabel_position(90)
-    ax.grid(color='#D5D5D5', linewidth=0.7)
+    ax.grid(color=conf['grid'], linewidth=0.7)
     # 极坐标默认那道黑外框比参考圆重得多，会抢走曲线，压成浅灰
     try:
-        ax.spines['polar'].set_color('#C8C8C8')
+        ax.spines['polar'].set_color(conf['spine'])
         ax.spines['polar'].set_linewidth(0.9)
     except KeyError:
         pass
-    ax.legend(fontsize=8, frameon=False, loc='lower center',
-              bbox_to_anchor=(0.5, -0.16), ncol=min(3, max(1, s.shape[0])))
+    ax.legend(prop=fp(sz['legend']), frameon=False, loc='lower center',
+              bbox_to_anchor=(0.5, -0.16), ncol=ncol or min(4, max(1, s.shape[0])),
+              handlelength=1.2, handletextpad=0.5, columnspacing=1.0)
+    if title:
+        ax.set_title(title, fontproperties=fp(sz['title'], 'bold'), pad=16,
+                     color=conf['ink'])
     if own_ax:
         # 图例在框外，须给底部让位；polar 不支持 tight_layout 的自动收缩
         ax.figure.subplots_adjust(left=0.16, right=0.84, top=0.94, bottom=0.16)
+    if dpi:
+        ax.figure.set_dpi(dpi)
     return ax
+
+
+
