@@ -580,3 +580,40 @@ def test_plot_surface_rejects_short_schema():
     scores = pcm.score_table(mat, schema)
     with pytest.raises(ValueError, match='九个'):
         pcm.plot_surface(scores)
+
+
+def test_plot_pmc_ref_lines_scale_by_dims():
+    """分级线按维度数换算到指数刻度，硬画 0.9/0.7/0.5 会全挤在原点。"""
+    schema = pcm.variable_table(_small_schema(dims=9))
+    mat = pd.DataFrame(1, index=['d1'], columns=schema['var_id'])
+    idx = pcm.pmc_index(pcm.score_table(mat, schema))
+    _, ax = pcm.plot_pmc(idx)
+    xs = sorted(round(float(line.get_xdata()[0]), 2) for line in ax.get_lines())
+    assert xs == [4.5, 6.3, 8.1]
+
+
+def test_plot_pmc_ref_lines_off_when_dims_mix():
+    """维度数不一致时阈值对不上同一刻度，宁可不画。"""
+    schema = pcm.variable_table(_small_schema(dims=9))
+    mat = pd.DataFrame(1, index=['d1', 'd2'], columns=schema['var_id'])
+    idx = pcm.pmc_index(pcm.score_table(mat, schema))
+    idx.loc[idx.index[1], 'n_dims'] = 12
+    _, ax = pcm.plot_pmc(idx)
+    assert list(ax.get_lines()) == []
+
+
+def test_plot_tick_labels_carry_cjk_font():
+    """刻度标签不吃 rcParams，必须逐个体挂字体，否则中文出方块。"""
+    from pylda.pcm._plot import _font
+
+    family = _font(8).get_family()[0]
+    schema = pcm.variable_table(_small_schema(dims=9))
+    mat = pd.DataFrame(1, index=['d1'], columns=schema['var_id'])
+    scores = pcm.score_table(mat, schema)
+    idx = pcm.pmc_index(scores)
+    for _, ax in (pcm.plot_surface(scores, doc='d1'), pcm.plot_scores(scores),
+                  pcm.plot_pmc(idx)):
+        labels = list(ax.get_xticklabels()) + list(ax.get_yticklabels())
+        assert labels
+        for lab in labels:
+            assert lab.get_fontproperties().get_family()[0] == family
