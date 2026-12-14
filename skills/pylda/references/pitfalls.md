@@ -75,3 +75,5 @@
 - 同步判据只有版本号。改了 `SKILL.md` 或 `references/` 却没升版本时，已装同版本的机器不会覆盖，需要 `pylda._skill_install.install(pylda.__version__, force=True)` 重写
 - skill 目录随包分发，`setup.py` 的 `package_data` 必须包含 `skills/pylda/*` 与 `skills/pylda/references/*`，漏掉子目录时 wheel 里缺参考文件
 - `references/` 下的文件由 `shutil.copytree` 一并同步，子目录不改名不要手建层级
+- 预编译 wheel 与 numpy 的 ABI 单向绑定。3.9 起的 wheel 必须用 numpy 2 的头文件编译，否则运行期 numpy 2 下 C 扩展导入失败，`matutils` 悄悄退回纯 Python 实现，速度掉一个量级而不报错。3.10 与 3.12 的解释器在降过 numpy 之后重建 wheel 最容易踩这条，构建前先确认该解释器 `numpy.__version__` 主版本是 2
+- 核对方法：装完跑 `import pylda._matutils`，报 `numpy.core.multiarray failed to import` 就是头文件与运行期对不上
