@@ -1,6 +1,6 @@
 ---
 name: pylda
-version: 0.2.13
+version: 0.2.14
 display_name: 主题建模与分析
 display_name_en: Topic Modeling and Analysis
 description: LDA主题建模与主题分析全流程。做LDA建模、主题词表、文档主题分布、主题相似度、层次聚类、文档分布、主题演变、词云、共现网络、主题评价与排序、指标融合诊断、主题情感结构与演化、构念映射、模糊集组态分析、文本地理空间统计时用pylda。已装gensim的项目改import即可复用。凡是用户提到pylda、pylda-topic、主题模型出图、LDAvis、主题图谱、QCA组态、fsQCA、主题情感、构念效度、空间自相关与热点分析，都先读本文件
@@ -10,7 +10,7 @@ description_en: End-to-end LDA topic modeling and topic analysis. Covers corpus 
 
 # pylda 使用手册
 
-`pylda`是从gensim 4.4.0切出的LDA包，导入名`pylda`，PyPI项目名`pylda-topic`。对外API与`gensim.models.ldamodel`一致，另带四个自研分析包`assess`、`construct`、`qca`、`geo`，以及一套自包含的交互式可视化`vis`。
+`pylda`是从gensim 4.4.0切出的LDA包，导入名`pylda`，PyPI项目名`pylda-topic`。对外API与`gensim.models.ldamodel`一致，另带五个自研分析包`assess`、`construct`、`qca`、`geo`、`pcm`，以及一套自包含的交互式可视化`vis`。
 
 三个名字必须分清：
 
@@ -46,7 +46,7 @@ description_en: End-to-end LDA topic modeling and topic analysis. Covers corpus 
 ```bash
 pip install pylda-topic
 pip install "pylda-topic[vis]"        # 出交互图，含 pandas scikit-learn numba pynndescent
-pip install "pylda-topic[analysis]"   # assess construct qca 出图，含 pandas scipy matplotlib
+pip install "pylda-topic[analysis]"   # assess construct qca pcm 出图，含 pandas scipy matplotlib
 pip install "pylda-topic[sentiment]"  # 情感词云，含 analysis 与 wordcloud
 pip install "pylda-topic[geo]"        # 地理统计与底图，含 shapely matplotlib
 pip install "pylda-topic[geoall]"     # 再加 plotly，三维立方体用
@@ -297,7 +297,7 @@ print(flow['born'], flow['died'])
 
 ## 六、接外部主题模型
 
-`assess`、`construct`、`qca`、`geo` 都只吃矩阵与表，不吃模型对象。外部结果整理成矩阵即可接入。
+`assess`、`construct`、`qca`、`geo`、`pcm` 都只吃矩阵与表，不吃模型对象。外部结果整理成矩阵即可接入。
 
 ```python
 import numpy as np
