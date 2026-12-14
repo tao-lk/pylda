@@ -28,6 +28,7 @@
 - [评价与排序](#评价与排序)
 - [构念映射](#构念映射)
 - [模糊集比较](#模糊集比较)
+- [政策文本指数](#政策文本指数)
 - [绘图通用约定](#绘图通用约定)
 - [模块覆盖范围](#模块覆盖范围)
 - [与上游实现的差异](#与上游实现的差异)
@@ -59,6 +60,7 @@
 - `assess`把主题分布与情感标签交叉成R、P、F三项指标，做加权排序、权重扰动、融合前提诊断、重要性绩效象限与K值扫描；情感层另有主题构成、卡方差异、极化度、时间演化与六张配套图，连续情感分的区间统一与分布拟合也在这里
 - `construct`用种子词典把主题映射到理论构念，输出文档级与案例级得分、覆盖率与映射质量诊断
 - `qca`提供模糊集三锚点校准、必要性检验、真值表与复杂解、中间解、简约解三种布尔最小化，行为与R语言QCA包对齐
+- `pcm`做政策文本的PMC指数模型：变量表校验、词典法、人工表、LLM编码三法同表，一级得分、指数、分级、3×3曲面、信度与出图；三种编码法可单用也可合并
 
 ## 包结构
 
@@ -72,7 +74,7 @@
 ├── matutils.py / utils.py / interfaces.py   稀疏矩阵、语料判定、转换基类
 ├── _matutils.pyx + _matutils_np1.c          扩展源码与numpy 1.x的预生成C
 ├── vis/                     七页签查看器，前端源码在vis/js
-├── geo/ assess/ construct/ qca/             四个分析包，全部延迟导入
+├── geo/ assess/ construct/ qca/ pcm/        五个分析包，全部延迟导入
 ├── _draw.py                 共用绘图工具，按底色取墨色、逐格标数
 ├── umap/                    精简移植的umap-learn
 ├── skills/pylda/            随包分发的agent skill
@@ -90,7 +92,7 @@ PyPI上的项目名为`pylda-topic`，导入名仍为`pylda`。`pylda`一名在P
 
 ### 按档安装
 
-裸装只含LDA本体与两个Cython扩展，四个分析包按需加载重依赖，缺包时在调用处给出带extras名的提示。
+裸装只含LDA本体与两个Cython扩展，五个分析包按需加载重依赖，缺包时在调用处给出带extras名的提示。
 
 ```bash
 pip install pylda-topic
@@ -109,7 +111,7 @@ pip install "pylda-topic[distributed]" # Pyro4，分布式训练用
 | `geo` | pandas、scikit-learn、shapely、matplotlib | `geo`全部静态图与空间统计 |
 | `geo3d` | plotly | 只补`plot_cube`与交互填色 |
 | `geoall` | `geo`加`geo3d` | 地理分析全量 |
-| `analysis` | pandas、scipy、matplotlib | `assess`、`construct`、`qca`的值计算与静态图 |
+| `analysis` | pandas、scipy、matplotlib | `assess`、`construct`、`qca`、`pcm`的值计算与静态图 |
 | `sentiment` | `analysis`加wordcloud | 情感词云一张图 |
 | `distributed` | Pyro4 | `LdaWorker`与`Dispatcher` |
 
@@ -117,7 +119,7 @@ pip install "pylda-topic[distributed]" # Pyro4，分布式训练用
 
 - `geo3d`只补plotly，单独安装不含geo那四项，要三维立方体请装`geoall`，或写`"pylda-topic[geo,geo3d]"`
 - scipy在`install_requires`里，不属于任何extras。`assess`的秩相关检验、情感卡方与分布拟合，`geo`的Moran与Mann-Kendall都依赖它
-- `analysis`三个包顶层只依赖pandas，matplotlib仅在出图时导入
+- `analysis`四个包顶层只依赖pandas，matplotlib仅在出图时导入
 - 国内网络可换索引，腾讯云实测最快，阿里云备用：
 
 ```bash
@@ -766,9 +768,94 @@ core = qca.core_conditions(pars_sol, inter_sol)
 
 两张图高度较矮、宽度保持，排在一起时同一行对齐；字号偏小是为了容纳象限说明与解项清单，需要大图时直接传`ax`到自建figures。
 
+## 政策文本指数
+
+PMC指数模型把一篇政策文本压成若干一级变量的二值编码，一级得分为该维二级变量的算术平均，指数为各维之和，九个一级变量按列填进3×3方阵得到曲面。模型本体只有这五条，维度要按研究问题自建：原文献的十维测的是政策建模类论文的质量，不是政策内容，直接搬会把「有没有用某个模型」当成「政策有没有某性质」。
+
+三种编码法共用一张编码长表，`pcm.LONG_COLUMNS` 十四列，`method` 分词典、人工、LLM，`measure` 分「有没有提到」与「支持还是反对」。比较、合并、复核、信度全部只认这张表，换方法不必换下游代码。
+
+### 最小流程
+
+```python
+import pandas as pd
+from pylda import pcm
+
+schema = pcm.variable_table(spec)                 # 九维，每维至少三个二级变量
+lex = pcm.lexicon_encode(texts, schema)            # 词典法，返回 long、hits、coverage、notes
+man = pcm.manual_sheet(schema, list(texts), coders=('a', 'b'))
+llm = pcm.llm_encode(texts, schema, backend)       # backend 由调用者提供，包内不发网络请求
+long = pd.concat([lex['long'], llm['long'], man], ignore_index=True)
+
+cons = pcm.consensus(long, schema=schema)          # 三法合并，另给 provenance 与 pending
+scores = pcm.score_table(cons['matrix'], schema)   # 一级得分
+index = pcm.pmc_index(scores)                      # 指数
+level = pcm.grade(index)                           # 按比值分级
+surf = pcm.surface(scores)                         # 3×3 方阵
+
+alpha = pcm.alpha(coder_wide)                      # 人工内部信度
+report = pcm.compare(long, truth='manual', machine=('lexicon', 'llm'))  # 机器对人工
+queue = pcm.review_queue(long, schema=schema)      # 需要人读原文的格子
+```
+
+缺方法不影响整条链。只有词典法时长表里没有 manual 与 llm 行，`consensus`、`score_table`、`pmc_index`、`surface` 照常跑完；缺人工时平票格子留缺失并进 `pending`，不会静默补零。
+
+### 公开函数
+
+| 环节 | 函数 |
+|---|---|
+| 变量体系 | `variable_table`、`screen_dimensions`、`dims_of`、`vars_of`、`schema_hash` |
+| 词典法 | `lexicon_encode`、`lexicon_matrix`、`lexicon_audit`、`normalize` |
+| 编码长表与人工表 | `make_long`、`to_matrix`、`manual_sheet`、`manual_check` |
+| LLM法 | `llm_encode`、`llm_stability`、`build_prompt`、`parse_llm_output`、`validate_items` |
+| 合并与复核 | `consensus`、`review_queue` |
+| 指数 | `score_table`、`pmc_index`、`grade`、`compare_dimensions` |
+| 曲面 | `surface`、`surface_gap`、`polarity`、`concavity`、`surface_summary` |
+| 信度 | `alpha`、`compare`、`agreement_table` |
+| 出图 | `plot_surface`、`plot_scores`、`plot_pmc`、`plot_compare` |
+
+### 数值口径
+
+- 一级得分的分母是该维全部二级变量个数，不是固定等分。原文表5里X1有七个二级变量，六个命中得0.86，X5有八个，五个命中得0.62，测试按这两个数反算校验
+- 指数是各维之和的连续值。原文写成0到10的整数是舍入结果，包内不舍入，出报告时再取两位
+- 缺失默认记0且分母不变，补了几格记在`imputed`，是否全格齐备记在`complete`。`missing='nan'`让该维得分直接缺失，`'partial'`改用实际有值的个数作分母
+- 分级按比值不按绝对分，三条线是0.9、0.7、0.5。维度数一变，绝对分就不可比：九维得4.5与十二维得6都是「一半维度提到」，直接比绝对分会把维度多的政策抬成更好
+- 曲面按列填充，`reshape(3, 3, order='F')`，得到`[[X1,X4,X7],[X2,X5,X8],[X3,X6,X9]]`，与原文表达式一致。按行填得到转置方阵，图形状正常但坐标含义全错，所以`order`必须显式给，不足九维直接报错
+- 词典匹配先做NFKC归一与空白折叠，长词优先，命中区间不再复用；英文与数字词要求两侧不是字母数字，中文不加词边界。否定窗口只对`stance`生效，`mention`问到即记1
+- LLM输出必须过证据回原文校验，证据句逐字找不到时`verified`记`False`，无论判0还是判1。多轮采样另报稳定率
+- α只用于人工之间，机器对人工用精确率、召回率、F1与kappa。两套数字分开报：混在一张α表里会被机器的高一致率拉高，看上去很好而实际什么都没测。正例稀少时kappa与一致率都可能虚假地好看，三个一起看才够
+
+### 三法分工与互补
+
+| 方法 | 定位 | 失效处 |
+|---|---|---|
+| 词典法 | 全量初筛、打底、给出可举证的命中位置，支撑敏感性分析 | 反讽、条件句、省略，以及同一表述在不同语境下含义相反 |
+| 人工编码 | 建金标准、校准词表、复核机器分歧，出效度证据 | 成本、编码者漂移，无法全量 |
+| LLM编码 | 扩样本、做预标注，读得懂语境且能全量跑 | 不可复现与幻觉，会编出听起来像原文的句子 |
+
+互补有四条：词表全样本零命中的变量往往说明判据写得太抽象，先改判据再看模型输出；模型命中的表述而词表没有，是人扩充词表的候选，不必全量人读；词典与LLM相反、LLM多轮不稳、证据回原文找不到，这三类必进复核队列，其余由机器定案并留痕；信度分层报，人工内部α，机器对人工精确率召回率。
+
+### 出图与参数
+
+四张图都返回`(fig, ax)`，传入`ax`即画在该轴，不落盘，不改全局，中文字体用`FontProperties`逐次传入。
+
+| 图 | 读法 | 关键参数 |
+|---|---|---|
+| `plot_surface` | 单份政策的九宫格曲面，格内标分值，格下标维度编号与名称 | `doc`选文档、`order`九维顺序、`cmap`默认双向红蓝、`annotate`、`cbar` |
+| `plot_scores` | 文档乘维度热力图，行按指数降序 | `order`列顺序、`cmap`、`annotate`、`figsize` |
+| `plot_pmc` | 指数条形图，条按分级着色，三档阈值画参考线 | `ref`改参考线、`annotate`、`figsize` |
+| `plot_compare` | 精确率、召回率、F1三根条并排，短板立刻显现 | `ax`、`title`、`figsize` |
+
+### 边界
+
+- 不自建维度。`variable_table`只校验结构：五项字段缺一不可，每维二级变量不少于三个，排除项不能与典型表述相同。维度是否适配研究对象是人来判断的
+- 不做文本清洗、分词与OCR。输入按原样处理，PDF缺段与表格混排会连带三种方法一起错
+- 不内置网络调用。`llm_encode`只接受`backend`可调用对象，模型选择、凭据与数据外发留在包外
+- 不做自动维度发现，不做KANO式加权。一级变量等权是原模型设定，加权会把指数变成自定义指标，与文献不可比
+- 曲面的`concavity`只是中心与八邻域均值之差这个描述量，不是文献06的凹度指数，不借它的名义
+
 ## 绘图通用约定
 
-四个分析包的静态图共用`_draw.py`，口径统一，便于组合成多子图。
+五个分析包的静态图共用`_draw.py`，口径统一，便于组合成多子图。
 
 | 约定 | 说明 |
 | --- | --- |
@@ -791,7 +878,7 @@ core = qca.core_conditions(pars_sol, inter_sol)
 | `pylda._matutils`、`corpora._mmreader` | 两个Cython扩展 |
 | `pylda.vis` | pyLDAvis 3.4.1的内核加自实现canvas查看器，前端源码在`vis/js` |
 | `pylda.umap` | umap-learn的精简移植，仅服务文档分布一图 |
-| `pylda.geo` / `assess` / `construct` / `qca` | 地理分析、评价与融合、构念映射、模糊集比较 |
+| `pylda.geo` / `assess` / `construct` / `qca` / `pcm` | 地理分析、评价与融合、构念映射、模糊集比较、政策文本PMC指数 |
 
 ## 与上游实现的差异
 
@@ -806,7 +893,7 @@ core = qca.core_conditions(pars_sol, inter_sol)
 9. 新增`pylda.vis`，把pyLDAvis 3.4.1的可视化模块整体纳入包内，另加一个不依赖d3的canvas查看器与六张补充视图。`pylda.vis.__version__`仍为`3.4.1`
 10. 新增`pylda.umap`，源码取自umap-learn 0.5.7，10个模块的相对导入已改写，`_compat.py`用`inspect.signature`把`ensure_all_finite`转成`force_all_finite`，因此不依赖已安装的umap-learn版本
 11. `models/coherencemodel.py`摘掉`c_w2v`这一支，它要词向量与`KeyedVectors`，本包只带LDA分支。`COHERENCE_MEASURES`、`SLIDING_WINDOW_BASED`、`SLIDING_WINDOW_SIZES`三张表各少一项，不支持的度量在入口处直接报`ValueError`
-12. 新增`pylda.geo`、`pylda.assess`、`pylda.construct`、`pylda.qca`四个分析包，全部延迟导入，不影响`import pylda`的耗时
+12. 新增`pylda.geo`、`pylda.assess`、`pylda.construct`、`pylda.qca`、`pylda.pcm`五个分析包，全部延迟导入，不影响`import pylda`的耗时
 
 ## 性能优化与实测
 
@@ -875,7 +962,10 @@ python -m pytest test -q -p no:cacheprovider -k "not multiprocessing"
 - 图例在屏幕上最多四行、导出最多五行，超出时尾部主题不在图例中，但画布上的气泡仍在
 - 补充视图的框选与缩放只影响当前页签，切换页签不会复位
 - 情感分布拟合只支持连续分布，离散分布显式拒绝；样本少于20条时结论只作参考
-- 四个分析包的图都是静态matplotlib，交互与三维只在`geo`里提供
+- 五个分析包的图都是静态matplotlib，交互与三维只在`geo`里提供
+- `pcm`的曲面只接受九个一级变量，八维或十维须先按零方差规则删并再进曲面，不做雷达回退；曲面是描述性呈现，凹陷面积与体积都不作统计量
+- `pcm`的词典法只做字面匹配，不做同义扩展与句法分析；LLM编码的结果未过证据回原文校验就不可用于报告
+- `pcm`不自带模型调用，`llm_encode`需要调用者传入`backend`，包不保管凭据
 
 ### 不包含
 
