@@ -96,6 +96,8 @@ _EXPORTS = {
     'agreement_table': '_reliability',
     # 出图
     'plot_surface': '_plot',
+    'plot_surface3d': '_plot',
+    'plot_radar': '_plot',
     'plot_scores': '_plot',
     'plot_pmc': '_plot',
     'plot_compare': '_plot',

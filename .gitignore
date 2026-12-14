@@ -17,6 +17,11 @@ dist/
 # 发布凭据，不入库
 .pypirc
 
+# 环境变量与接口凭据，示例从 .env 读取，不入库
+.env
+.env.*
+!.env.example
+
 # 本地构建输出
 /dist_check/
 /wheels_local/
@@ -30,3 +35,5 @@ dist/
 /paper/PCM/01_Estrada_2011_原模型_Policy_Modeling_JPM.pdf
 /paper/PCM/07_BMC_2025_人口健康政策.pdf
 
+
+.workbuddy/
