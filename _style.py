@@ -563,14 +563,38 @@ def ensure_minus(lang=None):
     return old
 
 
+def _is_dark(conf):
+    """该套配色的墨色是否浅到需要深底才看得清。"""
+    from matplotlib.colors import to_rgb
+
+    r, g, b = to_rgb(conf['ink'])[:3]
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.5
+
+
+def _paint_dark(ax, conf):
+    """画布与轴底换成该方案的 panel 色，轴标签改回墨色。"""
+    ax.figure.patch.set_facecolor(conf['panel'])
+    ax.set_facecolor(conf['panel'])
+    for name in ('xaxis', 'yaxis', 'zaxis'):
+        axis = getattr(ax, name, None)
+        if axis is not None:
+            axis.label.set_color(conf['ink'])
+
+
 def decorate(ax, style=None, grid=None, spines=('top', 'right')):
     """统一收边：去多余边框、刻度线改零长、可选浅网格。
 
     各图的轴框粗细和网格样式在这里统一，避免每张图各调一次。style 既接受
     套名也接受 :func:`colors` 已取出的字典，函数内部常已持有字典，再查一次
     只会多一层判断。
+
+    深色方案下把画布底色一并换成该方案的 panel 色。只换前景色的结果是浅字
+    落在白底上，图整个读不出来，此前 dark 档只用于查看器，静态图没有底色
+    配套，这里补上。
     """
     conf = style if isinstance(style, dict) else colors(style)
+    if _is_dark(conf):
+        _paint_dark(ax, conf)
     for name in spines:
         if name in ax.spines:
             ax.spines[name].set_visible(False)

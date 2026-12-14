@@ -10,7 +10,7 @@
 
 除包名外，模块路径、类名、方法签名、参数默认值、属性与数值行为均与gensim一致，既有代码仅需将`gensim`替换为`pylda`，其余部分无需改动。可视化独立为`pylda.vis`，`import pylda.vis`不再加载pyLDAvis。
 
-包版本由`pylda.__version__`给出，与上游4.4.0解耦，按本包节奏递增，当前为0.2.17。`utils.gensim_version`为同值别名，名称沿用上游，不作改动。
+包版本由`pylda.__version__`给出，与上游4.4.0解耦，按本包节奏递增，当前为0.2.18。`utils.gensim_version`为同值别名，名称沿用上游，不作改动。
 
 ![主题气泡图](https://raw.githubusercontent.com/tao-lk/pylda/main/images/bubble.png)
 
@@ -24,6 +24,7 @@
 - [快速开始](#快速开始)
 - [端到端示例](#端到端示例)
 - [可视化](#可视化)
+- [静态图主题层](#静态图主题层)
 - [地理分析](#地理分析)
 - [评价与排序](#评价与排序)
 - [构念映射](#构念映射)
@@ -34,6 +35,7 @@
 - [与上游实现的差异](#与上游实现的差异)
 - [性能优化与实测](#性能优化与实测)
 - [测试与实验验证](#测试与实验验证)
+- [版本兼容性](#版本兼容性)
 - [典型失效模式](#典型失效模式)
 - [已知限制](#已知限制)
 - [许可](#许可)
@@ -53,6 +55,7 @@
 - 2倍像素PNG导出、按主题批量导出词云、七张图各自导出数据CSV
 - 四套视觉风格、五套配色、中英双语、三档字号
 - 中文建模配英文界面、英文建模配中文界面均可，建模语言与界面语言互不约束
+- 静态图共用一层主题设置：四套配色方案、中英双语、字号整体缩放、网格与底色开关、画布尺寸与分辨率，可全局设定也可逐图覆盖
 
 **分析**
 
@@ -60,26 +63,27 @@
 - `assess`把主题分布与情感标签交叉成R、P、F三项指标，做加权排序、权重扰动、融合前提诊断、重要性绩效象限与K值扫描；情感层另有主题构成、卡方差异、极化度、时间演化与六张配套图，连续情感分的区间统一与分布拟合也在这里
 - `construct`用种子词典把主题映射到理论构念，输出文档级与案例级得分、覆盖率与映射质量诊断
 - `qca`提供模糊集三锚点校准、必要性检验、真值表与复杂解、中间解、简约解三种布尔最小化，行为与R语言QCA包对齐
-- `pmc`做政策文本的PMC指数模型：变量表校验、词典法、人工表、LLM编码三法同表，一级得分、指数、分级、3×3曲面、信度与出图；三种编码法可单用也可合并
+- `pmc`做政策文本的PMC指数模型：变量表校验、词典法、人工表、LLM编码三法同表，一级得分、指数、分级、3×3方阵与曲面、信度与复核队列；三种编码法可单用也可合并，出图六张
 
 ## 包结构
 
 仓库根目录即包目录，`package_dir`将`pylda`映射至根，安装后`import pylda`命中的是根下的`__init__.py`。
 
 ```text
-├── __init__.py              包入口，__version__
+├── __init__.py              包入口，__version__，主题层四个函数转出
 ├── models/                  LdaModel、LdaMulticore、LdaSeqModel、EnsembleLda、CoherenceModel
 ├── corpora/                 Dictionary、MmCorpus、IndexedCorpus，及_mmreader扩展源码
 ├── topic_coherence/         c_v、u_mass、c_uci、c_npmi的管道
 ├── matutils.py / utils.py / interfaces.py   稀疏矩阵、语料判定、转换基类
 ├── _matutils.pyx + _matutils_np1.c          扩展源码与numpy 1.x的预生成C
+├── _style.py                静态图主题层：配色方案、中英文案表、字号、分辨率
 ├── vis/                     七页签查看器，前端源码在vis/js
 ├── geo/ assess/ construct/ qca/ pmc/        五个分析包，全部延迟导入
 ├── _draw.py                 共用绘图工具，按底色取墨色、逐格标数
 ├── umap/                    精简移植的umap-learn
-├── skills/pylda/            随包分发的agent skill
+├── skills/pylda/            随包分发的agent skill，references/下四份细则
 ├── test/                    移植自gensim的测试与本包新增测试
-├── examples/                十二份notebook与配图
+├── examples/                十八份notebook与配图
 ├── images/ paper/           README效果图与方法依据文献
 └── setup.py / pyproject.toml     构建与pytest配置
 ```
@@ -166,7 +170,7 @@ pip install pylda-topic --no-deps --no-build-isolation
 
 ### 自带的agent skill
 
-`skills/pylda/SKILL.md`随wheel分发，`import pylda`时按`__version__`同步到`~/.agents/skills/pylda`，已存在同版本时不覆盖。改了skill未升版本，需手动`pylda._skill_install.install(pylda.__version__, force=True)`重写。
+`skills/pylda/SKILL.md`随wheel分发，`references/`下四份细则一并打入：`pmc.md`、`plots.md`、`errors.md`、`pitfalls.md`。`import pylda`时按`__version__`同步到`~/.agents/skills/pylda`，已存在同版本时不覆盖。改了skill未升版本，需手动`pylda._skill_install.install(pylda.__version__, force=True)`重写。
 
 ## 快速开始
 
@@ -227,7 +231,7 @@ html = pylda.vis.prepared_data_to_html(data, lang="zh", views=views,
 
 ## 端到端示例
 
-`examples/`下十二份notebook各自自带合成语料，按顺序执行即可复现全部结论与配图，图写在`examples/figs/`。
+`examples/`下十八份notebook各自自带合成语料，按顺序执行即可复现全部结论与配图，图写在`examples/figs/`。
 
 | 主题 | 文件 | 用到的模块 |
 |---|---|---|
@@ -244,6 +248,11 @@ html = pylda.vis.prepared_data_to_html(data, lang="zh", views=views,
 | 情感结构与主题演化 | `10_情感结构与演化.ipynb` | `assess`情感结构、卡方、演化与六图 |
 | 指标融合稳健性 | `11_指标融合稳健性.ipynb` | `assess`归一化敏感性、融合基线、权重扰动、分布自动拟合 |
 | BERTopic结果接入 | `12_BERTopic结果接入.ipynb` | BERTopic产物接`assess`、`qca`、`geo`四条链路 |
+| 政策文本指数 | `13_政策文本指数.ipynb` | `pmc`变量表、词典法、指数、分级、二维曲面 |
+| 重要性表现分析 | `14_重要性表现分析.ipynb` | `assess`重要性绩效、象限、优先级 |
+| PMC人工编码 | `15_PMC人工编码.ipynb` | `pmc`编码表、双人信度、三法合并 |
+| PMC大模型编码 | `16_PMC大模型编码.ipynb` | `pmc`LLM编码、证据回原文校验、多轮稳定性 |
+| 主题模型接PMC | `17_主题模型接PMC.ipynb` | 主题分布接`pmc`，二维曲面、三维曲面与雷达 |
 
 ## 可视化
 
@@ -307,7 +316,7 @@ html = pylda.vis.prepared_data_to_html(data, lang="zh", views=views,
 | 英文建模，中文界面 | `lang="zh"`，同理 |
 | 英文建模，英文界面 | `lang="en"` |
 
-分词、停用词与词形归并全部由调用方完成，本包不做语言检测，也不内置中文词典。改过标题、副标题或页脚后再切语言，用户输入不被覆盖。静态图的中文依赖本机字体，matplotlib侧需显式调用`geo.use_chinese_font()`。
+分词、停用词与词形归并全部由调用方完成，本包不做语言检测，也不内置中文词典。改过标题、副标题或页脚后再切语言，用户输入不被覆盖。静态图的中文由主题层逐文本挂字体，见[静态图主题层](#静态图主题层)。
 
 ### 页面结构
 
@@ -470,7 +479,70 @@ print(flow["born"], flow["died"])
 - 落位用4像素占位网格，候选点自中心按`max(2.5, 词高 * 0.55)`向外扫描，角步长按周长计算
 - 每主题一格，格子按`ceil(sqrt(K))`切分；格子小时按面积与最小字号限词，约每1600平方像素一个词、最少12个
 
+## 静态图主题层
+
+`geo`、`assess`、`construct`、`qca`、`pmc`五包的静态图共用`pylda/_style.py`这一层，语言、字体、字号、配色、分辨率都在这里定，出图函数只向它取值，不再各自硬编码中文标签。页面查看器另有一套`style`与`theme`参数，作用于HTML，与此处无关。
+
+### 全局设置与临时覆盖
+
+```python
+import pylda
+
+pylda.set_theme(lang="en", style="paper", scale=1.1, dpi=300)
+print(pylda.get_theme())
+
+with pylda.theme(style="dark"):        # 退出时逐项还原，嵌套调用逐层还原
+    ax = pylda.pmc.plot_radar(scores)
+
+pylda.reset_theme()
+```
+
+| 键 | 默认 | 作用 |
+| --- | --- | --- |
+| `lang` | `"zh"` | 图上固定文案的语言，取`zh`或`en`，别名`cn`、`english`等一并识别 |
+| `font` | None | 字体名。缺省按系统中文字体候选顺序探测，装了什么用什么 |
+| `font_path` | None | 直接给ttf路径，绕过字体名查找，容器内只有字体文件时用 |
+| `scale` | 1.0 | 全图字号倍率，调一档所有文本等比变化 |
+| `style` | `"default"` | 配色方案，见下表 |
+| `dpi` | 150 | 新建画布的分辨率，出图像素尺寸随之变化 |
+| `grid` | False | 是否画浅网格 |
+
+优先级从高到低为函数参数、`theme`上下文、`set_theme`全局、模块默认。函数签名里的`lang=None`表示未指定，按这条链向上取值，因此逐图覆盖不会污染全局。未知键与未知方案名直接抛`TypeError`或`ValueError`，拼错参数不会静默失效。
+
+`transparent`键在`_style`里保留但未接入任何出图路径，需要透明底时由调用方`savefig(transparent=True)`控制。
+
+### 四套配色
+
+| 方案 | 序列色 | 分类色 | 适用 |
+| --- | --- | --- | --- |
+| `default` | `RdBu_r` | 八色，绿金赭蓝为主 | 屏幕阅读、综合报告 |
+| `paper` | `Greys` | 灰阶八档 | 黑白印刷、期刊插图 |
+| `muted` | `YlGnBu` | 低饱和八色，接近Tableau | 多系列图、演示 |
+| `dark` | `RdBu_r` | 高饱和八色 | 深色底页面、投影 |
+
+`dark`会连画布底色一起换成该方案的深灰，不只换前景色，浅字落在白底上读不出来。走统一收边的图都受影响；`qca`与`geo`保留各自的轴样式，只换前景与配色。
+
+`pylda.colors(style=None)`取某套配色的字典，键为主色序列`categorical`、序列色`seq`、双向色阶`div`、墨色`ink`、辅助级`muted`与`faint`、网格与面板色、线宽与轴框色。自定义配色直接改`pylda.STYLES`，出一套内部规范时不必逐个函数传参。
+
+### 逐图参数
+
+所有静态出图函数都接受这五个参数，缺省读主题层：
+
+| 参数 | 作用 |
+| --- | --- |
+| `lang` | 单图语言，`zh`或`en` |
+| `style` | 单图配色方案 |
+| `fontsize` | 基准字号，其余字号按比例派生 |
+| `figsize` | 单图画布尺寸，三维曲面建议宽高比1.2左右 |
+| `dpi` | 单图分辨率 |
+
+文本标签的显示另有开关，按图型给：曲面与热力图有`annotate`、`annotate_fmt`；雷达有`labels`、`values`、`value_fmt`；条形与折线有`labels`；三维曲面有`markers`、`contour`、`footer`。要改标题字号时传`fontsize`统一缩放，或取出轴的标题对象单独设置，两者不冲突。
+
+中文字体由本层在绘图时逐次挂`FontProperties`，不改`rcParams`，函数返回后调用方`savefig`仍是同样的字形。`geo.use_chinese_font()`保留作兼容入口，走主题层的图不必先调它。
+
 ## 地理分析
+
+
 
 `pylda.geo`把文档级主题分布落到空间单元，再做空间统计与出图。它只消费已有对象：主题分布来自`LdaModel`或`vis`的中间结果，坐标与情感由调用方提供。本包不做分词、不做情感推断。
 
@@ -523,7 +595,7 @@ table = geo.unit_table(topic_matrix,
 
 交互与三维走plotly的`choropleth`与`scatter_3d`，不碰mapbox底图，因此不需要token；巨大网格或需旋转查看时用`plot_cube`，没有plotly则回退matplotlib的3D散点。
 
-中文字体不在导入时改全局设置，需要时显式调用`geo.use_chinese_font()`，它只把可用中文字体放到`sans-serif`首位并关掉负号字形替换。
+中文字体不在导入时改全局设置。`geo`的出图已接入主题层，中文字体按当前配置逐次传入；`geo.use_chinese_font()`保留作兼容入口，它只把可用中文字体放到`sans-serif`首位并关掉负号字形替换，走主题层时不必调用。
 
 常用参数：
 
@@ -811,7 +883,7 @@ queue = pmc.review_queue(long, schema=schema)  # 需要人读原文的格子
 | 指数 | `score_table`、`pmc_index`、`grade`、`compare_dimensions` |
 | 曲面 | `surface`、`surface_gap`、`polarity`、`concavity`、`surface_summary` |
 | 信度 | `alpha`、`compare`、`agreement_table` |
-| 出图 | `plot_surface`、`plot_scores`、`plot_pmc`、`plot_compare` |
+| 出图 | `plot_surface`、`plot_surface3d`、`plot_radar`、`plot_scores`、`plot_pmc`、`plot_compare` |
 
 ### 数值口径
 
@@ -836,14 +908,18 @@ queue = pmc.review_queue(long, schema=schema)  # 需要人读原文的格子
 
 ### 出图与参数
 
-四张图都返回`(fig, ax)`，传入`ax`即画在该轴，不落盘，不改全局，中文字体用`FontProperties`逐次传入。
+六张图都返回`(figure, axes)`，传入`ax`即画在该轴，不落盘，不改全局。六张都接受`lang`、`style`、`fontsize`、`figsize`、`dpi`，缺省读主题层。
 
 | 图 | 读法 | 关键参数 |
 |---|---|---|
-| `plot_surface` | 单份政策的九宫格曲面，格内上方小字标维度编号与名称、居中大字标分值，按底色取黑白字 | `doc`选文档、`order`九维顺序、`cmap`默认双向红蓝、`annotate`、`cbar` |
+| `plot_surface` | 单份政策的九宫格方阵，格内上方小字标维度编号与名称、居中大字标分值，按底色取黑白字 | `doc`选文档、`order`九维顺序、`cmap`默认取当前配色的双向色阶、`annotate`、`cbar` |
+| `plot_surface3d` | 同一方阵抬成三维曲面，九个格点按原值打点，格间双三次插值，底面投等高线，峰谷对应长板与短板 | `doc`、`order`、`elev`仰角、`azim`方位角、`factor`插值倍率、`contour`、`markers`、`zlim`固定0到1、`footer` |
+| `plot_radar` | 一级得分雷达，径向固定0到1不按最大值缩放，维数不限，四维到十二维都能看形状 | `doc`、`order`扇区次序、`fill`填充透明度、`gridlines`环数、`labelpad`、`values`顶点标值、`labels`、`value_fmt` |
 | `plot_scores` | 文档乘维度热力图，行按指数降序，刻度只留`X1`到`X9`，维度名与编号的对照折行放在轴下 | `order`列顺序、`cmap`、`annotate`、`names`关掉对照行、`figsize` |
-| `plot_pmc` | 指数条形图，条按分级着色，三档阈值按维度数换算到指数刻度并注明分界值 | `ref`改参考线、`annotate`、`figsize` |
+| `plot_pmc` | 指数条形图，条按分级着色，三档阈值按维度数换算到指数刻度并注明分界值 | `ref`改参考线、`annotate`、`xlim`、`figsize` |
 | `plot_compare` | 精确率、召回率、F1三根条并排，短板立刻显现，横轴方法名带κ | `ax`、`title`、`figsize` |
+
+二维与三维回答的问题不同：二维方阵便于逐格读数与放进两栏排版的论文，三维曲面便于一次看清九个维度的相对高低与整体形态，跨文档比较时`zlim`钉住0到1才可比。曲面要求九个一级变量、按列填充，雷达不要求，八维或十维体系直接看雷达。
 
 两处口径：缺值格画灰底斜线，因为缺值在双向色阶上落成白色，与刚好0.5分不开；九维时阈值线落在8.1、6.3、4.5，各文档维度数不一致时不画，阈值对不上同一刻度。精确率或F1的分母为零时柱高是NaN，位置上留短横而不是空白。
 
@@ -857,16 +933,18 @@ queue = pmc.review_queue(long, schema=schema)  # 需要人读原文的格子
 
 ## 绘图通用约定
 
-五个分析包的静态图共用`_draw.py`，口径统一，便于组合成多子图。
+五个分析包的静态图共用两层：`_style.py`管语言、字体、字号、配色与分辨率，`_draw.py`只管热力图里该用什么字色。口径统一，便于组合成多子图。
 
 | 约定 | 说明 |
 | --- | --- |
-| 返回与注入 | 一律返回`(fig, ax)`，传入`ax`即画在该轴上，不新建figure |
-| 不落盘、不改全局 | 不调`show`，不写`rcParams`，中文字体需显式`use_chinese_font` |
+| 返回与注入 | 一律返回`(figure, axes)`，传入`ax`即画在该轴上，不新建figure |
+| 不落盘、不调`show` | 出图函数只画，存图由调用方`savefig`决定，路径与格式不写进库 |
+| 不长期改全局 | 字体按主题层逐文本挂`FontProperties`，不写`rcParams`；负号字形在绘制期间临时关掉U+2212替换，随即还原 |
+| 主题参数 | `lang`、`style`、`fontsize`、`figsize`、`dpi`五个，缺省读主题层，函数参数优先 |
 | 热力图数字 | 全部走`matrix_text_color`：先按色阶把数值映射成真实底色，再按亮度选黑白墨色。YlGnBu这类色阶的数值方向与亮度方向不一致，只按数值取亮度会读错 |
 | 标注格式 | `annotate`开关逐格标数，`annotate_fmt`控制小数位，`annotate_fontsize`控制字号，`annotate_min_area`在填色图里跳过过小的格 |
-| 尺寸 | 逐图可传`figsize`，缺省按图型；`dpi`由调用方`savefig(dpi=300)`决定 |
-| 字号 | 饼图与面板图暴露`title_fontsize`；其余图用`ax.set_title`自定义，不改库内默认 |
+| 尺寸 | 逐图可传`figsize`，缺省按图型；`dpi`缺省150，成图后再放大只会插值，要印刷级分辨率请在绘图时传`dpi=300` |
+| 字号 | `scale`调全局倍率，`fontsize`调单图基准，两者相乘生效；要单独改某处文本时取出对象设置，不改库内默认 |
 | 边距 | 需要外置标签的图在右侧预留空间，标签不越出坐标轴，`plot_perturb`、`plot_radar`、`plot_solution`均按此处理 |
 
 ## 模块覆盖范围
@@ -880,6 +958,7 @@ queue = pmc.review_queue(long, schema=schema)  # 需要人读原文的格子
 | `pylda._matutils`、`corpora._mmreader` | 两个Cython扩展 |
 | `pylda.vis` | pyLDAvis 3.4.1的内核加自实现canvas查看器，前端源码在`vis/js` |
 | `pylda.umap` | umap-learn的精简移植，仅服务文档分布一图 |
+| `pylda._style` | 静态图主题层，中英文案表与四套配色 |
 | `pylda.geo` / `assess` / `construct` / `qca` / `pmc` | 地理分析、评价与融合、构念映射、模糊集比较、政策文本PMC指数 |
 
 ## 与上游实现的差异
@@ -896,6 +975,7 @@ queue = pmc.review_queue(long, schema=schema)  # 需要人读原文的格子
 10. 新增`pylda.umap`，源码取自umap-learn 0.5.7，10个模块的相对导入已改写，`_compat.py`用`inspect.signature`把`ensure_all_finite`转成`force_all_finite`，因此不依赖已安装的umap-learn版本
 11. `models/coherencemodel.py`摘掉`c_w2v`这一支，它要词向量与`KeyedVectors`，本包只带LDA分支。`COHERENCE_MEASURES`、`SLIDING_WINDOW_BASED`、`SLIDING_WINDOW_SIZES`三张表各少一项，不支持的度量在入口处直接报`ValueError`
 12. 新增`pylda.geo`、`pylda.assess`、`pylda.construct`、`pylda.qca`、`pylda.pmc`五个分析包，全部延迟导入，不影响`import pylda`的耗时
+13. 新增`pylda._style`主题层，五个分析包的出图统一从它取语言、字体、字号、配色与分辨率；根包转出`set_theme`、`get_theme`、`reset_theme`、`theme`、`colors`与`STYLES`、`TEXTS`，均为新增入口，不改变任何既有函数的行为
 
 ## 性能优化与实测
 
@@ -934,9 +1014,9 @@ queue = pmc.review_queue(long, schema=schema)  # 需要人读原文的格子
 python -m pytest test -q
 ```
 
-`test`目录为移植自gensim的官方LDA测试，仅改导入路径，覆盖训练、推理、增量更新、序列化、多核与一致性；`test_api_compat.py`逐模块核对公开名字集合、签名、成员与基类，并确认导入pylda不加载gensim。新包另有`test_geo.py`、`test_assess.py`、`test_construct.py`、`test_qca.py`、`test_views.py`、`test_draw.py`。
+`test`目录为移植自gensim的官方LDA测试，仅改导入路径，覆盖训练、推理、增量更新、序列化、多核与一致性；`test_api_compat.py`逐模块核对公开名字集合、签名、成员与基类，并确认导入pylda不加载gensim。新包另有`test_geo.py`、`test_assess.py`、`test_construct.py`、`test_qca.py`、`test_pmc.py`、`test_views.py`。
 
-本机188项通过，约134秒。全量像卡住是因为`ensemblelda`三条用例连续占约70秒、`multiprocessing`按逻辑核拉起子进程各自重导入依赖，`-q`期间无输出。想要更快的反馈可加：
+本机235项通过，约146秒。全量像卡住是因为`ensemblelda`三条用例连续占约70秒、`multiprocessing`按逻辑核拉起子进程各自重导入依赖，`-q`期间无输出。想要更快的反馈可加：
 
 ```bash
 $env:OMP_NUM_THREADS=4; $env:NUMBA_NUM_THREADS=4
@@ -944,6 +1024,31 @@ python -m pytest test -q -p no:cacheprovider -k "not multiprocessing"
 ```
 
 可视化回归含三项：图注不越界、导出图无底部残留、七页签截图人工复核；多K回归用5942篇语料训练五档模型，七页签乘五档全部通过。`pyproject.toml`的`testpaths`只收`test`，`umap/tests`不进入收集。基准脚本依赖本地语料，不随仓库分发。
+
+## 版本兼容性
+
+0.2.x各版之间保持源码级兼容，只增不改：旧代码不改一行即可在新版上运行。下面是拿0.2.14的cp38 wheel与当前版本逐模块比对的结论，比对覆盖全部公开模块的可调用对象、签名与默认值。
+
+| 项目 | 结果 |
+| --- | --- |
+| 仅新版有的名字 | 7个，见下 |
+| 仅旧版有的名字 | 0个 |
+| 签名变化 | 31项，全部在参数表末尾追加可选参数，未调整已有参数的位置与名称 |
+
+新增的7个名字都是可选入口，不调用不影响任何既有行为：`pylda.set_theme`、`pylda.get_theme`、`pylda.reset_theme`、`pylda.theme`、`pylda.colors`、`pylda.pmc.plot_surface3d`、`pylda.pmc.plot_radar`。31项签名变化是给既有出图函数加`lang`、`style`、`fontsize`、`figsize`、`dpi`、`labels`、`cmap`、`cbar_label`一类参数，位置参数调用、关键字调用、只传原有参数三种写法都不受影响。
+
+默认值改变有四处，均只影响观感，不改变数值与形状：
+
+| 函数 | 旧默认 | 新默认 | 影响 |
+| --- | --- | --- | --- |
+| `assess.plot_priority`、`plot_sentiment_hist`、`qca.plot_xy`、`qca.plot_solution` | `color='#3B6EA5'` | `color=None` | 取当前配色的第4个分类色，默认方案下仍是`#3B6EA5` |
+| `assess.plot_topic_pie` | `title_fontsize=10.5` | `title_fontsize=None` | 按主题层基准字号派生，字略大 |
+| `geo.plot_cube`、`plot_stack` | `z_label='时间'`、`ylabel='份额'` | `None` | 由文案表提供，中文默认仍为原字，切英文时自动成英文 |
+| `assess.plot_kscan`、`plot_quadrant`、`plot_priority` | 分辨率取matplotlib默认100 | 150 | 同尺寸下像素数增至1.5倍，版面不变 |
+
+需要逐像素复现旧图时，把`color`、`title_fontsize`、`dpi`显式传回旧值即可，无需降版本。`vis`层未变，`prepare`的`mds`默认值仍是`js_PCoA`函数对象，签名比对里显示的函数地址差异不构成变化。
+
+
 
 ## 典型失效模式
 
@@ -965,9 +1070,10 @@ python -m pytest test -q -p no:cacheprovider -k "not multiprocessing"
 - 补充视图的框选与缩放只影响当前页签，切换页签不会复位
 - 情感分布拟合只支持连续分布，离散分布显式拒绝；样本少于20条时结论只作参考
 - 五个分析包的图都是静态matplotlib，交互与三维只在`geo`里提供
-- `pmc`的曲面只接受九个一级变量，八维或十维须先按零方差规则删并再进曲面，不做雷达回退；曲面是描述性呈现，凹陷面积与体积都不作统计量
+- `pmc`的曲面要求九个一级变量、按列填充，八维或十维体系先用`plot_radar`看形状，或按零方差规则删并后再进曲面；曲面是描述性呈现，凹陷面积与体积都不作统计量
 - `pmc`的词典法只做字面匹配，不做同义扩展与句法分析；LLM编码的结果未过证据回原文校验就不可用于报告
 - `pmc`不自带模型调用，`llm_encode`需要调用者传入`backend`，包不保管凭据
+- 静态图主题层的`dark`方案连画布底色一并换掉，`qca`与`geo`保留各自的轴样式，只换前景与配色；`transparent`键暂未接入出图路径
 
 ### 不包含
 
