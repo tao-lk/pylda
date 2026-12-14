@@ -388,64 +388,241 @@ def _ppmi_vectors(co, df, n_docs, dim=64):
     return vec / np.maximum(norm, 1e-12)
 
 
-def _layout(n_nodes, edges, random_state=42, iters=420, min_gap=0.28):
-    """Fruchterman-Reingold on a circle seed, deterministic, for up to ~60 nodes.
+# 布局要保证画出来的圆相切而不相交，就得在布局阶段知道一个坐标单位折合多少
+# 像素。前端把节点包围盒等比铺满画布，宽高取同一个系数 k，并对极小图设了
+# min(宽, 高) / 2 - 6 的上限；默认画布 900 × 560 时该上限是 274，常规图都落在
+# 这个值上，节点半径又只有五到二十一像素，所以按 274 换算与成图一致。
+PX_PER_UNIT = min(900.0, 560.0) / 2.0 - 6.0
+PAD_PX = 8.0
 
-    从圆周起步而不是随机撒点：纯随机初值在节点少、边稀疏时会有一半节点叠在中心。
-    收尾先把过近的点推开再按分位重新铺满画布，最后再推一轮：主题子网常是一个
-    全连接小簇加几个孤立词，只做一次裁剪的话簇会压成一个墨点，标签全糊在一起。
-    min_gap 是归一化坐标里的最小间距，按节点半径换算，缺省值对应半径十几个像素。
+
+def _node_px(size):
+    """节点半径，单位像素，与前端 5 + 16 * sqrt(频次占比) 同一口径。"""
+    return 5.0 + 16.0 * np.asarray(size, dtype="float64")
+
+
+def _adjacency(n_nodes, edges):
+    """边表转对称邻接阵，只保留权重列，布局不吃共现次数。"""
+    adj = np.zeros((n_nodes, n_nodes), dtype="float64")
+    for e in edges:
+        a, b, w = int(e[0]), int(e[1]), float(e[2])
+        if a != b:
+            adj[a, b] = adj[b, a] = max(w, 1e-9)
+    return adj
+
+
+def _components(adj):
+    """连通分量，没有边的孤立词各成一组。"""
+    n = adj.shape[0]
+    seen = np.zeros(n, dtype=bool)
+    out = np.zeros(n, dtype="int32")
+    g = 0
+    for s in range(n):
+        if seen[s]:
+            continue
+        stack = [s]
+        seen[s] = True
+        while stack:
+            u = int(stack.pop())
+            out[u] = g
+            for w in np.where((adj[u] > 0) & (~seen))[0]:
+                seen[int(w)] = True
+                stack.append(int(w))
+        g += 1
+    return out
+
+
+def _group_layout(ids, adj, iters, seed):
+    """组内力导向，结果缩进单位圆盘。
+
+    纯 Fruchterman-Reingold 在完全图上收敛成一个圆环，中间永远是空的，读者
+    看不出哪几个词更近。加一项向心重力把圆环压成团，稠密簇才有疏密之分。
     """
-    rng = np.random.RandomState(random_state)
-    if n_nodes == 0:
-        return []
-    if n_nodes == 1:
-        return [[0.0, 0.0]]
-    ang = np.linspace(0, 2 * np.pi, n_nodes, endpoint=False)
+    n = len(ids)
+    if n == 1:
+        return np.zeros((1, 2))
+    rng = np.random.RandomState(seed)
+    ang = np.linspace(0.0, 2.0 * np.pi, n, endpoint=False)
     pos = np.stack([np.cos(ang), np.sin(ang)], axis=1)
     pos += rng.uniform(-0.02, 0.02, size=pos.shape)
-    adj = np.zeros((n_nodes, n_nodes))
-    # 边是 [a, b, 权重, 原次数]，布局只吃权重这一列
-    for e in edges:
-        a, b, w = e[0], e[1], e[2]
-        adj[a, b] = adj[b, a] = w
-    k = 2.4
+    sub = adj[np.ix_(ids, ids)]
+    # 理想边长随节点数收缩：二十个词挤在一个单位圆里时，边长不缩就互相压
+    k = 2.2 / max(np.sqrt(n / 5.0), 1.0)
+    gravity = 0.09 * n
     for it in range(iters):
         delta = pos[:, None, :] - pos[None, :, :]
         dist = np.sqrt((delta ** 2).sum(axis=2)) + 1e-6
         np.fill_diagonal(dist, 1.0)
         rep = k * k / dist
-        attr = np.sqrt(adj) * dist / k
+        attr = np.sqrt(sub) * dist / k
         np.fill_diagonal(rep, 0.0)
-        disp = (delta * (rep - attr)[:, :, None]).sum(axis=1)
-        length = np.sqrt((disp ** 2).sum(axis=1)) + 1e-6
-        temp = 0.16 * (1.0 - it / float(iters)) + 0.01
-        pos += disp / length[:, None] * np.minimum(length, temp * n_nodes ** 0.25)[:, None]
-    lo = np.percentile(pos, 2, axis=0)
-    hi = np.percentile(pos, 98, axis=0)
-    span = np.where((hi - lo) > 1e-9, hi - lo, 1.0)
-    pos = np.clip((pos - lo) / span, 0.0, 1.0) * 2 - 1
+        disp = (delta * (rep - attr)[:, :, None]).sum(axis=1) - gravity * pos
+        length = np.sqrt((disp ** 2).sum(axis=1)) + 1e-9
+        temp = 0.12 * (1.0 - it / float(iters)) + 0.006
+        pos = pos + disp / length[:, None] * np.minimum(length, temp)[:, None]
+    # 孤立点靠斥力会漂到盘缘，按分位数归一，漂出去的点收到边界上，主体不被压小
+    radius = np.sqrt((pos ** 2).sum(axis=1))
+    ref = max(float(np.percentile(radius, 85.0)), 1e-9)
+    pos = pos / ref * 0.62
+    out = np.sqrt((pos ** 2).sum(axis=1)) > 0.68
+    pos[out] *= (0.68 / np.sqrt((pos[out] ** 2).sum(axis=1)))[:, None]
+    return pos
 
-    def separate(p, rounds):
-        for _ in range(rounds):
-            delta = p[:, None, :] - p[None, :, :]
-            dist = np.sqrt((delta ** 2).sum(axis=2))
-            np.fill_diagonal(dist, np.inf)
-            close = dist < min_gap
-            if not close.any():
+
+def _pack(radii, gap=0.09):
+    """圆盘打包：自大而小逐个贴着已有圆盘找位，取离形心最近的可放点。
+
+    顺序按半径固定，候选点按距离网格枚举，同一输入的摆位完全确定；
+    贴着放而不是向外螺旋放，是为了小簇不飞到画布四角。
+    """
+    radii = np.asarray(radii, dtype="float64")
+    centers = np.zeros((len(radii), 2), dtype="float64")
+    order = [int(i) for i in np.argsort(-radii)]
+    placed = [order[0]]
+    for i in order[1:]:
+        r = radii[i]
+        anchor = centers[placed].mean(axis=0)
+        best = None
+        for ring in range(0, 800):
+            t = 0.02 * ring
+            n_turn = 1 if ring == 0 else max(8, int(12 + 1.6 * ring))
+            for turn in range(n_turn):
+                a = 2.0 * np.pi * turn / n_turn
+                p = anchor + np.array([np.cos(a), np.sin(a)]) * t
+                ok = True
+                for j in placed:
+                    if np.hypot(*(p - centers[j])) < radii[j] + r + gap:
+                        ok = False
+                        break
+                if ok:
+                    best = p
+                    break
+            if best is not None:
                 break
-            unit = delta / np.maximum(dist, 1e-9)[:, :, None]
-            push = np.where(close, min_gap - np.minimum(dist, min_gap), 0.0) * 0.5
-            p = np.clip(p + (unit * push[:, :, None]).sum(axis=1), -1.0, 1.0)
-        return p
+        centers[i] = best if best is not None else 0.0
+        placed.append(i)
+    return centers
 
-    pos = separate(pos, 80)
-    # 推开后簇内间距变宽，整幅图反而缩在中心；按新的分位重铺一次再收边
-    lo2 = np.percentile(pos, 1, axis=0)
-    hi2 = np.percentile(pos, 99, axis=0)
-    span2 = np.where((hi2 - lo2) > 1e-9, hi2 - lo2, 1.0)
-    pos = np.clip((pos - lo2) / span2, 0.0, 1.0) * 1.88 - 0.94
-    pos = separate(pos, 30)
+
+def _bridges(pos, adj, groups, rad_px):
+    """只有跨组边的词，挪到本组朝向跨组邻居的那一侧。
+
+    组内力导向对这种词没有任何拉力，它只会被斥力推到盘缘，读者看到的是一个
+    挂在簇外面、还连着一条长线的孤点。放到簇的边沿、朝它的邻居方向站，
+    这层桥接关系才读得出来。
+    """
+    pos = pos.copy()
+    for g in sorted(set(groups.tolist())):
+        ids = np.where(groups == g)[0]
+        center = pos[ids].mean(axis=0)
+        reach = float(np.sqrt(((pos[ids] - center) ** 2).sum(axis=1)).max())
+        for i in ids:
+            if adj[i, ids].sum() > 0:
+                continue
+            outer = np.where((groups != g) & (adj[i] > 0))[0]
+            if not outer.size:
+                continue
+            u = pos[outer].mean(axis=0) - center
+            norm = float(np.hypot(u[0], u[1]))
+            if norm < 1e-9:
+                continue
+            pos[i] = center + u / norm * (reach + (2.4 * rad_px[i] + PAD_PX) / PX_PER_UNIT)
+    return pos
+
+
+def _px_per_unit(pos):
+    """前端适配口径下，一个坐标单位折合多少像素。
+
+    前端取宽高两个方向的较小系数，并对极小图设了 min(宽, 高) / 2 - 6 的上限，
+    默认画布下即 274。上限是常规图真正的约束，布局就按这个系数换算间隙。
+    """
+    span = np.ptp(pos, axis=0)
+    return float(min((900.0 - 68.0) / max(float(span[0]), 1e-6),
+                     (560.0 - 68.0) / max(float(span[1]), 1e-6),
+                     PX_PER_UNIT))
+
+
+def _fit_canvas(pos):
+    """两轴同一系数铺到画布可用区。
+
+    铺到刚好触到前端上限为止：再放大只会被上限截回，白占一块坐标；
+    比例不变，节点之间的相对位置与间距都不被拉歪。
+    """
+    lo = pos.min(axis=0)
+    hi = pos.max(axis=0)
+    span = np.maximum(hi - lo, 1e-9)
+    room = np.array([(900.0 - 68.0) / PX_PER_UNIT, (560.0 - 68.0) / PX_PER_UNIT])
+    s = float(np.min(room / span))
+    return (pos - (lo + hi) / 2.0) * s
+
+
+def _separate(pos, radii_px, k=None, rounds=120):
+    """按像素半径把过近的节点推开，推到圆周相切即止，再推就越界了。"""
+    k = PX_PER_UNIT if k is None else float(k)
+    need = (radii_px[:, None] + radii_px[None, :] + PAD_PX) / k
+    for _ in range(rounds):
+        delta = pos[:, None, :] - pos[None, :, :]
+        dist = np.sqrt((delta ** 2).sum(axis=2))
+        np.fill_diagonal(dist, np.inf)
+        close = dist < need
+        if not close.any():
+            break
+        unit = delta / np.maximum(dist, 1e-9)[:, :, None]
+        push = np.where(close, (need - dist) * 0.5, 0.0)
+        pos = pos + (unit * push[:, :, None]).sum(axis=1)
+    return pos
+
+
+def _layout(n_nodes, edges, random_state=42, iters=420, min_gap=None,
+            groups=None, sizes=None):
+    """分组力导向：组内成团，组间打包，最后按节点半径消除重叠。
+
+    分组是这张图好不好读的关键。全局网按主题分组，同一主题的词落在同一块
+    地里，跨主题的边再密也不会把簇拖散；主题子网按连通分量分组，几个互不
+    相连的小簇并排摆开，不会被斥力甩到四角，中间留一片空。
+
+    三步走：组内先跑到稳定，得到一个形状；各组缩成圆盘，按由大到小贴着
+    已有圆盘摆开，组与组之间必然留出通道；最后按像素半径做碰撞消解，
+    任意两个圆的最近距离就是相切，不会压在一起。
+
+    只有跨组边的词会单独挪到本组朝向邻居的那一侧，见 ``_bridges``。
+
+    ``groups`` 与 ``sizes`` 缺省时退回连通分量与等大圆，旧调用照常可用；
+    ``min_gap`` 为旧接口保留，现由 ``PAD_PX`` 统一给间隙，不再读取。
+    """
+    if n_nodes == 0:
+        return []
+    if n_nodes == 1:
+        return [[0.0, 0.0]]
+    adj = _adjacency(n_nodes, edges)
+    if sizes is None:
+        sizes = np.ones(n_nodes, dtype="float64")
+    sizes = np.clip(np.asarray(sizes, dtype="float64"), 0.08, 1.0)
+    rad_px = _node_px(sizes)
+    if groups is None:
+        groups = _components(adj)
+    groups = np.asarray(groups).astype(int)
+    ids_list = [np.where(groups == g)[0] for g in sorted(set(groups.tolist()))]
+    shapes = [_group_layout(ids, adj, iters, random_state + 17 * gi)
+              for gi, ids in enumerate(ids_list)]
+    # 组的圆盘半径按词数开方给，词多的主题占地大，与前端气泡的面积口径一致
+    nominal = [0.30 + 0.19 * np.sqrt(len(ids)) for ids in ids_list]
+    # 打包用实际张开范围，不用名义半径：组内形状往往只用到名义盘的一部分，
+    # 按名义半径排，邻组会空出一整圈
+    radii = [max(0.18, float(np.hypot(shape[:, 0], shape[:, 1]).max()) * r * 1.06)
+             for shape, r in zip(shapes, nominal)]
+    centers = _pack(radii)
+    pos = np.zeros((n_nodes, 2), dtype="float64")
+    for ids, shape, c, r in zip(ids_list, shapes, centers, nominal):
+        pos[ids] = c + shape * r
+    pos = _separate(pos, rad_px)
+    pos = _bridges(pos, adj, groups, rad_px)
+    pos = _separate(pos, rad_px)
+    pos = _fit_canvas(pos)
+    # 铺满之后间隙按同一系数放大，再推一轮把相切坐实；推开若把图撑出可用区，
+    # 系数回落，再推一次即可收敛，两轮足够
+    for _ in range(2):
+        pos = _separate(pos, rad_px)
     return pos.round(4).tolist()
 
 
@@ -578,29 +755,21 @@ def _network(topic_term_dists, vocab, term_frequency, corpus, top_terms, min_coo
                         if alt not in have:
                             idx.append(alt)
                             have.add(alt)
-        xy = _layout(len(idx), edges, random_state=random_state)
-        # 剩下没有边的词会被布局推到外围，留一大片空白把网挤到一角。
-        # 把孤点向有边部分的质心收 55%，仍在簇外，但不至于把画布撑散
+        # 布局分组：全局档按词的最强主题分组，同一主题的词占同一块地，跨主题
+        # 的边再密也拖不散；主题档按连通分量分组，几个小簇并排摆开而不是被斥力
+        # 甩到四角。节点大小取频次占比，与前端圆半径同一口径，碰撞才判得准
+        sizes = [float(np.sqrt(max(freq[i], 0) / max([freq[j] for j in idx] + [1.0])))
+                 for i in idx]
+        if mark_cross:
+            groups = [int(arg[i]) for i in idx]
+        else:
+            groups = None
+        xy = _layout(len(idx), edges, random_state=random_state,
+                     groups=groups, sizes=sizes)
         deg = [0] * len(idx)
         for e in edges:
             deg[e[0]] += 1
             deg[e[1]] += 1
-        linked = [n for n in range(len(idx)) if deg[n] > 0]
-        if xy and linked and len(linked) < len(idx):
-            mx = float(np.mean([xy[n][0] for n in linked]))
-            my = float(np.mean([xy[n][1] for n in linked]))
-            for n in range(len(idx)):
-                if deg[n] == 0:
-                    xy[n][0] = xy[n][0] * 0.45 + mx * 0.55
-                    xy[n][1] = xy[n][1] * 0.45 + my * 0.55
-        # 收拢后整幅图缩在中间，再铺一次把可用画布用满，节点才不会挤成一小撮
-        if xy:
-            arr = np.asarray(xy, dtype="float64")
-            lo = np.percentile(arr, 1, axis=0)
-            hi = np.percentile(arr, 99, axis=0)
-            span = np.where((hi - lo) > 1e-9, hi - lo, 1.0)
-            arr = np.clip((arr - lo) / span, 0.0, 1.0) * 1.9 - 0.95
-            xy = arr.tolist()
         nodes = [{"t": vocab[i], "f": int(freq[i]), "k": int(arg[i]),
                   "w": round(float(weight_of(i)), 4),
                   "d": deg[n],

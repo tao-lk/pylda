@@ -876,8 +876,9 @@
         ctx.globalAlpha = 0.15 + 0.52 * wgt;
         ctx.lineWidth = 0.7 + 5.0 * wgt;
       } else if (cross) {
-        ctx.globalAlpha = 0.22 + 0.55 * wgt;
-        ctx.lineWidth = 0.8 + 5.5 * wgt;
+        // 桥接边穿越大半个画布，线宽再大就糊成一片，压到能看出走向为止
+        ctx.globalAlpha = 0.14 + 0.34 * wgt;
+        ctx.lineWidth = 0.7 + 3.4 * wgt;
       } else {
         // 全局档的同主题边只作背景，压淡以免盖住跨主题的桥
         ctx.globalAlpha = 0.05 + 0.26 * wgt;
