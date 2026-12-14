@@ -1,0 +1,582 @@
+# -*- coding: utf-8 -*-
+"""pcm 包的公式与行为测试。
+
+断言都对着手算结果或原文献刊出的数字写，不拿实现自己的输出当标准。
+Estrada 2011 表5 的十维得分直接抄进测试：X1 有七个二级变量、X5 有八
+个，用 6/7 与 5/8 反算 0.86 与 0.62，能同时校验分母取的是该维全部
+二级变量，而不是固定十等分。
+"""
+
+import json
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from pylda import pcm
+
+
+def _small_schema(dims=3, vars_per_dim=3):
+    spec = {}
+    for i in range(1, dims + 1):
+        inner = {}
+        for j in range(1, vars_per_dim + 1):
+            vid = 'X%d:%d' % (i, j)
+            inner[vid] = {'definition': '%s 的定义' % vid,
+                          'terms': '词%d%d' % (i, j),
+                          'excludes': '排%d%d' % (i, j),
+                          'example_yes': '正例%d%d' % (i, j),
+                          'example_no': '反例%d%d' % (i, j)}
+        spec['X%d 维度%d' % (i, i)] = {'name': '维度%d' % i, 'vars': inner}
+    return spec
+
+
+def _estrada_schema():
+    """十维，二级变量个数照表4：7、6、6、6、8、3、3、8、3、1。"""
+    counts = [7, 6, 6, 6, 8, 3, 3, 8, 3, 1]
+    spec = {}
+    for i, n in enumerate(counts, start=1):
+        inner = {}
+        for j in range(1, n + 1):
+            vid = 'X%d:%d' % (i, j)
+            inner[vid] = {'definition': '变量 %s' % vid, 'terms': '甲%d%d' % (i, j),
+                          'excludes': '乙%d%d' % (i, j),
+                          'example_yes': '有', 'example_no': '无',
+                          'no_sub': n == 1}
+        spec['X%d' % i] = {'name': '一级%d' % i, 'vars': inner}
+    return spec
+
+
+def _estrada_matrix(counts_per_doc):
+    """按每维命中个数造 0/1 矩阵，命中排在前，不命中排在后。"""
+    schema = pcm.variable_table(_estrada_schema(), min_sub=1)
+    rows = {}
+    for k, counts in enumerate(counts_per_doc, start=1):
+        row = {}
+        for dim, n_hit in zip(schema['dim_id'].unique(), counts):
+            cols = schema.loc[schema['dim_id'] == dim, 'var_id'].tolist()
+            for pos, col in enumerate(cols):
+                row[col] = 1 if pos < n_hit else 0
+        rows['P%d' % k] = row
+    return pd.DataFrame(rows).T.reindex(columns=schema['var_id'])
+
+
+def test_variable_table_parses_dict():
+    schema = pcm.variable_table(_small_schema())
+    assert schema.attrs['n_dims'] == 3
+    assert schema.attrs['n_vars'] == 9
+    assert schema.attrs['dims'] == ['X1', 'X2', 'X3']
+    assert schema.attrs['dim_names']['X2'] == '维度2'
+    assert schema.attrs['issues'] == []
+    assert schema.loc[schema['var_id'] == 'X1:2', 'terms'].iloc[0] == ['词12']
+
+
+def test_variable_table_hash_changes_with_terms():
+    a = pcm.variable_table(_small_schema())
+    spec = _small_schema()
+    spec['X1 维度1']['vars']['X1:1']['terms'] = '改过的词'
+    b = pcm.variable_table(spec)
+    assert pcm.schema_hash(a) != pcm.schema_hash(b)
+    assert pcm.schema_hash(a) == pcm.schema_hash(pcm.variable_table(_small_schema()))
+
+
+def test_variable_table_rejects_missing_field():
+    spec = _small_schema()
+    del spec['X1 维度1']['vars']['X1:1']['excludes']
+    with pytest.raises(ValueError, match='缺字段'):
+        pcm.variable_table(spec)
+
+
+def test_variable_table_min_sub():
+    spec = _small_schema()
+    spec['X1 维度1']['vars'] = {'X1:1': spec['X1 维度1']['vars']['X1:1']}
+    with pytest.raises(ValueError, match='少于 3 个'):
+        pcm.variable_table(spec, min_sub=3)
+    ok = pcm.variable_table(spec, min_sub=1)
+    assert len(ok) == 7
+
+
+def test_variable_table_from_frame_roundtrip():
+    schema = pcm.variable_table(_small_schema())
+    again = pcm.variable_table(schema)
+    assert pcm.schema_hash(schema) == pcm.schema_hash(again)
+
+
+def test_normalize_fullwidth():
+    assert pcm.normalize('（Ａ）补贴\u3000标准') == '(A)补贴 标准'
+
+
+def test_lexicon_longest_match_wins():
+    schema = pcm.variable_table(_small_schema())
+    res = pcm.lexicon_encode(['按补贴标准执行'], schema,
+                             terms={'X1:1': ['补贴', '补贴标准']})
+    row = res['long'].query("var_id == 'X1:1'").iloc[0]
+    assert row['value'] == 1
+    assert row['evidence'] == '补贴标准'
+    assert row['n_hits'] == 1
+
+
+def test_lexicon_ascii_boundary():
+    schema = pcm.variable_table(_small_schema())
+    res = pcm.lexicon_encode(['part of the article', 'the art show'], schema,
+                             terms={'X1:1': ['art']})
+    vals = res['long'].query("var_id == 'X1:1'")['value'].tolist()
+    assert vals == [0, 1]
+
+
+def test_lexicon_negation_only_for_stance():
+    schema = pcm.variable_table(_small_schema())
+    text = ['不给予补贴']
+    mention = pcm.lexicon_encode(text, schema, terms={'X1:1': ['补贴']},
+                                 measure='mention', negate=True)
+    stance = pcm.lexicon_encode(text, schema, terms={'X1:1': ['补贴']},
+                                measure='stance', negate=True)
+    assert mention['long'].query("var_id == 'X1:1'")['value'].iloc[0] == 1
+    assert stance['long'].query("var_id == 'X1:1'")['value'].iloc[0] == 0
+
+
+def test_lexicon_zero_hit_note():
+    schema = pcm.variable_table(_small_schema())
+    res = pcm.lexicon_encode(['全部无关'], schema)
+    assert any('零命中' in n for n in res['notes'])
+    assert (res['long']['value'] == 0).all()
+
+
+def test_manual_sheet_and_check():
+    schema = pcm.variable_table(_small_schema())
+    sheet = pcm.manual_sheet(schema, ['d1', 'd2'], coders=('a', 'b'))
+    assert len(sheet) == 2 * 9 * 2
+    blank = pcm.manual_check(sheet, schema)
+    assert '还有 18 个判定单元未填' in blank['notes'][0]
+
+    filled = sheet.copy()
+    filled['value'] = 1
+    filled['evidence'] = '证据'
+    assert pcm.manual_check(filled, schema)['ok']
+
+    no_ev = filled.copy()
+    no_ev.loc[0, 'evidence'] = ''
+    report = pcm.manual_check(no_ev, schema)
+    assert not report['ok']
+    assert any('没有证据句' in s for s in report['issues'])
+
+    bad_val = filled.copy()
+    bad_val['value'] = 2
+    with pytest.raises(ValueError, match='只接受 0 与 1'):
+        pcm.make_long(bad_val, schema=schema)
+
+
+def test_make_long_rejects_bad_method_and_measure():
+    base = {'doc_id': 'd', 'var_id': 'X1:1', 'value': 1}
+    with pytest.raises(ValueError, match='method 只接受'):
+        pcm.make_long([dict(base, method='human')])
+    with pytest.raises(ValueError, match='measure 只接受'):
+        pcm.make_long([dict(base, method='manual', measure='feeling')])
+
+
+def test_llm_parse_tolerates_fence_and_chatter():
+    raw = '好的，结果如下：\n```json\n{"items":[{"var_id":"X1:1","value":1,"evidence":"补贴"}]}\n```'
+    items = pcm.parse_llm_output(raw)
+    assert len(items) == 1 and items[0]['var_id'] == 'X1:1'
+    assert pcm.parse_llm_output('完全不是JSON') == []
+
+
+def test_llm_validate_items():
+    schema = pcm.variable_table(_small_schema())
+    items = [{'var_id': 'X1:1', 'value': 1, 'evidence': '句子'},
+             {'var_id': 'X1:2', 'value': 2, 'evidence': ''},
+             {'var_id': 'X9:9', 'value': 1, 'evidence': '句子'}]
+    res = pcm.validate_items(items, schema, strict=False)
+    assert set(res['clean']) == {'X1:1'}
+    assert len(res['invalid']) == 2
+    assert len(res['missing']) == 8
+    with pytest.raises(ValueError, match='不合格'):
+        pcm.validate_items(items, schema, strict=True)
+
+
+def _stub_backend(text_terms, bad_evidence_var=None):
+    def backend(messages, **kwargs):
+        body = messages[-1]['content'].split('【文本】', 1)[-1]
+        items = []
+        for var, term in text_terms.items():
+            hit = term in body
+            items.append({'var_id': var, 'value': 1 if hit else 0,
+                          'evidence': term if hit else '', 'confidence': 0.9})
+        if bad_evidence_var:
+            items[0] = {'var_id': bad_evidence_var, 'value': 1,
+                        'evidence': '原文里没有这句', 'confidence': 0.9}
+        return json.dumps({'items': items}, ensure_ascii=False)
+
+    return backend
+
+
+def test_llm_encode_marks_unverified_evidence():
+    schema = pcm.variable_table(_small_schema())
+    terms = {v: t[0] for v, t in zip(schema['var_id'], schema['terms'])}
+    backend = _stub_backend(terms, bad_evidence_var='X1:1')
+    res = pcm.llm_encode({'d1': '给予补贴'}, schema, backend)
+    assert len(res['long']) == 9
+    row = res['long'].query("var_id == 'X1:1'").iloc[0]
+    assert row['value'] == 1
+    assert bool(row['verified']) is False
+    assert '证据未在原文找到' in row['note']
+    assert res['summary'].iloc[0]['n_unverified'] == 1
+
+
+def test_llm_encode_flags_missing_items():
+    schema = pcm.variable_table(_small_schema())
+
+    def backend(messages, **kwargs):
+        return json.dumps({'items': [{'var_id': 'X1:1', 'value': 0, 'evidence': ''}]})
+
+    res = pcm.llm_encode(['无关文本'], schema, backend)
+    assert len(res['missing']) == 8
+    assert len(res['long']) == 1
+
+
+def test_llm_stability_across_runs():
+    schema = pcm.variable_table(_small_schema())
+    calls = {'n': 0}
+
+    def backend(messages, **kwargs):
+        calls['n'] += 1
+        value = 1 if calls['n'] % 2 else 0
+        return json.dumps({'items': [{'var_id': 'X1:1', 'value': value,
+                                      'evidence': '句子' if value else ''}]})
+
+    res = pcm.llm_encode(['句子'], schema, backend, runs=2)
+    stab = pcm.llm_stability(res['long'])
+    assert stab['overall'] == pytest.approx(0.5)
+    assert stab['n_unstable'] == 1
+
+
+def test_llm_parse_bare_array():
+    """glm-4-flash 会直接吐裸数组，不包 items，这条路径必须能读全。"""
+    schema = pcm.variable_table(_small_schema())
+    raw = json.dumps([{'var_id': 'X1:1', 'value': 1, 'evidence': '句子'},
+                      {'var_id': 'X1:2', 'value': 0, 'evidence': ''}])
+    items = pcm.parse_llm_output(raw)
+    assert len(items) == 2
+
+    def backend(messages, **kwargs):
+        return raw
+
+    res = pcm.llm_encode(['句子'], schema, backend)
+    assert len(res['long']) == 2
+    assert len(res['missing']) == 7
+
+
+def _three_method_long(schema, manual, lex, llm):
+    rows = []
+    var = schema['var_id'].iloc[0]
+    for method, value in (('manual', manual), ('lexicon', lex), ('llm', llm)):
+        if value is None:
+            continue
+        rows.append({'doc_id': 'd1', 'var_id': var, 'method': method, 'value': value,
+                     'measure': 'mention'})
+    return pcm.make_long(rows, schema=schema)
+
+
+def test_consensus_rules():
+    schema = pcm.variable_table(_small_schema())
+    majority = pcm.consensus(_three_method_long(schema, 1, 1, 0), schema=schema)
+    var = schema['var_id'].iloc[0]
+    assert int(majority['matrix'].loc['d1', var]) == 1
+
+    tie = pcm.consensus(_three_method_long(schema, None, 1, 0), schema=schema)
+    assert pd.isna(tie['matrix'].loc['d1', var])
+    assert len(tie['pending']) == 1
+    assert tie['pending']['reason'].iloc[0] == '平票且无人工可回退'
+
+    tie_manual = pcm.consensus(_three_method_long(schema, 0, 1, 1), schema=schema)
+    assert int(tie_manual['matrix'].loc['d1', var]) == 1
+    assert tie_manual['provenance']['source'].iloc[0] == 'majority'
+
+    first = pcm.consensus(_three_method_long(schema, 0, 1, 1), rule='manual_first',
+                          schema=schema)
+    assert int(first['matrix'].loc['d1', var]) == 0
+
+    any_one = pcm.consensus(_three_method_long(schema, 0, 0, 1), rule='any_one',
+                            schema=schema)
+    assert int(any_one['matrix'].loc['d1', var]) == 1
+
+    strict = pcm.consensus(_three_method_long(schema, 1, 1, 0), rule='strict',
+                           schema=schema)
+    assert pd.isna(strict['matrix'].loc['d1', var])
+
+
+def test_consensus_refuses_mixed_measure():
+    schema = pcm.variable_table(_small_schema())
+    rows = [{'doc_id': 'd1', 'var_id': 'X1:1', 'method': 'manual', 'value': 1,
+             'measure': 'mention'},
+            {'doc_id': 'd1', 'var_id': 'X1:1', 'method': 'llm', 'value': 1,
+             'measure': 'stance'}]
+    with pytest.raises(ValueError, match='两种口径'):
+        pcm.consensus(pcm.make_long(rows, schema=schema), schema=schema)
+
+
+def test_to_matrix_keeps_missing_by_default():
+    schema = pcm.variable_table(_small_schema())
+    rows = [{'doc_id': 'd1', 'var_id': 'X1:1', 'method': 'manual', 'value': 1}]
+    long = pcm.make_long(rows, schema=schema)
+    mat = pcm.to_matrix(long, method='manual', schema=schema)
+    assert int(mat.loc['d1', 'X1:1']) == 1
+    assert pd.isna(mat.loc['d1', 'X1:2'])
+    filled = pcm.to_matrix(long, method='manual', schema=schema, fill=0)
+    assert filled.attrs['filled'] == 8
+    assert int(filled.loc['d1', 'X1:2']) == 0
+
+
+def test_score_table_missing_modes():
+    schema = pcm.variable_table(_small_schema())
+    cols = schema['var_id'].tolist()
+    values = [1, 0, pd.NA] + [0] * 6
+    mat = pd.DataFrame([values], index=pd.Index(['d1'], name='doc_id'), columns=cols)
+    zero = pcm.score_table(mat, schema, missing='zero')
+    row = zero.query("dim_id == 'X1'").iloc[0]
+    assert row['score'] == pytest.approx(1 / 3)
+    assert row['imputed'] == 1
+    assert row['complete'] is False or row['complete'] == False
+
+    nan = pcm.score_table(mat, schema, missing='nan')
+    assert np.isnan(nan.query("dim_id == 'X1'")['score'].iloc[0])
+
+    partial = pcm.score_table(mat, schema, missing='partial')
+    assert partial.query("dim_id == 'X1'")['score'].iloc[0] == pytest.approx(0.5)
+
+
+def test_estrada_dimension_means_match_table5():
+    counts = [6, 5, 3, 5, 5, 3, 3, 5, 3, 0]
+    mat = _estrada_matrix([counts])
+    schema = pcm.variable_table(_estrada_schema(), min_sub=1)
+    scores = pcm.score_table(mat, schema)
+    got = [round(v, 2) for v in scores['score'].tolist()]
+    assert got == [0.86, 0.83, 0.50, 0.83, 0.62, 1.00, 1.00, 0.62, 1.00, 0.00]
+
+
+def test_estrada_index_is_sum_of_dimension_scores():
+    published = {
+        'P1': [0.86, 0.83, 0.50, 0.83, 0.62, 1.00, 1.00, 0.62, 1.00, 0.00],
+        'P2': [0.43, 0.67, 0.50, 0.67, 0.25, 1.00, 0.67, 0.62, 1.00, 1.00],
+        'P3': [0.43, 0.67, 0.00, 0.33, 0.12, 1.00, 0.00, 0.50, 1.00, 1.00],
+    }
+    rows = []
+    for doc, vals in published.items():
+        for i, v in enumerate(vals, start=1):
+            rows.append({'doc_id': doc, 'dim_id': 'X%d' % i, 'score': v})
+    scores = pd.DataFrame(rows)
+    idx = pcm.pmc_index(scores).set_index('doc_id')
+    for doc, vals in published.items():
+        assert idx.loc[doc, 'pmc'] == pytest.approx(sum(vals))
+    # 原文 Total 行写的是 7、7、4，与表5 十个得分之和 7.26、6.84、5.06 不等，
+    # 属原文自身的口径不一致，这里不照着抄，只锁公式
+    assert idx.loc['P1', 'pmc'] == pytest.approx(7.26, abs=0.02)
+
+
+def test_grade_uses_ratio_not_raw_sum():
+    idx = pd.DataFrame({'doc_id': ['a', 'b', 'c'], 'pmc': [9.0, 7.5, 4.0],
+                        'n_dims': [10, 10, 10]})
+    g = pcm.grade(idx).set_index('doc_id')
+    assert g.loc['a', 'grade'] == 'perfect'
+    assert g.loc['b', 'grade'] == 'good'
+    assert g.loc['c', 'grade'] == 'low'
+    assert g.loc['c', 'ratio'] == pytest.approx(0.4)
+    raw = pcm.grade(idx, scale='0-10').set_index('doc_id')
+    assert raw.loc['b', 'grade'] == 'good'
+    custom = pcm.grade(idx, thresholds={'高': 0.7, '低': -1.0}).set_index('doc_id')
+    assert custom.loc['a', 'grade'] == '高'
+
+
+def test_surface_fills_by_column():
+    scores = pd.DataFrame({
+        'doc_id': ['d1'] * 9,
+        'dim_id': ['X%d' % i for i in range(1, 10)],
+        'score': [float(i) for i in range(1, 10)],
+    })
+    res = pcm.surface(scores)
+    assert res['grid'].shape == (1, 3, 3)
+    assert np.allclose(res['grid'][0], [[1, 4, 7], [2, 5, 8], [3, 6, 9]])
+    order = ['X%d' % i for i in range(1, 10)]
+    shifted = pcm.surface(scores, order=order[::-1])
+    assert np.allclose(shifted['grid'][0], [[9, 6, 3], [8, 5, 2], [7, 4, 1]])
+
+
+def test_surface_requires_nine_dims():
+    schema = pcm.variable_table(_small_schema())
+    mat = pcm.to_matrix(
+        pcm.make_long([{'doc_id': 'd1', 'var_id': 'X1:1', 'method': 'manual',
+                        'value': 1}], schema=schema), method='manual', schema=schema, fill=0)
+    scores = pcm.score_table(mat, schema)
+    with pytest.raises(ValueError, match='九个'):
+        pcm.surface(scores)
+
+
+def test_polarity_and_concavity():
+    def make(vals, doc='d1'):
+        return pd.DataFrame({
+            'doc_id': [doc] * 9,
+            'dim_id': ['X%d' % i for i in range(1, 10)],
+            'score': [float(v) for v in vals],
+        })
+
+    flat = pcm.surface_gap(make([0.5] * 9))
+    assert flat['gap'].iloc[0] == pytest.approx(0.0)
+
+    high = pcm.polarity(make([1.0] * 9))
+    assert high['balance'].iloc[0] == pytest.approx(1.0)
+    assert high['side'].iloc[0] == '偏有'
+
+    dip = [1.0, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0]
+    con = pcm.concavity(make(dip))
+    assert con['concavity'].iloc[0] > 0
+    assert con['shape'].iloc[0] == '塌陷'
+
+    peak = pcm.concavity(make([0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0]))
+    assert peak['concavity'].iloc[0] < 0
+    assert peak['shape'].iloc[0] == '凸起'
+
+
+def test_alpha_matches_hand_computation():
+    wide = pd.DataFrame({'a': [1, 1, 1, 1, 0, 0, 0, 0, 1, 1],
+                         'b': [1, 1, 1, 1, 0, 0, 0, 0, 0, 0]})
+    res = pcm.alpha(wide)
+    # 20 个配对判定里 4 个不一致，n1=18、n2=2，Do=0.2、De=1-2*18*2/20/19=0.8105
+    assert res['alpha'] == pytest.approx(0.62, abs=1e-9)
+    assert res['n_values'] == 20
+
+    flipped = pd.DataFrame({'a': [1] * 10, 'b': [0] * 10})
+    assert pcm.alpha(flipped)['alpha'] == pytest.approx(-0.9)
+
+    single = pd.DataFrame({'a': [1, 1], 'b': [1, 1]})
+    assert np.isnan(pcm.alpha(single)['alpha'])
+
+    wide2 = pd.DataFrame({'a': [1, 1, 0, 0], 'b': [1, 0, 1, 0]})
+    assert pcm.alpha(wide2)['alpha'] == pytest.approx(0.125)
+
+
+def test_alpha_ordinal_runs():
+    rng = np.random.default_rng(42)
+    wide = pd.DataFrame(rng.integers(1, 6, size=(20, 3)),
+                        columns=['a', 'b', 'c'])
+    res = pcm.alpha(wide, level='ordinal')
+    assert -1.0 <= res['alpha'] <= 1.0
+
+
+def _perfect_long(schema):
+    rows = []
+    for var in schema['var_id']:
+        for method in ('manual', 'lexicon'):
+            rows.append({'doc_id': 'd1', 'var_id': var, 'method': method, 'value': 1})
+    return pcm.make_long(rows, schema=schema)
+
+
+def _mixed_long(schema, flip=()):
+    """人工与词典完全一致、正负各半的多格子长表，避免边际退化。"""
+    rows = []
+    for i, var in enumerate(schema['var_id']):
+        value = i % 2
+        rows.append({'doc_id': 'd1', 'var_id': var, 'method': 'manual', 'value': value})
+        rows.append({'doc_id': 'd1', 'var_id': var, 'method': 'lexicon',
+                     'value': 1 - value if 'lexicon' in flip else value})
+        rows.append({'doc_id': 'd1', 'var_id': var, 'method': 'llm',
+                     'value': 1 - value if 'llm' in flip else value})
+    return pcm.make_long(rows, schema=schema)
+
+
+def test_compare_perfect_and_inverted():
+    schema = pcm.variable_table(_small_schema())
+    res = pcm.compare(_mixed_long(schema), truth='manual', machine=('lexicon',))
+    row = res['table'].iloc[0]
+    assert row['f1'] == pytest.approx(1.0)
+    assert row['kappa'] == pytest.approx(1.0)
+    assert row['fp'] == 0 and row['fn'] == 0
+    assert len(res['mismatch']) == 0
+
+    inv = pcm.compare(_mixed_long(schema, flip=('llm',)), truth='manual',
+                      machine=('llm',))
+    row = inv['table'].iloc[0]
+    assert row['precision'] == pytest.approx(0.0)
+    assert row['recall'] == pytest.approx(0.0)
+    # 九格正负不齐，完全反判时 kappa 落到 -0.98 而不是 -1，边际不齐就该如此
+    assert row['kappa'] < -0.9
+
+    both = pcm.compare(_mixed_long(schema, flip=('llm',)), truth='manual',
+                       machine=('lexicon', 'llm'))
+    assert set(both['table']['method']) == {'lexicon', 'llm'}
+    assert set(both['pairwise'].columns) == {'a', 'b', 'n_cells', 'agree'}
+
+
+def test_compare_degenerate_marginals_gives_nan_kappa():
+    """全部记1时 kappa 无定义，返回缺失而不是编一个数。"""
+    schema = pcm.variable_table(_small_schema())
+    res = pcm.compare(_perfect_long(schema), truth='manual', machine=('lexicon',))
+    assert res['table'].iloc[0]['f1'] == pytest.approx(1.0)
+    assert np.isnan(res['table'].iloc[0]['kappa'])
+
+
+def test_agreement_table_by_dim():
+    schema = pcm.variable_table(_small_schema())
+    long = _perfect_long(schema)
+    table = pcm.agreement_table(long, by='dim_id')
+    assert len(table) == 3
+    assert (table['manual~lexicon'] == 1.0).all()
+
+
+def test_review_queue_picks_conflicts():
+    schema = pcm.variable_table(_small_schema())
+    rows = [{'doc_id': 'd1', 'var_id': 'X1:1', 'method': 'manual', 'value': 1},
+            {'doc_id': 'd1', 'var_id': 'X1:1', 'method': 'lexicon', 'value': 1},
+            {'doc_id': 'd1', 'var_id': 'X1:1', 'method': 'llm', 'value': 0},
+            {'doc_id': 'd1', 'var_id': 'X1:2', 'method': 'manual', 'value': 0},
+            {'doc_id': 'd1', 'var_id': 'X1:2', 'method': 'lexicon', 'value': 0},
+            {'doc_id': 'd1', 'var_id': 'X1:2', 'method': 'llm', 'value': 0}]
+    queue = pcm.review_queue(pcm.make_long(rows, schema=schema), schema=schema)
+    assert len(queue) == 1
+    assert queue['var_id'].iloc[0] == 'X1:1'
+    assert '词典与LLM相反' in queue['reasons'].iloc[0]
+
+
+def test_screen_dimensions_flags_zero_variance():
+    schema = pcm.variable_table(_small_schema())
+    mat = pd.DataFrame(0, index=['d1', 'd2'], columns=schema['var_id'])
+    mat.loc['d1', 'X1:1'] = 1
+    res = pcm.screen_dimensions(mat, schema)
+    assert 'X2' in res['drop_zero'] and 'X3' in res['drop_zero']
+    assert 'X1' in res['keep']
+
+
+def test_only_lexicon_path_can_finish():
+    """只做词典法也要能一路算到曲面。"""
+    schema = pcm.variable_table(_small_schema())
+    lex = pcm.lexicon_encode({'d1': '词11 与 词21'}, schema)
+    cons = pcm.consensus(lex['long'], schema=schema)
+    scores = pcm.score_table(cons['matrix'], schema)
+    idx = pcm.pmc_index(scores)
+    assert idx['pmc'].iloc[0] == pytest.approx(2 / 3)
+
+
+def test_plots_write_files(tmp_path):
+    schema = pcm.variable_table(_small_schema(dims=9))
+    mat = pd.DataFrame(1, index=['d1', 'd2'], columns=schema['var_id'])
+    scores = pcm.score_table(mat, schema)
+    idx = pcm.pmc_index(scores)
+    res = pcm.compare(_mixed_long(pcm.variable_table(_small_schema())),
+                      truth='manual', machine=('lexicon', 'llm'))
+    figures = {
+        'surface.png': pcm.plot_surface(scores, doc='d1'),
+        'scores.png': pcm.plot_scores(scores),
+        'index.png': pcm.plot_pmc(idx),
+        'compare.png': pcm.plot_compare(res),
+    }
+    for name, (fig, ax) in figures.items():
+        assert ax is not None
+        fig.savefig(tmp_path / name, dpi=120, bbox_inches='tight')
+        assert (tmp_path / name).stat().st_size > 1000
+
+
+def test_plot_surface_rejects_short_schema():
+    schema = pcm.variable_table(_small_schema())
+    mat = pd.DataFrame(1, index=['d1'], columns=schema['var_id'])
+    scores = pcm.score_table(mat, schema)
+    with pytest.raises(ValueError, match='九个'):
+        pcm.plot_surface(scores)

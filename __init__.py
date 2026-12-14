@@ -17,12 +17,13 @@ The exceptions to that rule, and the modules left behind, are listed in README.m
 
 """
 
-__version__ = '0.2.13'
+__version__ = '0.2.14'
 
 import logging
 
 from pylda import corpora, matutils, interfaces, models, utils  # noqa:F401
 from pylda import assess, construct, qca  # noqa:F401
+from pylda import pcm  # noqa:F401
 
 
 logger = logging.getLogger('pylda')
