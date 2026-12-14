@@ -1,10 +1,10 @@
-# pcm 包设计规划
+# pmc 包设计规划
 
-本文件只定方案，不落代码。目标是在 pylda-topic 内新增一个独立子包 `pylda.pcm`，把 PMC 指数模型的四步流程做成可复核的 API，并把词典法、人工编码法、LLM 编码法放在同一套数据结构下比较与合并。包名按项目内既有写法用 `pcm`，文档正文统一称 PMC 指数模型，避免与缩写 PMC 的检索习惯脱节。
+本文件只定方案，不落代码。目标是在 pylda-topic 内新增一个独立子包 `pylda.pmc`，把 PMC 指数模型的四步流程做成可复核的 API，并把词典法、人工编码法、LLM 编码法放在同一套数据结构下比较与合并。包名用 `pmc`，与模型缩写 PMC 同序，文档正文统一称 PMC 指数模型。
 
 ## 一、约束
 
-1. **纯增量**。`models`、`corpora`、`vis`、`geo`、`assess`、`construct`、`qca` 七个目录零改动，既有的类名、函数签名、默认值与数值行为不变。删掉 `pcm/` 目录即回到当前行为。
+1. **纯增量**。`models`、`corpora`、`vis`、`geo`、`assess`、`construct`、`qca` 七个目录零改动，既有的类名、函数签名、默认值与数值行为不变。删掉 `pmc/` 目录即回到当前行为。
 2. **依赖不扩张**。顶层只用 pandas 与 numpy，matplotlib 只在出图模块延迟导入，复用现有 `analysis` 档 extras 的 pandas、scipy、matplotlib。不新增 extras，不动 `install_requires`。
 3. **不内置任何模型调用**。LLM 编码只接受调用方传入的 `backend` 可调用对象，包内不发网络请求、不读密钥。这样 wheel 不背 SDK 版本，审稿也能用离线回放复算。
 4. **不写文本清洗**。分句、分词、去噪、OCR 纠错由调用方负责，包只吃「文档 id 到正文」的映射。理由见第十二节。
@@ -117,7 +117,7 @@
 ## 四、包结构
 
 ```text
-pcm/
+pmc/
 ├── __init__.py        _EXPORTS 惰性导出，docstring 说明三层定位与包名
 ├── _schema.py         变量表校验、覆盖率与方差筛选
 ├── _sheet.py          编码长表、矩阵转换、人工表、合并、复核队列
@@ -129,7 +129,7 @@ pcm/
 └── _plot.py           曲面图、三法对比图、指数条形图
 ```
 
-`__init__.py` 沿用 `assess` 的 `_EXPORTS` 加 `__getattr__` 写法，模块级不 import pandas，保证 `import pylda.pcm` 只付一个字典的代价。
+`__init__.py` 沿用 `assess` 的 `_EXPORTS` 加 `__getattr__` 写法，模块级不 import pandas，保证 `import pylda.pmc` 只付一个字典的代价。
 
 ## 五、公开 API
 
@@ -293,11 +293,11 @@ plot_index(scores, docs=None, cmap='YlGnBu', annotate=True) -> tuple
 
 | 文件 | 改动 | 对现有 API 的影响 |
 |---|---|---|
-| `pylda/__init__.py` | 在既有 import 行末加 `pcm` | 无，新增一个惰性子包 |
-| `setup.py` | `packages` 增加 `pylda.pcm` | 无，`install_requires` 不动 |
+| `pylda/__init__.py` | 在既有 import 行末加 `pmc` | 无，新增一个惰性子包 |
+| `setup.py` | `packages` 增加 `pylda.pmc` | 无，`install_requires` 不动 |
 | `README.md` | 目录、功能范围、包结构、装档表、新增一节、模块覆盖、差异清单、已知限制 | 文档增量 |
 | `paper/README.md` | 新增 PCM 分节与三法分工 | 文档增量 |
-| `test/test_pcm.py` | 新增测试 | 不影响旧收集 |
+| `test/test_pmc.py` | 新增测试 | 不影响旧收集 |
 | `pylda.__version__` 与 `setup.py` 的 `version` | 0.2.13 升至 0.2.14 | 版本号按包节奏递增，`utils.gensim_version` 语义不变 |
 
 验收集五条，缺一条不算完成：
@@ -305,8 +305,8 @@ plot_index(scores, docs=None, cmap='YlGnBu', annotate=True) -> tuple
 1. 现有 `test` 全量通过，收集数与通过数只增不减。
 2. `import pylda` 后 `sys.modules` 不含 pandas 与 matplotlib。
 3. 七个既有目录 `git diff` 为空。
-4. `pylda.pcm.__all__` 与文档表格逐项一致。
-5. 把 `pcm/` 目录、`__init__.py` 一行、`setup.py` 两处版本与包名改动全部删掉后，包行为与 0.2.13 一致。
+4. `pylda.pmc.__all__` 与文档表格逐项一致。
+5. 把 `pmc/` 目录、`__init__.py` 一行、`setup.py` 两处版本与包名改动全部删掉后，包行为与 0.2.13 一致。
 
 ## 九、测试
 
@@ -332,9 +332,9 @@ plot_index(scores, docs=None, cmap='YlGnBu', annotate=True) -> tuple
 主 README 的改法：
 
 - 目录加「政策文本编码与指数」一节
-- 功能范围的分析段补一条，写明 `pcm` 做二值编码、指数与曲面
-- 包结构把 `pcm/` 并列进四个分析包
-- 装档表把 `pcm` 归入 `analysis` 档
+- 功能范围的分析段补一条，写明 `pmc` 做二值编码、指数与曲面
+- 包结构把 `pmc/` 并列进四个分析包
+- 装档表把 `pmc` 归入 `analysis` 档
 - 新增一节，依次给最小流程、公开函数表、数值口径、三法分工与信度口径、出图与参数
 - 模块覆盖表与上游差异清单各加一条
 - 已知限制加三条：不替用户建维度、不做文本清洗、LLM 结果必须过证据校验
@@ -363,11 +363,11 @@ plot_index(scores, docs=None, cmap='YlGnBu', annotate=True) -> tuple
 
 ## 十三、实现落地对照
 
-代码已按 P0 与 P1 落地，`pcm/` 九模块与 `test/test_pcm.py` 共 38 项断言全部通过，现有分析包与兼容性测试无回归。以下记实现与设计稿的差异，以及写代码时才暴露的问题，后续改口径以本节为准。
+代码已按 P0 与 P1 落地，`pmc/` 九模块与 `test/test_pmc.py` 共 38 项断言全部通过，现有分析包与兼容性测试无回归。以下记实现与设计稿的差异，以及写代码时才暴露的问题，后续改口径以本节为准。
 
 ### 13.1 函数名对照
 
-设计稿里的名字偏向量，实现时按职责拆开，公开名以 `pcm/__init__.py` 的 `_EXPORTS` 为准。
+设计稿里的名字偏向量，实现时按职责拆开，公开名以 `pmc/__init__.py` 的 `_EXPORTS` 为准。
 
 | 设计稿 | 实现 | 说明 |
 |---|---|---|
@@ -391,7 +391,7 @@ plot_index(scores, docs=None, cmap='YlGnBu', annotate=True) -> tuple
 
 3. 凹度不能取全表面拉普拉斯均值。四邻域拉普拉斯在整张九宫格上求和恒等于 0，差分算子把和抹平，第一版实现输出的凹度对任何输入都是 0，测试当场发现。改为「八邻域均值减中心值」：中心低于四周为正，对应塌陷；高于四周为负，对应凸起。中心位落在按列填充的第五个一级变量。
 
-4. 原文表 5 的 Total 行与自身十维得分不自洽。表 5 十维得分相加得 7.26、6.84、5.06，Total 行写的是 7、7、4；按 Total 行分级，Paper-2 属 good，按公式相加属 acceptable。包里只锁公式，即指数等于一级得分之和，不照抄 Total 行，差异写进 `test_pcm.py` 的注释。这一条对使用者要紧：拿文献里的指数值当基准核对时，先确认对方是照公式算还是照 Total 行抄。
+4. 原文表 5 的 Total 行与自身十维得分不自洽。表 5 十维得分相加得 7.26、6.84、5.06，Total 行写的是 7、7、4；按 Total 行分级，Paper-2 属 good，按公式相加属 acceptable。包里只锁公式，即指数等于一级得分之和，不照抄 Total 行，差异写进 `test_pmc.py` 的注释。这一条对使用者要紧：拿文献里的指数值当基准核对时，先确认对方是照公式算还是照 Total 行抄。
 
 5. 模型不一定按提示包一层 `items`。实测智谱 glm-4-flash 直接返回裸 JSON 数组，第一版解析只认顶层对象，九条读完只剩一条，且表现成「模型漏项」，很难查。解析改为整体、数组切片、对象切片三次尝试，并加回归用例。
 

@@ -60,7 +60,7 @@
 - `assess`把主题分布与情感标签交叉成R、P、F三项指标，做加权排序、权重扰动、融合前提诊断、重要性绩效象限与K值扫描；情感层另有主题构成、卡方差异、极化度、时间演化与六张配套图，连续情感分的区间统一与分布拟合也在这里
 - `construct`用种子词典把主题映射到理论构念，输出文档级与案例级得分、覆盖率与映射质量诊断
 - `qca`提供模糊集三锚点校准、必要性检验、真值表与复杂解、中间解、简约解三种布尔最小化，行为与R语言QCA包对齐
-- `pcm`做政策文本的PMC指数模型：变量表校验、词典法、人工表、LLM编码三法同表，一级得分、指数、分级、3×3曲面、信度与出图；三种编码法可单用也可合并
+- `pmc`做政策文本的PMC指数模型：变量表校验、词典法、人工表、LLM编码三法同表，一级得分、指数、分级、3×3曲面、信度与出图；三种编码法可单用也可合并
 
 ## 包结构
 
@@ -74,7 +74,7 @@
 ├── matutils.py / utils.py / interfaces.py   稀疏矩阵、语料判定、转换基类
 ├── _matutils.pyx + _matutils_np1.c          扩展源码与numpy 1.x的预生成C
 ├── vis/                     七页签查看器，前端源码在vis/js
-├── geo/ assess/ construct/ qca/ pcm/        五个分析包，全部延迟导入
+├── geo/ assess/ construct/ qca/ pmc/        五个分析包，全部延迟导入
 ├── _draw.py                 共用绘图工具，按底色取墨色、逐格标数
 ├── umap/                    精简移植的umap-learn
 ├── skills/pylda/            随包分发的agent skill
@@ -111,7 +111,7 @@ pip install "pylda-topic[distributed]" # Pyro4，分布式训练用
 | `geo` | pandas、scikit-learn、shapely、matplotlib | `geo`全部静态图与空间统计 |
 | `geo3d` | plotly | 只补`plot_cube`与交互填色 |
 | `geoall` | `geo`加`geo3d` | 地理分析全量 |
-| `analysis` | pandas、scipy、matplotlib | `assess`、`construct`、`qca`、`pcm`的值计算与静态图 |
+| `analysis` | pandas、scipy、matplotlib | `assess`、`construct`、`qca`、`pmc`的值计算与静态图 |
 | `sentiment` | `analysis`加wordcloud | 情感词云一张图 |
 | `distributed` | Pyro4 | `LdaWorker`与`Dispatcher` |
 
@@ -772,29 +772,29 @@ core = qca.core_conditions(pars_sol, inter_sol)
 
 PMC指数模型把一篇政策文本压成若干一级变量的二值编码，一级得分为该维二级变量的算术平均，指数为各维之和，九个一级变量按列填进3×3方阵得到曲面。模型本体只有这五条，维度要按研究问题自建：原文献的十维测的是政策建模类论文的质量，不是政策内容，直接搬会把「有没有用某个模型」当成「政策有没有某性质」。
 
-三种编码法共用一张编码长表，`pcm.LONG_COLUMNS` 十四列，`method` 分词典、人工、LLM，`measure` 分「有没有提到」与「支持还是反对」。比较、合并、复核、信度全部只认这张表，换方法不必换下游代码。
+三种编码法共用一张编码长表，`pmc.LONG_COLUMNS` 十四列，`method` 分词典、人工、LLM，`measure` 分「有没有提到」与「支持还是反对」。比较、合并、复核、信度全部只认这张表，换方法不必换下游代码。
 
 ### 最小流程
 
 ```python
 import pandas as pd
-from pylda import pcm
+from pylda import pmc
 
-schema = pcm.variable_table(spec)                 # 九维，每维至少三个二级变量
-lex = pcm.lexicon_encode(texts, schema)            # 词典法，返回 long、hits、coverage、notes
-man = pcm.manual_sheet(schema, list(texts), coders=('a', 'b'))
-llm = pcm.llm_encode(texts, schema, backend)       # backend 由调用者提供，包内不发网络请求
+schema = pmc.variable_table(spec)  # 九维，每维至少三个二级变量
+lex = pmc.lexicon_encode(texts, schema)  # 词典法，返回 long、hits、coverage、notes
+man = pmc.manual_sheet(schema, list(texts), coders=('a', 'b'))
+llm = pmc.llm_encode(texts, schema, backend)  # backend 由调用者提供，包内不发网络请求
 long = pd.concat([lex['long'], llm['long'], man], ignore_index=True)
 
-cons = pcm.consensus(long, schema=schema)          # 三法合并，另给 provenance 与 pending
-scores = pcm.score_table(cons['matrix'], schema)   # 一级得分
-index = pcm.pmc_index(scores)                      # 指数
-level = pcm.grade(index)                           # 按比值分级
-surf = pcm.surface(scores)                         # 3×3 方阵
+cons = pmc.consensus(long, schema=schema)  # 三法合并，另给 provenance 与 pending
+scores = pmc.score_table(cons['matrix'], schema)  # 一级得分
+index = pmc.pmc_index(scores)  # 指数
+level = pmc.grade(index)  # 按比值分级
+surf = pmc.surface(scores)  # 3×3 方阵
 
-alpha = pcm.alpha(coder_wide)                      # 人工内部信度
-report = pcm.compare(long, truth='manual', machine=('lexicon', 'llm'))  # 机器对人工
-queue = pcm.review_queue(long, schema=schema)      # 需要人读原文的格子
+alpha = pmc.alpha(coder_wide)  # 人工内部信度
+report = pmc.compare(long, truth='manual', machine=('lexicon', 'llm'))  # 机器对人工
+queue = pmc.review_queue(long, schema=schema)  # 需要人读原文的格子
 ```
 
 缺方法不影响整条链。只有词典法时长表里没有 manual 与 llm 行，`consensus`、`score_table`、`pmc_index`、`surface` 照常跑完；缺人工时平票格子留缺失并进 `pending`，不会静默补零。
@@ -880,7 +880,7 @@ queue = pcm.review_queue(long, schema=schema)      # 需要人读原文的格子
 | `pylda._matutils`、`corpora._mmreader` | 两个Cython扩展 |
 | `pylda.vis` | pyLDAvis 3.4.1的内核加自实现canvas查看器，前端源码在`vis/js` |
 | `pylda.umap` | umap-learn的精简移植，仅服务文档分布一图 |
-| `pylda.geo` / `assess` / `construct` / `qca` / `pcm` | 地理分析、评价与融合、构念映射、模糊集比较、政策文本PMC指数 |
+| `pylda.geo` / `assess` / `construct` / `qca` / `pmc` | 地理分析、评价与融合、构念映射、模糊集比较、政策文本PMC指数 |
 
 ## 与上游实现的差异
 
@@ -895,7 +895,7 @@ queue = pcm.review_queue(long, schema=schema)      # 需要人读原文的格子
 9. 新增`pylda.vis`，把pyLDAvis 3.4.1的可视化模块整体纳入包内，另加一个不依赖d3的canvas查看器与六张补充视图。`pylda.vis.__version__`仍为`3.4.1`
 10. 新增`pylda.umap`，源码取自umap-learn 0.5.7，10个模块的相对导入已改写，`_compat.py`用`inspect.signature`把`ensure_all_finite`转成`force_all_finite`，因此不依赖已安装的umap-learn版本
 11. `models/coherencemodel.py`摘掉`c_w2v`这一支，它要词向量与`KeyedVectors`，本包只带LDA分支。`COHERENCE_MEASURES`、`SLIDING_WINDOW_BASED`、`SLIDING_WINDOW_SIZES`三张表各少一项，不支持的度量在入口处直接报`ValueError`
-12. 新增`pylda.geo`、`pylda.assess`、`pylda.construct`、`pylda.qca`、`pylda.pcm`五个分析包，全部延迟导入，不影响`import pylda`的耗时
+12. 新增`pylda.geo`、`pylda.assess`、`pylda.construct`、`pylda.qca`、`pylda.pmc`五个分析包，全部延迟导入，不影响`import pylda`的耗时
 
 ## 性能优化与实测
 
@@ -965,9 +965,9 @@ python -m pytest test -q -p no:cacheprovider -k "not multiprocessing"
 - 补充视图的框选与缩放只影响当前页签，切换页签不会复位
 - 情感分布拟合只支持连续分布，离散分布显式拒绝；样本少于20条时结论只作参考
 - 五个分析包的图都是静态matplotlib，交互与三维只在`geo`里提供
-- `pcm`的曲面只接受九个一级变量，八维或十维须先按零方差规则删并再进曲面，不做雷达回退；曲面是描述性呈现，凹陷面积与体积都不作统计量
-- `pcm`的词典法只做字面匹配，不做同义扩展与句法分析；LLM编码的结果未过证据回原文校验就不可用于报告
-- `pcm`不自带模型调用，`llm_encode`需要调用者传入`backend`，包不保管凭据
+- `pmc`的曲面只接受九个一级变量，八维或十维须先按零方差规则删并再进曲面，不做雷达回退；曲面是描述性呈现，凹陷面积与体积都不作统计量
+- `pmc`的词典法只做字面匹配，不做同义扩展与句法分析；LLM编码的结果未过证据回原文校验就不可用于报告
+- `pmc`不自带模型调用，`llm_encode`需要调用者传入`backend`，包不保管凭据
 
 ### 不包含
 

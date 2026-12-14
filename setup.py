@@ -78,7 +78,7 @@ setup(
         'pylda.assess',
         'pylda.construct',
         'pylda.qca',
-        'pylda.pcm',
+        'pylda.pmc',
     ],
     package_dir={'pylda': '.'},
     package_data={

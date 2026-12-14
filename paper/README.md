@@ -1,6 +1,6 @@
 # 方法依据文献
 
-这一目录放 `assess`、`construct`、`qca`、`pcm` 四个包的公式出处，供审稿与复核时逐条对照。文献不参与运行，也不随 wheel 分发，`MANIFEST.in` 未收录本目录。`PCM` 子目录另收 PMC 指数模型的七篇应用文献，见文末分节。
+这一目录放 `assess`、`construct`、`qca`、`geo`、`pmc` 五个包的公式出处，供审稿与复核时逐条对照。文献不参与运行，也不随 wheel 分发，`MANIFEST.in` 未收录本目录。`PCM` 子目录另收 PMC 指数模型的七篇应用文献，见文末分节。
 
 全部题录在 2026-12-13 经 Crossref、Unpaywall、OpenAlex、Semantic Scholar 四源逐条核验。核验中发现三处旧记录有误，已在下方更正，旧编号不再使用。PCM 七篇在 2026-12-14 按各篇首页版权页重新核验，核验结果与 `PCM/00_文献说明与变量体系.md` 的开放获取表述有出入，以文末分表为准。
 
@@ -47,11 +47,11 @@ Ragin 2006 的原作者主页链接已失效，2026-12-13 取 Internet Archive 2
 
 | 文件 | 文献 | 拟对应代码 | 许可 |
 |---|---|---|---|
-| `PCM/02_Qu_Zhao_2026_PLOSOne_AI数字文化产业.pdf` | Qu C, Zhao X. Policy Modeling Consistency index-based study on policy synergy for sustainable artificial intelligence in China's digital cultural industries. PLOS One, 2026, 21(3): e0345004. DOI 10.1371/journal.pone.0345004 | `pcm/_schema.py` 的十维重设与分级改写先例 | CC BY 4.0 |
-| `PCM/03_Energies_2025_智慧能源政策.pdf` | Cai R, Zhang T, Wang X, Zhao S, Yang H, Geng Q. China's Smart Energy Policy Evaluation Based on Policy Modelling Consistency Index. Energies, 2025, 18(20): 5339. DOI 10.3390/en18205339 | `pcm/_lexicon.py` 的词表与主题聚类结合 | CC BY 4.0 |
-| `PCM/04_Education_2024_澳门教育政策.pdf` | Cai R, Wang X, Zhang T. Quantitative Evaluation of Macao's Education Policy: A PMC Index Modeling Approach Incorporating Text Mining. Education Sciences, 2024, 14(12): 1306. DOI 10.3390/educsci14121306 | `pcm/_lexicon.py` 的文本挖掘前置 | CC BY 4.0 |
-| `PCM/05_IJERPH_2022_碳达峰碳中和政策.pdf` | Lu C, Wang B, Chen T, Yang J. A Document Analysis of Peak Carbon Emissions and Carbon Neutrality Policies Based on a PMC Index Model in China. IJERPH, 2022, 19(15): 9312. DOI 10.3390/ijerph19159312 | `pcm/_schema.py` 的中文政策维度重建 | CC BY 4.0 |
-| `PCM/06_IJERPH_2022_生态保护补偿政策_10维44二级.pdf` | Dai S, Zhang W, Lan L. Quantitative Evaluation of China's Ecological Protection Compensation Policy Based on PMC Index Model. IJERPH, 2022, 19(16): 10227. DOI 10.3390/ijerph191610227 | `pcm/_index.py` 的十维44二级、`pcm/_surface.py` 的凹度指数 | CC BY 4.0 |
+| `PCM/02_Qu_Zhao_2026_PLOSOne_AI数字文化产业.pdf` | Qu C, Zhao X. Policy Modeling Consistency index-based study on policy synergy for sustainable artificial intelligence in China's digital cultural industries. PLOS One, 2026, 21(3): e0345004. DOI 10.1371/journal.pone.0345004 | `pmc/_schema.py` 的十维重设与分级改写先例 | CC BY 4.0 |
+| `PCM/03_Energies_2025_智慧能源政策.pdf` | Cai R, Zhang T, Wang X, Zhao S, Yang H, Geng Q. China's Smart Energy Policy Evaluation Based on Policy Modelling Consistency Index. Energies, 2025, 18(20): 5339. DOI 10.3390/en18205339 | `pmc/_lexicon.py` 的词表与主题聚类结合 | CC BY 4.0 |
+| `PCM/04_Education_2024_澳门教育政策.pdf` | Cai R, Wang X, Zhang T. Quantitative Evaluation of Macao's Education Policy: A PMC Index Modeling Approach Incorporating Text Mining. Education Sciences, 2024, 14(12): 1306. DOI 10.3390/educsci14121306 | `pmc/_lexicon.py` 的文本挖掘前置 | CC BY 4.0 |
+| `PCM/05_IJERPH_2022_碳达峰碳中和政策.pdf` | Lu C, Wang B, Chen T, Yang J. A Document Analysis of Peak Carbon Emissions and Carbon Neutrality Policies Based on a PMC Index Model in China. IJERPH, 2022, 19(15): 9312. DOI 10.3390/ijerph19159312 | `pmc/_schema.py` 的中文政策维度重建 | CC BY 4.0 |
+| `PCM/06_IJERPH_2022_生态保护补偿政策_10维44二级.pdf` | Dai S, Zhang W, Lan L. Quantitative Evaluation of China's Ecological Protection Compensation Policy Based on PMC Index Model. IJERPH, 2022, 19(16): 10227. DOI 10.3390/ijerph191610227 | `pmc/_index.py` 的十维44二级、`pmc/_surface.py` 的凹度指数 | CC BY 4.0 |
 
 五篇合计约 13.6 MB。仓库体积吃紧时至少保留 02 与 06：前者给出十维重设与分级改写的直接依据，后者给出十维44二级的颗粒度与凹度指数。
 
@@ -66,7 +66,7 @@ Ragin 2006 的原作者主页链接已失效，2026-12-13 取 Internet Archive 2
 
 ### 待补
 
-Krippendorff K. Computing Krippendorff's Alpha-Reliability. Departmental Papers (ASC) 43, University of Pennsylvania, 2011 在作者主页开放，是 `pcm/_reliability.py` 的 α 公式出处。当前未入库，建议下载后以 `PCM/08_Krippendorff_2011_Alpha.pdf` 补入。
+Krippendorff K. Computing Krippendorff's Alpha-Reliability. Departmental Papers (ASC) 43, University of Pennsylvania, 2011 在作者主页开放，是 `pmc/_reliability.py` 的 α 公式出处。当前未入库，建议下载后以 `PCM/08_Krippendorff_2011_Alpha.pdf` 补入。
 
 LLM 编码不是公式，不占公式表。方法依据两条外部文献，供审稿回应「为什么允许机器编码」与「为什么必须人工抽检」：Gilardi F, Alizadeh M, Kubli M. ChatGPT outperforms crowd workers for text-annotation tasks. PNAS, 2023, 120(30): e2305016120；反证见 Kristensen-McLachlan R D, Canavan M, Kardos M, Jacobsen M, Aarøe L. Are chatbots reliable text annotators? Sometimes. PNAS Nexus, 2025, 4(4): pgaf069。两条都不入库。
 
@@ -96,6 +96,6 @@ LLM 编码不是公式，不占公式表。方法依据两条外部文献，供�
 
 `qca` 的公式与 R 包 QCA 3.26 逐项对齐。中间解在 `directional` 缺省时不报错，输出内容等同复杂解，这与 R 包一致，本实现额外给出 `RuntimeWarning` 与 `diagnostics.note`，避免静默误用。
 
-`pcm` 的可引用部分只有框架层，见 01 第 4.1 节：K 个一级变量、二级变量取 0 或 1、一级得分为二级变量算术平均、PMC 指数为一级得分之和、九个一级变量按列填入 3×3 方阵。维度层按 02 与 06 重建，不得表述为沿用原模型变量。分级阈值有两版：01 为 10至9完美、8.99至7良好、6.99至5可接受、4.99至0低度；国内通行的 8、6、4 为放宽后的改写。标准分等于指数除以 K 再乘 10，属国内通行改造，01 未给出。01 的 X10 没有二级变量，得分退化为二值，属特例；每维不少于 3个二级变量的规则只针对重建后的维度。零方差维度剔除后 K 变小，阈值、曲面槽位与分母必须同步调整，02 有先例。06 的凹度指数可量化曲面凹陷，采用时须同时引其算法，`pcm` 暂不实现。
+`pmc` 的可引用部分只有框架层，见 01 第 4.1 节：K 个一级变量、二级变量取 0 或 1、一级得分为二级变量算术平均、PMC 指数为一级得分之和、九个一级变量按列填入 3×3 方阵。维度层按 02 与 06 重建，不得表述为沿用原模型变量。分级阈值有两版：01 为 10至9完美、8.99至7良好、6.99至5可接受、4.99至0低度；国内通行的 8、6、4 为放宽后的改写。标准分等于指数除以 K 再乘 10，属国内通行改造，01 未给出。01 的 X10 没有二级变量，得分退化为二值，属特例；每维不少于 3个二级变量的规则只针对重建后的维度。零方差维度剔除后 K 变小，阈值、曲面槽位与分母必须同步调整，02 有先例。06 的凹度指数可量化曲面凹陷，`pmc.concavity` 按八邻域均值减中心实现，正为塌陷、负为凸起，采用时须同时引其算法。
 
-`pcm` 的三张表是二值编码的生产工具，不是效度证明。词典法、人工编码与 LLM 编码共用同一份 codebook，三者一致只说明手册可操作化，不说明维度选对。α 只用于人工内部，机器与人工之间用逐变量精确率、召回率与 F1，理由与阈值见上文三法分工一节。
+`pmc` 的三张表是二值编码的生产工具，不是效度证明。词典法、人工编码与 LLM 编码共用同一份 codebook，三者一致只说明手册可操作化，不说明维度选对。α 只用于人工内部，机器与人工之间用逐变量精确率、召回率与 F1，理由与阈值见上文三法分工一节。
