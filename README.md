@@ -10,7 +10,7 @@
 
 除包名外，模块路径、类名、方法签名、参数默认值、属性与数值行为均与gensim一致，既有代码仅需将`gensim`替换为`pylda`，其余部分无需改动。可视化独立为`pylda.vis`，`import pylda.vis`不再加载pyLDAvis。
 
-包版本由`pylda.__version__`给出，与上游4.4.0解耦，按本包节奏递增，当前为0.2.15。`utils.gensim_version`为同值别名，名称沿用上游，不作改动。
+包版本由`pylda.__version__`给出，与上游4.4.0解耦，按本包节奏递增，当前为0.2.16。`utils.gensim_version`为同值别名，名称沿用上游，不作改动。
 
 ![主题气泡图](https://raw.githubusercontent.com/tao-lk/pylda/main/images/bubble.png)
 

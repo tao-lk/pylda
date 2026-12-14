@@ -43,7 +43,7 @@ def _axis_name(value, key, lang=None):
 
 
 def plot_kscan(table, ax=None, pick=None, lang=None, style=None,
-               fontsize=None, figsize=None):
+               fontsize=None, figsize=None, dpi=None):
     """一致性曲线与困惑度曲线并排，两个量纲各占一条纵轴。
 
     Parameters
@@ -58,6 +58,8 @@ def plot_kscan(table, ax=None, pick=None, lang=None, style=None,
     fontsize : float, optional
         基准字号。
     figsize : tuple, optional
+    dpi : float, optional
+        输出分辨率，缺省取全局主题值。
     """
     plt = _plt()
     from matplotlib.ticker import MaxNLocator
@@ -67,7 +69,8 @@ def plot_kscan(table, ax=None, pick=None, lang=None, style=None,
     c1, c2 = conf['categorical'][3], conf['categorical'][2]
 
     if ax is None:
-        _, ax = plt.subplots(figsize=figsize or (6.8, 3.8))
+        _, ax = plt.subplots(figsize=figsize or (6.8, 3.8),
+                             dpi=dpi or _style.cfg()['dpi'])
     k = table['K'].to_numpy()
     ax.plot(k, table['coherence'].to_numpy(), 'o-', color=c1, linewidth=conf['line_w'],
             markersize=4.5, label=_style.t('assess.coherence', lang))
@@ -210,7 +213,7 @@ def _leader():
 
 
 def plot_quadrant(table, ax=None, label=True, colors=None, lang=None, style=None,
-                  fontsize=None, figsize=None, grid=False):
+                  fontsize=None, figsize=None, grid=False, dpi=None):
     """重要性绩效四象限，分割点取表上的 attrs。
 
     Parameters
@@ -228,12 +231,15 @@ def plot_quadrant(table, ax=None, label=True, colors=None, lang=None, style=None
     figsize : tuple, optional
     grid : bool
         是否画网格，缺省关掉，四象限图有两条分割线，再加网格线会碎。
+    dpi : float, optional
+        输出分辨率，缺省取全局主题值。
     """
     plt = _plt()
     conf = _style.colors(style)
     sz = _size(fontsize)
     if ax is None:
-        _, ax = plt.subplots(figsize=figsize or (5.4, 4.8))
+        _, ax = plt.subplots(figsize=figsize or (5.4, 4.8),
+                             dpi=dpi or _style.cfg()['dpi'])
 
     x_cut = table.attrs.get('x_cut')
     y_cut = table.attrs.get('y_cut')
@@ -286,7 +292,7 @@ def plot_quadrant(table, ax=None, label=True, colors=None, lang=None, style=None
 
 
 def plot_priority(table, ax=None, topn=None, color=None, lang=None, style=None,
-                  fontsize=None, figsize=None, fmt='%.3f'):
+                  fontsize=None, figsize=None, fmt='%.3f', dpi=None):
     """按综合得分排序的水平条形，最高分在上。
 
     Parameters
@@ -300,6 +306,8 @@ def plot_priority(table, ax=None, topn=None, color=None, lang=None, style=None,
         条色，缺省取当前配色首色。
     fmt : str
         条末数值格式。
+    dpi : float, optional
+        输出分辨率，缺省取全局主题值。
     """
     plt = _plt()
     conf = _style.colors(style)
@@ -309,7 +317,8 @@ def plot_priority(table, ax=None, topn=None, color=None, lang=None, style=None,
     data = data.iloc[::-1]
     if ax is None:
         _, ax = plt.subplots(figsize=figsize or
-                             (6.4, max(3.0, 0.42 * len(data) + 1.0)))
+                             (6.4, max(3.0, 0.42 * len(data) + 1.0)),
+                             dpi=dpi or _style.cfg()['dpi'])
     ax.barh(data['name'].astype(str), data['score'], color=color, height=0.62,
             edgecolor='none', zorder=3)
     span = max(float(data['score'].max()), 1e-9) if len(data) else 1.0

@@ -1,16 +1,16 @@
 ---
 name: pylda
-version: 0.2.15
+version: 0.2.16
 display_name: 主题建模与分析
 display_name_en: Topic Modeling and Analysis
-description: LDA主题建模与主题分析全流程。做LDA建模、主题词表、文档主题分布、主题相似度、层次聚类、文档分布、主题演变、词云、共现网络、主题评价与排序、指标融合诊断、主题情感结构与演化、构念映射、模糊集组态分析、文本地理空间统计时用pylda。已装gensim的项目改import即可复用。凡是用户提到pylda、pylda-topic、主题模型出图、LDAvis、主题图谱、QCA组态、fsQCA、主题情感、构念效度、空间自相关与热点分析，都先读本文件
-description_zh: LDA主题建模与主题分析全流程。覆盖语料清洗、建模、主题词表、文档主题分布、气泡图与六个补充视图、词云、共现网络、主题评价与排序、指标融合诊断、情感结构、构念映射、模糊集组态分析与地理空间统计。用户提到pylda、pylda-topic、主题图谱、QCA组态、主题情感、构念效度或空间自相关时先读本文件
-description_en: End-to-end LDA topic modeling and topic analysis. Covers corpus preparation, model fitting, topic-term tables, document-topic distributions, the bubble view and six extra views, word clouds, co-occurrence networks, topic prioritization, fusion diagnostics, sentiment structure, construct mapping, fuzzy-set QCA and geospatial statistics. Read this file first when the user mentions pylda, pylda-topic, topic maps, QCA configurations, topic sentiment, construct validity or spatial autocorrelation
+description: LDA主题建模与主题分析全流程。做LDA建模、主题词表、文档主题分布、主题相似度、层次聚类、文档分布、主题演变、词云、共现网络、主题评价与排序、指标融合诊断、主题情感结构与演化、构念映射、模糊集组态分析、政策文本PMC指数与曲面、文本地理空间统计，或统一调整出图语言、字体、字号、配色与尺寸时用pylda。已装gensim的项目改import即可复用。凡是用户提到pylda、pylda-topic、主题模型出图、LDAvis、主题图谱、QCA组态、fsQCA、主题情感、构念效度、PMC指数、政策文本编码、空间自相关与热点分析，都先读本文件
+description_zh: LDA主题建模与主题分析全流程。覆盖语料清洗、建模、主题词表、文档主题分布、气泡图与六个补充视图、词云、共现网络、主题评价与排序、指标融合诊断、情感结构、构念映射、模糊集组态、政策文本PMC指数与3×3曲面、地理空间统计，以及语言字体字号配色尺寸的统一主题层。用户提到pylda、pylda-topic、主题图谱、QCA组态、主题情感、构念效度、PMC指数或空间自相关时先读本文件
+description_en: End-to-end LDA topic modeling and topic analysis. Covers corpus preparation, model fitting, topic-term tables, document-topic distributions, the bubble view and six extra views, word clouds, co-occurrence networks, topic prioritization, fusion diagnostics, sentiment structure, construct mapping, fuzzy-set QCA, policy PMC index with 3x3 surfaces, geospatial statistics, and a theme layer for language, font, size, palette and canvas. Read this file first when the user mentions pylda, pylda-topic, topic maps, QCA configurations, topic sentiment, construct validity, PMC index or spatial autocorrelation
 ---
 
 # pylda 使用手册
 
-`pylda`是从gensim 4.4.0切出的LDA包，导入名`pylda`，PyPI项目名`pylda-topic`。对外API与`gensim.models.ldamodel`一致，另带五个自研分析包`assess`、`construct`、`qca`、`geo`、`pmc`，以及一套自包含的交互式可视化`vis`。
+`pylda`是从gensim 4.4.0切出的LDA包，导入名`pylda`，PyPI项目名`pylda-topic`。对外API与`gensim.models.ldamodel`一致，另带五个自研分析包`assess`、`construct`、`qca`、`geo`、`pmc`，一套统一的绘图主题层`_style`，以及一套自包含的交互式可视化`vis`。
 
 三个名字必须分清：
 
@@ -20,26 +20,38 @@ description_en: End-to-end LDA topic modeling and topic analysis. Covers corpus 
 | `pylda` | 代码里的 import 名、源码目录名 |
 | `ldavis` | 可视化前端的历史名，不是 Python 包 |
 
+本文件是入口，管选路、口径与最小可跑代码。细节分在四份参考里，按需再读：
+
+| 文件 | 内容 |
+|---|---|
+| `references/pmc.md` | 政策文本 PMC 的变量表、三法编码、合并、指数、曲面与信度的完整口径 |
+| `references/plots.md` | 全部出图函数的对照表、统一参数、读图口径 |
+| `references/errors.md` | 报错与症状速查全表 |
+| `references/pitfalls.md` | 已知坑的完整清单 |
+
 ## 一、先判断该走哪条路
 
 拿到需求先看输入是什么、要的产物是什么，再选路径。不要一上来就训练模型。
 
 | 手上有什么 | 要什么 | 走哪条 |
 |---|---|---|
-| 原始文本 | 主题词、文档主题分布 | 第二节到第四节 |
-| 已训好的 pylda 模型 | 交互页面、导出图 | 第五节 |
-| BERTopic、Top2Vec、大模型聚类结果 | 评价、情感、地理、QCA | 第六节，先整理成矩阵 |
-| 文档主题矩阵 + 情感标签 | 排序、融合诊断、情感结构 | 第七节 |
-| 主题词 + 理论量表 | 构念得分、案例画像 | 第八节 |
-| 条件变量 + 结果变量 | 必要性、真值表、三种解 | 第九节 |
-| 经纬度 + 主题或情感 | 空间自相关、热点、核密度 | 第十节 |
-| 只想知道某个函数怎么传参 | 参数与返回结构 | 按函数名搜本文，末尾有速查与报错表 |
+| 原始文本 | 主题词、文档主题分布 | 第四节到第六节 |
+| 已训好的 pylda 模型 | 交互页面、导出图 | 第六节 |
+| BERTopic、Top2Vec、大模型聚类结果 | 评价、情感、地理、QCA | 第七节，先整理成矩阵 |
+| 文档主题矩阵 + 情感标签 | 排序、融合诊断、情感结构 | 第八节 |
+| 主题词 + 理论量表 | 构念得分、案例画像 | 第九节 |
+| 条件变量 + 结果变量 | 必要性、真值表、三种解 | 第十节 |
+| 政策文本全文 + 自建维度表 | 二值编码、指数、九维曲面 | 第十一节 |
+| 经纬度 + 主题或情感 | 空间自相关、热点、核密度 | 第十二节 |
+| 要改中英文、字体、字号、配色、画布尺寸 | 统一主题设置 | 第三节 |
+| 只想知道某个函数怎么传参 | 参数与返回结构 | 按函数名搜本文，或读 `references/plots.md` |
 
-三条硬边界，越界就换工具：
+四条硬边界，越界就换工具：
 
 - 本包不做情感推断。情感分与极性标签必须由外部给出，本包只做归并与统计
 - 本包不做地理编码。经纬度必须由外部给出，`geo` 只负责落单元与统计
 - 本包不做深度学习主题模型。BERTopic 那类结果只能接进来做后续分析
+- `pmc` 不做维度自动发现、不做加权、不内置网络调用。维度是理论选择，等权是原模型口径，LLM 只接受调用者给的可调用对象
 
 ## 二、安装与版本核对
 
@@ -93,7 +105,65 @@ $env:PYTHONPATH='E:\pytorch深度学习\b自然语言处理'
 PYTHONPATH=/path/to/parent python -c "import pylda;print(pylda.__file__)"
 ```
 
-## 三、语料准备
+## 三、主题层：语言、字体、字号、配色、尺寸
+
+所有出图函数共用一层主题设置，中英文案、字体、字号倍率、配色、画布分辨率、网格与透明底都在这里定，不必逐图改 `rcParams`。
+
+```python
+import pylda
+
+pylda.set_theme(lang='en', style='paper', scale=1.1, dpi=300)
+with pylda.theme(lang='zh', fontsize=None):     # 临时覆盖，退出即还原
+    fig, ax = pmc.plot_surface(scores, doc='S1')
+pylda.reset_theme()                             # 回到模块默认
+```
+
+八个可设键：
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `lang` | `'zh'` | 出图文案语言，只认 `zh` 与 `en`，`中文`/`english` 这类写法会被归一 |
+| `font` | None | 字体名，找不到时退回候选表与 matplotlib 默认字体 |
+| `font_path` | None | 直接给 ttf 文件路径，绕过字体名查找，容器里只有字体文件时用 |
+| `scale` | 1.0 | 整体字号倍率，调一档全图跟着变 |
+| `style` | `'default'` | 配色与线宽，见下表 |
+| `dpi` | 150 | 画布分辨率，存图时按它出像素 |
+| `grid` | False | 是否铺浅网格，个别图有自己的 `grid` 参数，函数参数优先 |
+| `transparent` | False | 存图时是否透明底 |
+
+四套配色：
+
+| 名称 | 用途 |
+|---|---|
+| `default` | 屏幕阅读与网页，主色序列为深绿、暗金、砖红、靛蓝 |
+| `paper` | 黑白印刷与投稿，弱对比、细线宽 |
+| `muted` | 低饱和，适合多图并排不抢视觉 |
+| `dark` | 深色底，演示文稿用 |
+
+优先级是函数参数 > `theme` 上下文 > `set_theme` 全局 > 模块默认。函数的主题参数默认都写 `None`，`None` 视为未指定，不会把全局设置覆盖成空值。
+
+单个函数怎么接管全局：
+
+```python
+pmc.plot_pmc(index, lang='en', style='paper', fontsize=8, dpi=300,
+             figsize=(6.2, 3.4), title='PMC index by policy')
+```
+
+常用底层工具，自写图时直接用，保证与包内图同一套观感：
+
+| 函数 | 用途 |
+|---|---|
+| `pylda._style.font(size, weight, family, path, lang)` | 造 `FontProperties`，中文字体优先，字号乘 `scale` |
+| `pylda._style.t(key, lang, *args)` | 取文案，缺键先试中文再退回键名，不因缺一条文案让整图失败 |
+| `pylda._style.colors(style)` | 取某套配色的字典，13 个键含 `categorical`、`seq`、`div`、`ink`、`muted`、`faint`、`grid`、`panel`、`spine`、`line_w`、`grid_lw`、`radar`、`surface` |
+| `pylda._style.decorate(ax, style, grid, spines)` | 统一收边，去上右框、刻度改零长、可选浅网格 |
+| `pylda._style.colorbar(fig, mappable, ax, label, size, fraction, pad)` | 细长色条，标签可选中英 |
+| `pylda._style.cfg(**kw)` | 合并本次调用的有效配置，调试时打印看当前生效值 |
+| `pylda._style.has(key)` | 某文案键是否中英文都有 |
+
+主题层不长期改 `rcParams`。图是函数返回后由调用方 `savefig` 的，`rcParams` 那时已经失效，所以字体一律逐文本挂 `FontProperties`，负号单独用 `ensure_minus` 临时处理。
+
+## 四、语料准备
 
 ```python
 import re
@@ -120,7 +190,7 @@ corpus = [dct.doc2bow(t) for t in texts]
 - 英文保留小写化与词形还原；中文不要去掉单字，除非已确认单字全是噪声
 - 语料里混入空文档会让 `doc_lengths` 出现 0，气泡图的占比与共现统计都会被拉偏
 
-## 四、建模
+## 五、建模
 
 ```python
 from pylda.models import LdaModel
@@ -176,9 +246,9 @@ if __name__ == '__main__':                 # Windows 必需
 
 Windows 用 spawn 起 worker，会重新 import 主模块。入口不放在 `if __name__ == '__main__':` 下面，每个 worker 会重跑整套流程并再拉新 worker，进程数指数增长，几秒内打满所有核。worker 在父进程退出后也不一定回收，跑完先看进程表。
 
-## 五、可视化：从模型到页面
+## 六、可视化：从模型到页面
 
-### 5.1 一步出图
+### 6.1 一步出图
 
 ```python
 import pylda.vis
@@ -204,7 +274,7 @@ html = pylda.vis.prepared_data_to_html(
 
 高频错误：`views=True` 或 `views={}` 不会生成页签。`prepared_data_to_html` 只判断 `if views:`，真值会被原样塞进 `payload['extraViews']`，前端读到布尔值直接不渲染。必须传 `prepare_views` 返回的字典。
 
-### 5.2 `prepare_views` 参数
+### 6.2 `prepare_views` 参数
 
 | 参数 | 默认 | 说明 |
 |---|---|---|
@@ -233,7 +303,7 @@ views = pylda.vis.prepare_views(ttd, dtd, vocab, tf, corpus=texts, coherence=coh
 
 `c_v`、`c_uci`、`c_npmi` 必须给 `texts`，`u_mass` 只吃 `corpus`。四种口径的数值不可比。
 
-### 5.3 主题演变两套口径
+### 6.3 主题演变两套口径
 
 单模型分片，主题身份固定，看强弱变化，画色带河流：
 
@@ -259,7 +329,7 @@ print(flow['born'], flow['died'])
 - 分阶段训练本身有漂移，K、阈值、种子都会改变生灭结论。换三个种子复核，只报三次都稳定的生灭
 - 单模型分片的各段占比之和恒为 1，分阶段对齐的各阶段独立归一，两者不能直接比数值
 
-### 5.4 页面交互与导出
+### 6.4 页面交互与导出
 
 页面是单文件，JS 已内联，不联网也能开。六个补充视图加气泡图共七个页签，每个页签都能导 PNG 与 CSV。
 
@@ -283,7 +353,7 @@ print(flow['born'], flow['died'])
 
 改了 `vis/js/` 下的 JS 或 CSS，必须重新生成 HTML 才生效。页面内联的是生成时的快照，直接刷新旧页面还是旧代码。验证改动要重跑生成脚本，不要只刷浏览器。
 
-### 5.5 相似度、聚类、共现的口径
+### 6.5 相似度、聚类、共现的口径
 
 - `similarity.dist` 是 JS 距离，越小越近，聚类与气泡降维用它
 - `similarity.sim` 是 1 减 JS 散度，越大越像，对角恒为 1，热力图读它
@@ -295,7 +365,7 @@ print(flow['born'], flow['died'])
 - 边权先算文档级 NPMI，全局档再叠 PPMI-SVD 余弦，按共现 0.55、语义 0.45 融合。余弦门限取固定下限与够共现词对余弦 30 分位的较大者
 - 几十篇的小语料全局网天然稀疏，二十来词十几条边是正常结果，不要用参数硬撑密度
 
-## 六、接外部主题模型
+## 七、接外部主题模型
 
 `assess`、`construct`、`qca`、`geo`、`pmc` 都只吃矩阵与表，不吃模型对象。外部结果整理成矩阵即可接入。
 
@@ -326,10 +396,11 @@ ut = geo.unit_table(theta, unit_ids, sentiment=polarity, topic_names=names)
 - 主题名是 c-TF-IDF 代表词，不代表极性。名字叫“毛巾蓬松”的主题照样可能两成负面，极性一律看标签
 - 主题不能当 QCA 案例。案例要换成人、地区或时段，否则条件变成“这个主题的负面率”，得到的是排序不是组态
 - 条件与结果不能同源。结果取负面占比而条件里又有负面强度时，两者线性相关，解必然一致，等于自证
+- 主题模型的文档主题矩阵可以直接当 PMC 的编码线索，但 `pmc` 的二级变量仍是二值，不要拿连续分布在中间截一刀当编码值
 
-## 七、评价、排序与融合
+## 八、评价、排序与融合
 
-### 7.1 选 K
+### 8.1 选 K
 
 ```python
 from pylda import assess
@@ -345,7 +416,7 @@ assess.plot_kscan(scan, pick=k)
 - `pick_k` 只是机械规则。一致性峰值常落在语义重复的大 K，elbow 常落在小 K，两者不同很正常。最终 K 要结合主题词可读性定
 - 报告 K 时要同时给一致性、困惑度与主题词样例，只给一个数没法复核
 
-### 7.2 三指标排序
+### 8.2 三指标排序
 
 ```python
 polarity = assess.polarity_from_score(score, neutral_band=0.1)
@@ -370,7 +441,7 @@ assess.plot_priority(scored, topn=10)
 - `scheme` 可取 `grid`、`dirichlet`、`interval`、`loo`、`all`。`loo` 逐个删指标并把权重按份额分给其余，删后顺序约束失效，此时只查非负不查大小
 - `classify` 的分位阈值只是相对位置，不是管理标准，输出要连同切分点一起写
 
-### 7.3 融合前提诊断
+### 8.3 融合前提诊断
 
 把 R、P、F 加权成一个综合分之前，先查四个前提。
 
@@ -388,7 +459,7 @@ assess.plot_perturb(stable)
 - `fusion_baseline` 把 weighted、equal、topsis、geomean、entropy、critic、single 各算一遍，两两比 Kendall。要单独取权重用 `entropy_weights`、`critic_weights`
 - 报告分两句写：前提哪几条不满足，在满足的那部分上排序稳不稳。扰动稳但指标强相关、区分度低时，稳定只说明那个复合方向没变
 
-### 7.4 象限与优先级
+### 8.4 象限与优先级
 
 ```python
 grid = assess.ipa(importance, performance, labels=names)
@@ -399,9 +470,9 @@ assess.plot_quadrant(scored, label=True)
 - 重要性常取 F 或综合分，绩效常取 P 的补。两者量纲不同，象限切分用均值或中位数，不要混用绝对阈值
 - 不提供 KANO。标准 KANO 要正反向两道题交叉判定，单条评论的星级只能给满意度分布
 
-## 八、情感结构
+## 九、情感结构
 
-### 8.1 先把外部分数映射到统一尺度
+### 9.1 先把外部分数映射到统一尺度
 
 本包连续情感分统一到 0 到 1、中性 0.5，标签统一成 1、0、-1。
 
@@ -419,7 +490,7 @@ scale = assess.detect_sentiment_scale(score)
 - `fit_sentiment_dist` 的 `bounds` 跟定义域走，-1 到 1 的数据传 `bounds=(-1.0, 1.0)`
 - `plot_sentiment_hist` 只收 0 到 1，越界时报错并提示先映射
 
-### 8.2 主题情感画像
+### 9.2 主题情感画像
 
 ```python
 prof = assess.sentiment_profile(dtd, polarity, topic_names=names, weight='soft')
@@ -448,7 +519,7 @@ assess.plot_polarization(prof)
 - `plot_topic_pie` 的 `topics` 按主题名或行位置挑主题，`ncols` 定列数，`min_docs` 大于一时真正滤掉样本不足的主题，不只是标注
 - `plot_sentiment_cloud` 依赖 wordcloud，属 `sentiment` 档 extras。缺库时抛 `ImportError` 并给安装命令，不返回空图
 
-### 8.3 分布拟合
+### 9.3 分布拟合
 
 ```python
 table = assess.fit_sentiment_dist(score, criterion='aic', pool='default')
@@ -463,7 +534,7 @@ print(table[['dist', 'k', 'aic', 'bic', 'ks', 'p']])
 - 双峰数据用单峰分布硬拟合时 KS 必然显著，p 接近 0 是模型选错不是代码出错。按极性拆开分别拟合通常就能对上
 - 样本少于 20 条时 `attrs['note']` 会标出拟合优度只作参考
 
-## 九、构念映射
+## 十、构念映射
 
 把主题按理论量表归到构念，再聚合到案例。
 
@@ -500,7 +571,7 @@ construct.plot_radar(scores, dims=mapped['dims'], labels=cases)
 - `plot_radar` 传 `case_scores` 的 mean 列，值域是原始强度不是份额，跨案例比较前先确认口径。构念名可用 `label_width` 折行、`rpad` 放大半径上限
 - 构念效度不能只靠映射份额。要做区分效度就另外算构念间的相关，本包不提供验证性因子分析
 
-## 十、模糊集组态
+## 十一、模糊集组态
 
 ```python
 from pylda import qca
@@ -542,7 +613,90 @@ core = qca.core_conditions(pars, inter)
 - `plot_xy` 把一致性、覆盖度、一致区例数与条件高且结果高的例数写在小图标题里，x 接近 0 那一列的点不会被遮。多面板传 `quadrants=False` 关掉四角注记
 - `plot_solution` 按解隶属度 0.5 分实心与空心，右下角列解项清单，`terms_max` 控制列几项。两张图按扁比例出图，方形画布会留出大片空三角
 
-## 十一、地理分析
+## 十二、政策文本 PMC
+
+PMC 指数模型把政策文本拆成两级变量：一级变量是评价维度，二级变量取 0 或 1，一级得分是该维下二级变量的算术平均，指数是各一级得分之和。九个一级变量按列填入 3×3 方阵，就是常见的二维与三维曲面图。
+
+`pmc` 只固化五条规则，其余留给研究设计：维度自建、二级变量可多可少、等权、按列填充、缺失照实记录。原文献的十维测的是政策建模类论文的质量，直接搬来会把“有没有用某个模型”当成“政策有没有某性质”，不要照抄。
+
+### 12.1 三种编码法的分工
+
+三种方法共用一个长表结构，以文档乘二级变量为格，`method` 列区分来源，`measure` 列区分“有没有提到”与“支持还是反对”。合并、比较、复核、信度全部只认这张长表，换方法不必换下游代码。
+
+| 方法 | 能做什么 | 失效在哪 | 定位 |
+|---|---|---|---|
+| 词典法 | 可复现、可审计、成本近零、能给出命中位置 | 反讽、条件句、省略，同一表述在不同语境下含义相反 | 打底、全量初筛、敏感性分析 |
+| 人工编码 | 唯一能判语境，能给出效度证据 | 成本高、编码者漂移、无法全量 | 建金标准、校准词表、复核机器分歧 |
+| LLM 编码 | 读得懂语境且能全量跑 | 不可复现与幻觉，尤其会编出像原文的句子 | 扩样本、预标注，前提是证据回原文校验 |
+
+互补机制有四条：
+
+1. 词典给 LLM 做边界。词表全样本零命中的变量，往往说明判据写得太抽象，先改判据再看模型输出
+2. LLM 给词典做扩词。模型命中的表述而词表没有，是人扩充词表的候选，不必全量人读
+3. 人工只裁分歧。词典与 LLM 相反的格、LLM 多轮不稳的格、证据回原文找不到的格，这三类进复核队列，其余由机器定案并留痕
+4. 分层报信度。人工内部用 Krippendorff alpha，机器对人工用精确率、召回率与 F1，两套数字分开写
+
+### 12.2 三层解耦：缺哪一种方法都能往下走
+
+编码层缺哪一种方法，只影响那张表缺一种来源。合并、指数与曲面只认矩阵，所以：
+
+| 手上有什么 | 能不能出指数与曲面 | 怎么做 |
+|---|---|---|
+| 三法都有 | 能 | `consensus` 三法合并，`review_queue` 抽分歧复核 |
+| 只有词典 | 能 | `to_matrix(long, method='lexicon')` 直接进 `score_table` |
+| 只有人工 | 能 | `to_matrix(long, method='manual', coder='c1')` 或先 `manual_check` |
+| 只有 LLM | 能 | `to_matrix(long, method='llm')`，建议同时报 `llm_stability` |
+| 词典加人工 | 能 | `compare` 报机器对人工，矩阵取 `method='consensus'` 或人工 |
+| 词典加 LLM | 能 | `review_queue` 挑分歧，矩阵取 `method='consensus'` 且 `tie_break='nan'` 留缺失 |
+| 人工加 LLM | 能 | `compare` 报一致性，人工为参照 |
+
+缺方法不是错误，是这批数据没做那一步。`to_matrix` 的 `fill` 缺省保留缺失，不静默补零，补零会把“没判”写成“没提及”，指数随之下移且无法追溯。缺失会一路带到 `score_table` 的 `complete` 列与 `imputed` 计数。
+
+只有一级变量表也能先跑通全流程：变量表校验只看结构与边界，不看有没有词表，先用空词表占位、靠人工或 LLM 出值即可。
+
+### 12.3 最小可跑链路
+
+```python
+import pandas as pd
+from pylda import pmc
+
+schema = pmc.variable_table(SPEC, min_sub=3, strict=True)   # SPEC 是 {维度: {二级变量: {字段: 值}}}
+lex = pmc.lexicon_encode(texts, schema, doc_ids=doc_ids)     # 词典法，返回 long、hits、coverage
+sheet = pmc.manual_sheet(schema, doc_ids, coders=('c1', 'c2'))
+sheet = pmc.manual_check(sheet, schema)                      # 填完再查，值为1必须有证据句
+llm = pmc.llm_encode(texts, schema, backend, runs=2, verify=True)
+
+pooled = pd.concat([lex['long'], sheet, llm['long']], ignore_index=True)
+matrix = pmc.consensus(pooled, rule='majority', tie_break='manual', schema=schema)['matrix']
+scores = pmc.score_table(matrix, schema, missing='zero')
+index = pmc.pmc_index(scores)
+graded = pmc.grade(index, scale='0-1')
+grid = pmc.surface(scores, order=schema.attrs['var_order_dims'] if 'var_order_dims' in schema.attrs else None)
+```
+
+出图六张，各管一件事：
+
+```python
+pmc.plot_scores(scores)                       # 文档乘维度热力图，一次看全样本
+pmc.plot_pmc(graded)                          # 指数条形，条按分级着色
+pmc.plot_surface(scores, doc='S1')            # 单份文档的 3×3 二维曲面
+pmc.plot_surface3d(scores, doc='S1')          # 同一份文档的三维曲面，看起伏
+pmc.plot_radar(scores, doc='S1', values=True) # 九维雷达，看形状
+pmc.plot_compare(cmp['table'])                # 机器对参照的精确率召回率F1
+```
+
+口径要点：
+
+- `surface` 与 `plot_surface3d` 必须恰好九维。维度不是九个时先用 `compare_dimensions` 看形状，不要硬塞
+- 九维顺序按列填充，`order` 跨批次必须显式给，缺省用得分表里的出现次序只适合同一批数据
+- `grade` 一律先换成比值再比阈值，因为九维得 4.5 与十二维得 6 都是“一半维度提到”，按绝对分分级会把维度多的政策系统性抬高
+- `surface_gap`、`polarity`、`concavity` 分别回答判别力度、方向、中心是否塌陷，`surface_summary` 把三项与指数并成一张表
+- `compare` 是单向的，truth 是参照，machine 是待评。单看一致率会被正例稀少掩盖，必须同时给精确率与召回率
+- `llm_encode` 的 backend 是普通可调用对象，签名 `backend(messages, temperature=..., json_mode=...)`，返回回复字符串或已解析字典。凭据从环境变量或 `.env` 读，不进代码
+
+完整参数、字段与读法见 `references/pmc.md`，可跑示例见 `examples/15_PMC人工编码.ipynb`、`examples/16_PMC大模型编码.ipynb`、`examples/17_主题模型接PMC.ipynb`。
+
+## 十三、地理分析
 
 ```python
 import pylda.geo as geo
@@ -584,43 +738,35 @@ fig, ax = geo.plot_choropleth(table, units, 'topic_0', annotate=True)
 - `plot_choropleth` 遇到表里有多期会直接报错，用 `time` 指定一期；多期对比改用 `plot_panels`，色标跨面板统一
 - `plot_choropleth` 的 `annotate=True` 才标数值，`annotate_min_area` 过滤小面，避免小区县的字叠在一起
 - `plot_choropleth` 的 `aspect='equal'` 保持地理比例，改 `'auto'` 会把地图拉伸变形
-- 出图中文字体要显式 `geo.use_chinese_font()`，包不在导入时改全局字体
+- 出图中文字体走主题层，`pylda.set_theme(lang='zh')` 即可，`geo.use_chinese_font()` 仍保留作为兼容入口
 - `text_ink` 按背景亮度自动选黑或白字，热力图与染色图标注都用它
 - 边界文件不随包分发。中国行政边界对外发布涉及审图合规，用标准地图服务的基础底图并标注审图号，来源与许可见 `geo/DATA_SOURCES.md`
 - `align_topics` 与 `match_topics` 用于跨模型主题对齐，前者按向量余弦，后者按词表重叠。对齐阈值要写进报告
 
-## 十二、报错与症状速查
+## 十四、报错与症状速查
+
+最常见的一批，全表见 `references/errors.md`：
 
 | 症状或报错 | 原因 | 处理 |
 |---|---|---|
-| `ModuleNotFoundError: No module named 'umap'` 或 numba 报错 | 缺 vis 依赖 | `pip install "pylda-topic[vis]"`，或 `prepare_views` 不传 corpus 跳过 UMAP |
+| `ModuleNotFoundError: No module named 'umap'` | 缺 vis 依赖 | `pip install "pylda-topic[vis]"` |
 | `ImportError: wordcloud` | 缺情感词云依赖 | `pip install "pylda-topic[sentiment]"` |
-| `ValueError: max() arg is an empty sequence` | 0.2.10 及更早的 QCA 支配消解缺陷 | 升到 0.2.11 以上 |
-| `ValueError` 提示锚点不严格递增 | 分位锚点撞在一起，或写反 | 先把列缩放到 0 到 1 再传固定锚点，或显式给 `anchors=` |
-| `ValueError` 提示权重不满足 w1 大于 w2 大于 w3 | 默认约束生效 | 传 `constraint=None`，或在报告里说明顺序依据 |
-| `ValueError` 提示整张表有多期 | `plot_choropleth` 收到长表 | 用 `time=` 取一期，或多期用 `plot_panels` |
-| `ValueError` 提示情感分越界 | `plot_sentiment_hist` 只收 0 到 1 | 先 `normalize_sentiment(..., target='01')` |
-| 页面没有页签栏 | `views` 传了 True 或空字典 | 传 `prepare_views` 返回的字典 |
-| 改了 JS 不生效 | 页面内联的是生成时快照 | 重新生成 HTML，刷新旧页面无效 |
-| 导出图是竖长条 | 0.2.11 及更早照抄容器尺寸 | 升到 0.2.12 以上，或临时把浏览器窗口拉宽再导 |
-| 词云左右大片空白 | 0.2.11 及更早是 1400×980 横画布 | 升到 0.2.12 以上，画布已改正方形 |
-| 中文显示成方块 | matplotlib 没换字体 | `geo.use_chinese_font()` 或自建 `FontProperties` |
+| 中文显示成方块 | 字体没落到文本对象上 | `pylda.set_theme(lang='zh')`，或自传 `_style.font()` |
+| `TypeError` 提示未知的主题参数 | `set_theme` 拼错键名 | 键只有 lang、font、font_path、scale、style、dpi、grid、transparent |
 | `LdaMulticore` 卡死、进程暴涨 | Windows spawn 重跑主模块 | 入口放进 `if __name__ == '__main__':` |
 | `import pylda` 拿到旧版本 | 同进程模块缓存，或 `PYTHONPATH` 指错 | 开新进程，打印 `pylda.__file__` 核对路径 |
-| pip 说没有匹配版本 | 解释器不在 3.8 到 3.12，或平台不是 win_amd64 | 换解释器；源码安装需 C 编译器 |
-| `PermissionError` 写 HTML | 目标文件被占用 | `save_html` 换路径，或先关闭占用的预览器 |
-| 热力图与底图错位 | `plot_kde` 传了 `coords='xy'` | 改回 `lonlat` |
-| 主题编号两次不一致 | 没固定 `random_state`，或每次重训 | 固定种子，复用同一个模型对象 |
+| PMC 曲面报维度数不是九 | `surface` 只收九个一级变量 | 用 `plot_scores` 看全维度，或重设维度表 |
 
-## 十三、交付前检查清单
+## 十五、交付前检查清单
 
 出图类任务：
 
 - 主题编号与主题名的对应表单独存一份，图里用编号，报告里用名字
 - 每张图的口径写进图注：样本量、K、阈值、归一化方式、时间范围
-- 导出图检查分辨率与留白，别把 1500×2428 的竖长图直接塞进文档
+- 导出图检查分辨率与留白，别把竖长图直接塞进文档。主题层已统一 `dpi=150`，投稿改 `pylda.set_theme(dpi=300, style='paper')`
 - 词云按主题单出，不要把 20 个主题拼成一张 5×4 的大图，字号会小到不可读
 - 中文图检查字体，缺字会显示成方块且不会报错
+- 中英双语报告要出两套图而不是在图内混排，混排会碰到拉丁字形与中文字形不一致
 
 分析类任务：
 
@@ -628,23 +774,20 @@ fig, ax = geo.plot_choropleth(table, units, 'topic_0', annotate=True)
 - 融合结论要分两句：前提是否满足，满足的部分排序是否稳
 - 情感报告要写明极性来源与中性带，软硬权重不能混
 - QCA 报告要给三种解、核心条件、每组态的一致性与 PRI、频次阈值
+- PMC 报告要给变量表全文、三种方法各自覆盖率、合并规则、缺失格数与处理方式、分级阈值与维度数
 - 地理报告要写单元数、权重构造、是否行标准化、置换次数、边界来源与审图号
 
-## 十四、坑
+## 十六、坑
 
-- `LdaMulticore` 在 Windows 上用 spawn 起 worker，会把主模块重新 import 一遍。自写脚本必须把入口放进 `if __name__ == '__main__':`，否则进程数指数增长
-- 多核 worker 在父进程退出后不一定回收，Windows 上常见孤儿挂着，占内存与句柄。跑完先看进程表
-- 自测用 `workers=2` 并只跑单个测试类。全量套件的 `TestLdaMulticore` 每建一个模型都跑 `passes=100`，一次全量等于上千轮多核训练
-- `pylda.vis.gensim_models.prepare` 是薄封装，从模型、语料、词典直接抽五份分布，内部用包内 `matutils`，不依赖 gensim。语料给词袋列表或 CSC 矩阵都行
-- `prepare` 的 `R` 是主题排序的邻域数，默认 30，语料少于 200 篇时可调小
-- 文档分布默认最多画 4000 篇，超出随机抽样，抽样数写在图注里
-- 气泡图页签要显示一致性，必须先用 `topic_coherence_scores` 算好再传给 `prepare_views`，不传就没有这一列
-- 导出 CSV 的文档×主题表要 `prepare_views` 的 `docmap_theta=True`，默认就开着
-- `vis.__version__` 仍是 3.4.1，这是上游 LDAvis 的版本号，不是 pylda 的版本。判断包版本用 `pylda.__version__`
+高频的几条，全表见 `references/pitfalls.md`：
+
+- `LdaMulticore` 在 Windows 上用 spawn 起 worker，会把主模块重新 import 一遍。自写脚本必须把入口放进 `if __name__ == '__main__':`
+- `vis.__version__` 仍是 3.4.1，那是上游 LDAvis 的版本号，不是 pylda 的版本。判断包版本用 `pylda.__version__`
 - import 时会把本 skill 同步到 `~/.agents/skills/pylda`，设环境变量 `PYLDA_NO_SKILL=1` 可关闭。同步判据只有版本号，改了 SKILL.md 但没升版本时，已装同版本的机器不会覆盖，需要 `pylda._skill_install.install(pylda.__version__, force=True)` 重写
-- skill 目录本身随包分发，路径是 `pylda/skills/pylda/SKILL.md`，打包时要确认它进了 wheel 与 sdist
+- 主题层只改自己的状态，不动 `rcParams`。想让第三方库的图也跟着变字体，要自己设 `rcParams`，不要指望 `set_theme`
+- `pmc` 的缺失一路保留到指数层。看到 `complete=False` 先查是哪些格没编码，不要直接拿指数排序
 
-## 十五、端到端最小示例
+## 十七、端到端最小示例
 
 一份可复制的完整流程，从文本到页面与排序表：
 
@@ -652,9 +795,12 @@ fig, ax = geo.plot_choropleth(table, units, 'topic_0', annotate=True)
 import re
 import numpy as np
 import jieba
+import pylda
 import pylda.vis
 from pylda import corpora, assess
 from pylda.models import LdaModel
+
+pylda.set_theme(lang='zh', style='default', dpi=150)
 
 STOP = set('的 了 是 在 和 也 就 都 而 及 与 着 或 把 被'.split())
 
@@ -701,7 +847,7 @@ scored.to_csv('主题排序.csv', index=False, encoding='utf-8-sig')
 - `scored` 的主题数与 `model.num_topics` 一致，被 `min_docs` 过滤的要在报告里说明
 - `stable['report']['kendall_mean']` 接近 1 且 `reversal_max` 小时，排序才算稳
 
-## 十六、页面与文件的保存方式
+## 十八、页面与文件的保存方式
 
 三种保存方式用途不同，别混：
 
@@ -734,52 +880,29 @@ pylda.vis.display(data)
 - `show` 起的是本地 HTTP 服务，`open_browser=False` 时不弹窗。端口被占会自动往后试，试满 `n_retries` 仍失败才报错
 - `display` 只在 notebook 里有意义，脚本里调用没有输出
 
-## 十七、出图函数对照
+图存盘统一走 matplotlib，主题层的 `dpi` 已被画布持有：
 
-按要表达的东西选图，不要同一件事画两张。
+```python
+fig, ax = pmc.plot_surface3d(scores, doc='S1')
+fig.savefig('曲面_S1.png', bbox_inches='tight', facecolor='white')
+```
 
-### 评价与情感
+## 十九、出图函数对照
 
-| 问题 | 函数 | 读法 |
-|---|---|---|
-| K 选多少 | `plot_kscan` | 一致性曲线与拐点，峰与拐点常不一致 |
-| 哪个主题最该改 | `plot_priority` | 横条按综合分降序 |
-| 重要性绩效落在哪个象限 | `plot_quadrant` | 右上高重要低绩效优先改 |
-| 融合方法之间排序是否一致 | `plot_fusion` | 左名次热力图，右 Kendall 矩阵 |
-| 权重扰动稳不稳 | `plot_perturb` | 左得分区间，右 τ 分布 |
-| 情感分布像哪种分布 | `plot_sentiment_hist` | 直方图叠拟合曲线，看 KS |
-| 每个主题的情绪构成 | `plot_topic_pie` | 百分比饼，可按主题挑、按 N×M 排 |
-| 主题之间差异落在哪格 | `plot_sentiment_diff` | 左堆叠条，右标准化残差 |
-| 情绪随时间怎么动 | `plot_sentiment_trend` | 折线加滚动平滑，注意每期样本量 |
-| 极化度 | `plot_polarization` | 净情感与极化度的散点或条 |
-| 正负评论各说什么 | `plot_sentiment_cloud` | 双面板词云，需 wordcloud |
+按要表达的东西选图，不要同一件事画两张。按模块分组的全量对照、统一参数与读法见 `references/plots.md`。
 
-### 构念与 QCA
+| 模块 | 有哪些图 |
+|---|---|
+| `vis` | 气泡图与六个补充页签：相似度、层次聚类、文档分布、主题演变、共现网、词云 |
+| `assess` | `plot_kscan`、`plot_priority`、`plot_quadrant`、`plot_fusion`、`plot_perturb` 与六张情感图 |
+| `construct` | `plot_mapping`、`plot_radar` |
+| `qca` | `plot_xy`、`plot_solution` |
+| `pmc` | `plot_scores`、`plot_pmc`、`plot_surface`、`plot_surface3d`、`plot_radar`、`plot_compare` |
+| `geo` | 染色图、面板、热点、核密度、轮廓、标签、矩阵、桑基、序列、堆叠、三维立方 |
 
-| 问题 | 函数 | 读法 |
-|---|---|---|
-| 主题到构念的映射是否清楚 | `plot_mapping` | 主题×构念热力图，零格也标数 |
-| 案例在六个构念上的形状 | `plot_radar` | 多案例叠画，值域是强度不是份额 |
-| 条件与结果的散点 | `plot_xy` | 对角线两侧是充分与必要方向 |
-| 每条解覆盖哪些案例 | `plot_solution` | 实心为隶属度过 0.5 |
+全部三十个 `plot_*` 函数都接受 `lang`、`style`、`fontsize`，除个别只吃全局值的以外都接受 `figsize` 与 `dpi`。统一参数的含义见第三节。
 
-### 地理
-
-| 问题 | 函数 | 读法 |
-|---|---|---|
-| 单期空间分布 | `plot_choropleth` | 染色图，`aspect='equal'` 不能改 |
-| 多期对比 | `plot_panels` | 色标跨面板统一 |
-| 冷热点 | `plot_hotspot` | 按 z 与显著性分色 |
-| 密度面 | `plot_kde` | 等密度线，`coords` 保持 `lonlat` |
-| 只有边界没有值 | `plot_outline` | 底图轮廓，做叠图底 |
-| 单元标签 | `plot_labels` | 叠在染色图上，配 `annotate_min_area` |
-| 时间×单元矩阵 | `plot_matrix` | 行列热力图，可标数 |
-| 阶段之间的流向 | `plot_sankey` | 节点是阶段与类别 |
-| 多序列趋势 | `plot_series` | 同一坐标系多线 |
-| 份额构成 | `plot_stack` | 百分比堆叠，`annotate_min` 过滤小段 |
-| 三维时间立方 | `plot_cube` | 需 plotly，属 geoall |
-
-## 十八、与 gensim 的差异
+## 二十、与 gensim 的差异
 
 能直接替换的部分：
 
@@ -810,7 +933,7 @@ from pylda.models import LdaModel, CoherenceModel
 3. 再跑可视化，重点看 `prepare` 的 `R` 与主题排序是否与原来一致
 4. 有 `c_w2v`、`similarities`、`downloader` 的调用点要单独处理
 
-## 十九、性能与内存
+## 二十一、性能与内存
 
 语料规模决定瓶颈，先估再跑。
 
@@ -828,10 +951,12 @@ from pylda.models import LdaModel, CoherenceModel
 - 共现网的成本在词对数，`top_terms` 从 40 降到 25 能省一半时间，图也更干净
 - UMAP 的 numba 编译在首次调用时发生，同一进程后续调用快得多。批量出图放在同一进程里
 - 导出 PNG 是 2 倍像素，3600×1902 的图约几 MB，一次导七张加八张词云会占几百 MB 内存，浏览器里连续导出要留间隔
-- matplotlib 出图后要 `fig.savefig(..., bbox_inches='tight', dpi=300)` 才适合投稿，默认 100 dpi 印出来会糊
+- matplotlib 出图后要 `fig.savefig(..., bbox_inches='tight')` 才适合投稿，主题层默认 150 dpi，印刷改 300
 - 大批量重出图时先关掉交互后端，用 `matplotlib.use('Agg')`，否则每个 figure 都留句柄，几十张后内存涨上去
+- PMC 的词典法成本在文本长度乘词表规模，全量几千篇也是秒级。人工法的成本是格数，一格一句证据
+- PMC 的 LLM 法成本是篇数乘轮数，九个维度三十来个二级变量一篇一次调用。几千篇乘两轮先算额度再跑，`sleep` 用来压速率
 
-## 二十、目录与产物组织
+## 二十二、目录与产物组织
 
 一个分析任务建议这样落盘，便于复现：
 
@@ -849,10 +974,14 @@ from pylda.models import LdaModel, CoherenceModel
     主题图谱_气泡图.png
     主题图谱_层次聚类图.png
     topic_1_wordcloud.png
+    pmc_曲面_S1.png
   表格/
     主题词表.csv
     文档主题.csv
     主题排序.csv
+    变量表.csv
+    pmc_编码长表.csv
+    pmc_得分.csv
     qca_真值表.csv
   脚本/
     run_pipeline.py
@@ -864,4 +993,5 @@ from pylda.models import LdaModel, CoherenceModel
 - 分词结果落盘，调 K 或换可视化时不用每次重新分词
 - 图与表分开目录，报告里引用表，图放正文
 - 每张图旁边留一个同名 `.md` 写口径，半年后还能说清是怎么算的
-- 随机种子、版本号、样本量写进一个 `run_meta.json`，与产物同目录
+- PMC 的编码长表必须与得分表一起存，长表是唯一能复算指数与曲面的原始记录
+- 随机种子、版本号、样本量、变量表哈希写进一个 `run_meta.json`，与产物同目录
