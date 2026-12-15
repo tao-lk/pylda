@@ -336,25 +336,31 @@ def _draw3d(ax, grid, dims, conf, sz, opts, lang, label_offset):
 
     surf = ax.plot_surface(X, Y, fine, cmap=cmap, vmin=0.0, vmax=1.0, linewidth=0,
                            antialiased=True, alpha=0.96, rstride=1, cstride=1,
-                           shade=True)
+                           shade=True, zorder=2)
+    # 三维轴默认按深度重排画序，格点编号落在曲面后侧时会被曲面色块压掉，
+    # 九格里只读到三四个。关掉自动重排，改由各艺术家自己给 zorder
+    try:
+        ax.computed_zorder = False
+    except AttributeError:
+        pass
     if opts['mesh']:
         # 面本身颜色过渡平缓，低谷与高原的界线读不出来，靠细网线给一层等高提示
         ax.plot_wireframe(X, Y, fine, rstride=1, cstride=1, color=opts['mesh_color'],
-                          linewidth=0.35, alpha=opts['mesh_alpha'])
+                          linewidth=0.35, alpha=opts['mesh_alpha'], zorder=3)
     if opts['floor']:
         # 投影板压浅，做地板而不是第二张图，避免与曲面抢视线
         ax.contourf(X, Y, fine, levels=opts['levels'], zdir='z', offset=zlo,
-                    cmap=cmap, alpha=0.15, antialiased=False)
+                    cmap=cmap, alpha=0.15, antialiased=False, zorder=0)
     if opts['contour']:
         ax.contour(X, Y, fine, levels=opts['levels'], zdir='z', offset=zlo,
-                   cmap=cmap, linewidths=0.5, alpha=0.5)
+                   cmap=cmap, linewidths=0.5, alpha=0.5, zorder=1)
     if opts['markers']:
         gx, gy = np.meshgrid([0, 1, 2], [0, 1, 2])
         gz = np.nan_to_num(grid, nan=zlo)
         ax.scatter(gx.ravel(), gy.ravel(), gz.ravel(), s=13, c='white',
                    edgecolors=conf['ink'], linewidths=0.5, depthshade=False,
                    zorder=6)
-    if opts['labels']:
+    if opts['labels'] or opts.get('label_id'):
         from matplotlib import patheffects as pe
 
         cmap_obj = _cmap_obj(cmap)
@@ -365,11 +371,22 @@ def _draw3d(ax, grid, dims, conf, sz, opts, lang, label_offset):
                     continue
                 ink = matrix_text_color(cmap_obj, v, 0.0, 1.0, dark=conf['ink'])
                 halo = conf['panel'] if ink == conf['ink'] else conf['ink']
-                ax.text(j, i, min(float(v) + 0.06, zhi),
-                        '%s %s' % (dims[j * 3 + i], opts['fmt'] % v),
+                dim = dims[j * 3 + i]
+                # 维度编号是曲面与分表之间的唯一锚点，始终写上；分值只
+                # 在 labels 开启时跟出来，否则九个格点都被数字盖住。
+                # 拼版每格只有单图的一半宽，编号与分值排成两行，横排会撞
+                if opts['labels']:
+                    text = ('%s\n%s' % (dim, opts['fmt'] % v) if opts.get('stack')
+                            else '%s %s' % (dim, opts['fmt'] % v))
+                else:
+                    text = dim
+                lift = 0.03 if opts.get('stack') else (
+                    0.06 if opts['labels'] else 0.045)
+                ax.text(j, i, float(v) + lift, text,
                         ha='center', va='bottom', fontsize=sz['small'], color=ink,
                         fontproperties=_font(sz['small']), zorder=7,
-                        path_effects=[pe.withStroke(linewidth=2.0, foreground=halo)])
+                        path_effects=[pe.withStroke(linewidth=2.0 if opts['labels'] else 1.4,
+                                                    foreground=halo)])
 
     # 刻度只承担行列定位：九个变量各占一格，三根刻度分别标 X3 与 X1 起头
     # 的写法会让读者以为一格里只有一个变量，所以改回 1、2、3
@@ -484,8 +501,8 @@ def plot_surface3d(scores, doc=None, order=None, ax=None, cmap=None,
                    factor=8, contour=True, colorbar=True, markers=True,
                    zlim=(-0.02, 1.02), lang=None, style=None, fontsize=None,
                    dpi=None, label_offset=0.06, footer='auto',
-                   table=True, labels=False, label_fmt='%.2f', mesh=True,
-                   floor=True, levels=5, view='iso', subtitle=True,
+                   table=True, labels=None, label_id=True, label_fmt='%.2f',
+                   mesh=True, floor=True, levels=5, view='iso', subtitle=True,
                    panel=None, faceted=False):
     """单个文档的PMC三维曲面，自带分表与结论。
 
@@ -528,8 +545,12 @@ def plot_surface3d(scores, doc=None, order=None, ax=None, cmap=None,
         是否在图底列出九个维度名。auto 只在函数自建画布时列。
     table : bool
         是否画左上角九维分表。拼版每格不画，避免压住曲面。
-    labels : bool
-        是否在格点旁写维度号与分值。
+    labels : bool, optional
+        是否在格点旁写出分值。缺省由 faceted 决定：拼版开启，单图关闭，
+        因为拼版每格都不带分表，格点不写值就没有读数入口。维度编号不受
+        此参数影响，始终写。
+    label_id : bool
+        是否在格点旁写维度编号。编号是曲面与分表之间的锚点，缺省开启。
     label_fmt : str
         分值格式。
     mesh : bool
@@ -568,11 +589,17 @@ def plot_surface3d(scores, doc=None, order=None, ax=None, cmap=None,
     preset = _VIEWS.get(view, _VIEWS['iso'])
     elev_v = preset[0] if elev is None else float(elev)
     azim_v = preset[1] if azim is None else float(azim)
+    if faceted and len(docs) > 1 and labels is None:
+        labels = True
+        stack = True
+    else:
+        stack = False
     opts = {'cmap': cmap, 'factor': int(factor), 'mesh': bool(mesh),
             'mesh_color': conf['faint'] if _style._is_dark(conf) else conf['ink'],
             'mesh_alpha': 0.34 if _style._is_dark(conf) else 0.16,
             'floor': bool(floor), 'contour': bool(contour), 'levels': int(levels),
-            'markers': bool(markers), 'labels': bool(labels), 'fmt': label_fmt,
+            'markers': bool(markers), 'labels': bool(labels),
+            'label_id': bool(label_id), 'fmt': label_fmt, 'stack': stack,
             'zlim': (float(zlim[0]), float(zlim[1]))}
 
     if faceted and len(docs) > 1:

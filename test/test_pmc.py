@@ -655,6 +655,30 @@ def test_plot_surface3d_view_presets():
     assert ax_given.elev == pytest.approx(20.0)
 
 
+def test_plot_surface3d_marks_every_vertex_with_its_id():
+    """九个格点都要挂维度编号，曲面与左栏分表才连得起来。"""
+    schema = pmc.variable_table(_small_schema(dims=9))
+    mat = pd.DataFrame(1, index=['d1'], columns=schema['var_id'])
+    scores = pmc.score_table(mat, schema)
+    _, ax = pmc.plot_surface3d(scores, doc='d1')
+    tags = [t.get_text() for t in ax.texts]
+    assert sorted(tags) == ['X%d' % i for i in range(1, 10)]
+
+
+def test_plot_surface3d_faceted_labels_values_by_default():
+    """拼版每格没有分表，格点默认带分值，且排成两行不横向挤压。"""
+    schema = pmc.variable_table(_small_schema(dims=9))
+    docs = ['d1', 'd2']
+    mat = pd.DataFrame(1, index=docs, columns=schema['var_id'])
+    scores = pmc.score_table(mat, schema)
+    _, axes = pmc.plot_surface3d(scores, faceted=True)
+    for ax in axes:
+        tags = [t.get_text() for t in ax.texts]
+        assert len(tags) == 9
+        assert all('\n' in t for t in tags)
+        assert sorted(t.split('\n')[0] for t in tags) == ['X%d' % i for i in range(1, 10)]
+
+
 def test_plot_surface_rejects_short_schema():
     schema = pmc.variable_table(_small_schema())
     mat = pd.DataFrame(1, index=['d1'], columns=schema['var_id'])

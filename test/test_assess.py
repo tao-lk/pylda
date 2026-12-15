@@ -415,3 +415,54 @@ def test_quadrant_labels_sit_on_their_own_side():
     for i in range(len(boxes)):
         for j in range(i + 1, len(boxes)):
             assert not boxes[i][1].overlaps(boxes[j][1]), boxes[i][0] + ' 与 ' + boxes[j][0] + ' 叠在一起'
+
+
+def _scan_table(ks, perplexity, coherence):
+    return pd.DataFrame({'K': list(ks), 'perplexity': list(perplexity),
+                         'coherence': list(coherence)})
+
+
+def test_pick_k_elbow_does_not_jump_to_the_worst_model():
+    """困惑度回升时，拐点不能选中那一格。
+
+    这张表取自真实扫描：K 取 5 时困惑度反弹到全网格最高，K 取 7 时一致性
+    最高。旧实现量到弦的垂直距离，反弹点偏最大，拐点规则因此选中 K 取 5，
+    等于系统性地跳过一致性峰值去挑一个更差的模型。
+    """
+    table = _scan_table([4, 5, 6, 7, 8],
+                        [138.704267, 142.587632, 125.855688, 130.422180, 124.962229],
+                        [0.342471, 0.341771, 0.349459, 0.417334, 0.324967])
+    with pytest.warns(RuntimeWarning, match='回升'):
+        elbow = assess.pick_k(table, 'elbow')
+    assert elbow != 5
+    assert table.set_index('K').loc[elbow, 'perplexity'] <= 138.704267
+    assert assess.pick_k(table, 'coherence') == 7
+
+
+def test_pick_k_elbow_on_monotone_curve_hits_the_bend():
+    """单调凸降的曲线上，拐点落在掉幅收窄的地方。
+
+    困惑度按 1000 除以 K 下降，前三步降幅远大于后几步，拐点在 K 取 6 附近。
+    """
+    ks = [3, 4, 5, 6, 7, 8, 9, 10]
+    table = _scan_table(ks, [1000.0 / k for k in ks],
+                        [0.30, 0.33, 0.35, 0.36, 0.36, 0.355, 0.35, 0.34])
+    assert assess.pick_k(table, 'elbow') == 6
+
+
+def test_pick_k_ignores_row_order():
+    """表按一致性排过序也不影响结论，内部先按 K 排。"""
+    table = _scan_table([4, 5, 6, 7, 8],
+                        [138.704267, 142.587632, 125.855688, 130.422180, 124.962229],
+                        [0.342471, 0.341771, 0.349459, 0.417334, 0.324967])
+    shuffled = table.sort_values('coherence').reset_index(drop=True)
+    with pytest.warns(RuntimeWarning):
+        assert assess.pick_k(shuffled, 'elbow') == assess.pick_k(table, 'elbow')
+
+
+def test_pick_k_falls_back_when_no_elbow_exists():
+    """困惑度全程不降说明收益已用尽，拐点不可辨认，退回一致性峰值并告警。"""
+    table = _scan_table([3, 4, 5, 6], [120.0, 120.0, 120.0, 120.0],
+                        [0.30, 0.40, 0.35, 0.32])
+    with pytest.warns(RuntimeWarning, match='没有可辨认的内部拐点'):
+        assert assess.pick_k(table, 'elbow') == 4

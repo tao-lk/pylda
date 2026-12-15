@@ -1,6 +1,6 @@
 ---
 name: pylda
-version: 0.2.21
+version: 0.2.22
 display_name: 主题建模与分析
 display_name_en: Topic Modeling and Analysis
 description: LDA主题建模与主题分析全流程。做LDA建模、主题词表、文档主题分布、主题相似度、层次聚类、文档分布、主题演变、词云、共现网络、主题评价与排序、指标融合诊断、主题情感结构与演化、构念映射、模糊集组态分析、政策文本PMC指数与曲面、文本地理空间统计，或统一调整出图语言、字体、字号、配色与尺寸时用pylda。已装gensim的项目改import即可复用。凡是用户提到pylda、pylda-topic、主题模型出图、LDAvis、主题图谱、QCA组态、fsQCA、主题情感、构念效度、PMC指数、政策文本编码、空间自相关与热点分析，都先读本文件
@@ -415,7 +415,8 @@ assess.plot_kscan(scan, pick=k)
 ```
 
 - K 网格上每格重训一个模型，`passes` 是每格轮数。K 取 3 到 10、passes 取 20 合计十几秒，语料上千篇先压低 passes 试跑
-- `pick_k` 只是机械规则。一致性峰值常落在语义重复的大 K，elbow 常落在小 K，两者不同很正常。最终 K 要结合主题词可读性定
+- `pick_k` 只是机械规则。一致性峰值常落在语义重复的大 K，elbow 落在困惑度掉幅收窄的那一格，两者不同很正常。最终 K 要结合主题词可读性定
+- elbow 规则先按 K 排序再取最佳已见包络，再做距离判定。扫描未收敛时困惑度会回升，那一格是更差的模型，不能当拐点；出现回升或曲线水平时函数给 `RuntimeWarning`，水平情形直接退回一致性峰值
 - 报告 K 时要同时给一致性、困惑度与主题词样例，只给一个数没法复核
 
 ### 8.2 三指标排序
@@ -690,7 +691,7 @@ pmc.plot_compare(cmp['table'])                # 机器对参照的精确率召�
 口径要点：
 
 - `surface` 与 `plot_surface3d` 必须恰好九维。维度不是九个时先用 `compare_dimensions` 看形状，不要硬塞
-- `plot_surface3d` 默认形态自带九维分表、指数等级副标题与面板编号，单图即可读数；`table=False` 关分表嵌子图，`faceted=True` 出多文档拼版并返回轴列表
+- `plot_surface3d` 默认形态自带九维分表、指数等级副标题与面板编号，九个格点始终挂维度编号；`labels` 缺省跟随拼版，单图不写分值、拼版写明；`table=False` 关分表嵌子图，`faceted=True` 出多文档拼版并返回轴列表
 - 九维顺序按列填充，`order` 跨批次必须显式给，缺省用得分表里的出现次序只适合同一批数据
 - `grade` 一律先换成比值再比阈值，因为九维得 4.5 与十二维得 6 都是“一半维度提到”，按绝对分分级会把维度多的政策系统性抬高
 - `surface_gap`、`polarity`、`concavity` 分别回答判别力度、方向、中心是否塌陷，`surface_summary` 把三项与指数并成一张表
