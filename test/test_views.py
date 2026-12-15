@@ -214,6 +214,8 @@ class TestQuickInterface(unittest.TestCase):
         self.assertNotIn('cw >= 46', views)
         self.assertIn("ctx.font = v.fntPx('500', fsV);", views)
         self.assertIn('var FLOW_ASPECT = 1.5;', views)
+        # 卡片矮到装不下段名与图例时退回整张画布，不再硬套 3:2
+        self.assertIn('var FLOW_CARD_MIN_H = 340;', views)
         # 导出已是 3:2，卡片只在线生效
         self.assertIn('if (v.exportMode) { return null; }', views)
         self.assertIn('V.flowInner = function (v) {', views)

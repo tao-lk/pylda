@@ -361,25 +361,55 @@
     drawCap(v, cap, b.x, lTop + legendH + 8);
   };
 
+  // 图例按实际字宽先排一遍，返回每块的落点与共占几行。
+  // 行数要参与底部留白，只能量不能猜：窄画布上十二个主题会折成三行，
+  // 按主题数猜两行就会少留一行，图注最后压在最后一行图例上
+  function flowLegend(v, last, k, x0, x1) {
+    var ctx = v.ctx;
+    ctx.font = v.fnt('500', 10);
+    var chips = [], lx = x0, row = 0;
+    for (var j = 0; j < k; j++) {
+      var nd = (last || [])[j] || {};
+      var code = 'T' + (nd.p === undefined ? j : nd.p);
+      var pct = (nd.s || 0) * 100;
+      var shown = pct >= 10 ? String(Math.round(pct)) : String(Math.round(pct * 10) / 10);
+      var text = code + ' ' + shown + '%';
+      var w = ctx.measureText(text).width + 24;
+      if (lx + w > x1 && lx > x0) { lx = x0; row += 1; }
+      chips.push({ x: lx, row: row, text: text,
+                   color: v.palette[((nd.c === undefined ? j : nd.c) % v.palette.length)] });
+      lx += w;
+    }
+    return { chips: chips, rows: row + 1 };
+  }
+
   // 主题演变按口径分派：单模型切成色带河流，分阶段对齐画成桑基
   // 导出图区固定 3:2，屏幕画布却跟着窗口与侧栏走，宽扁得多，同一张河流图在线看与导出的比例
   // 对不上，带子被压塌、上下留白也不一样。这里只改在线：内容画进居中的 3:2 卡片，
   // 卡片以外留白，导出路径本来就是 3:2，原样直出
   var FLOW_ASPECT = 1.5;
+  // 卡片高度低于此值就不再外套 3:2，段名、篇数、图例加图注根本排不开
+  var FLOW_CARD_MIN_H = 340;
 
   function flowCard(v) {
     if (v.exportMode) { return null; }
     var ch = Math.min(v.h, v.w / FLOW_ASPECT);
+    // 卡片矮到放不下段名与图例时不再往外框：三百像素以下的卡片只剩一条色带，
+    // 读者什么也读不出来，此时退回整张画布，比例仍接近导出
+    if (ch < FLOW_CARD_MIN_H) { return null; }
     var cw0 = ch * FLOW_ASPECT;
     // 画布本身已经贴着 3:2 时按整张画，不给自己多围一圈边
     if (cw0 > v.w - 2 && ch > v.h - 2) { return null; }
-    return { x: (v.w - cw0) / 2, y: (v.h - ch) / 2, w: cw0, h: ch,
-             keepW: v.w, keepH: v.h };
+    return { x: (v.w - cw0) / 2, y: (v.h - ch) / 2, w: cw0, h: ch, keepW: v.w, keepH: v.h };
   }
 
   V.flow = function (v) {
     var card = flowCard(v);
-    if (!card) { return V.flowInner(v); }
+    // 没有卡片但画布本身很矮时，页脚同样要收紧：省掉图注，只留段名与图例
+    v.flowTight = card ? false : (v.h < 340);
+    if (!card) {
+      try { return V.flowInner(v); } finally { delete v.flowTight; }
+    }
     var ctx = v.ctx;
     ctx.save();
     ctx.beginPath();
@@ -393,6 +423,7 @@
     } finally {
       v.w = card.keepW;
       v.h = card.keepH;
+      delete v.flowTight;
       ctx.restore();
     }
     // 卡片边框最后画，不参与裁剪，读者一眼能看出这块就是导出图的图区
@@ -419,17 +450,21 @@
                      'No slice data; the stream needs per-slice shares from one model'), 20, 24);
       return;
     }
-    var cap = capBox(v, L(v, '单模型口径：色带宽度是该主题在该段的平均占比，各段之和恒为1，只有强弱迁移，没有生灭',
-                            'One model; ribbon width is the topic mean share per slice, '
-                            + 'each slice sums to 1, so there are no births or deaths'), 66);
+    var tight = !!v.flowTight;
+    // 矮卡片上页脚只留段名、篇数与图例，图注整块省掉，否则色带会被压成一条线
+    var cap = tight ? { lines: [], lineH: 0, h: 0 }
+                    : capBox(v, L(v, '单模型口径：色带宽度是该主题在该段的平均占比，各段之和恒为1，只有强弱迁移，没有生灭',
+                                   'One model; ribbon width is the topic mean share per slice, '
+                                   + 'each slice sums to 1, so there are no births or deaths'), 66);
     var rowH = 15 * v.fontScale;
-    // 主题数先取：图例行数与底部留白都要按它算，取晚了 legendRows 读到的是 undefined，
-    // 十二个主题以上会被压成一行，两行图例叠在一起
     var k = nodes[0].length;
-    // 底部两行：段名与篇数，下面一行放图例。图例进画布，色带里就不再写字
-    var legendRows = k > 8 ? 2 : 1;
-    var labH = 15 * v.fontScale + 16 + legendRows * rowH + 16;
-    var area = flowBox(v, 56, 46, 46, labH + 20 + cap.h + 12);
+    // 图例先按实际字宽排出落点，行数回填给底部留白
+    var pad = Math.min(26, Math.max(v.w - 102, 40) * 0.035);
+    var x0 = 56 + pad, x1 = v.w - 46 - pad;
+    var legend = flowLegend(v, nodes[n - 1], k, x0, x1);
+    // 底部两行：段名与篇数，下面若干行放图例。图例进画布，色带里就不再写字
+    var labH = 15 * v.fontScale + 16 + legend.rows * rowH + 16;
+    var area = flowBox(v, 56, tight ? 26 : 46, 46, (tight ? 30 : 46) + labH + 32 + cap.h);
     var top = area.y + area.h * 0.06, bot = area.y + area.h * 0.94;
     var hgt = bot - top;
     var col = function (i, j) {
@@ -468,8 +503,6 @@
       return;
     }
 
-    var pad = Math.min(26, area.w * 0.035);
-    var x0 = area.x + pad, x1 = area.x + area.w - pad;
     var xi = function (i) { return x0 + (x1 - x0) * i / (n - 1); };
     var xs = [], bounds = [];
     for (var b1 = 0; b1 <= k; b1++) { bounds.push([]); }
@@ -580,28 +613,19 @@
     // 占比不再写进色带：窄带上会缺项，宽带上又随色带漂移，
     // 统一挪到轴下图例，色块加主题号与末段占比。
     // 每条色带都要在图例里有对应项，省略任何一条都会让读者对不上号；
-    // 占比不足一成的给一位小数，否则一堆主题都显示 0%
-    var ly = bot + 10 + 15 * v.fontScale + 16 + rowH * 0.5;
-    var lx = x0;
+    // 占比不足一成的给一位小数，否则一堆主题都显示 0%。
+    // 落点与行数取自上面量好的排布，和底部留白共用同一份布局
+    var ly0 = bot + 10 + 15 * v.fontScale + 16 + rowH * 0.5;
     ctx.font = v.fnt('500', 10);
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    for (var jl = 0; jl < k; jl++) {
-      var lastN = nodes[n - 1][jl] || {};
-      var code = 'T' + (lastN.p === undefined ? jl : lastN.p);
-      var pct = (lastN.s || 0) * 100;
-      var shown = pct >= 10 ? String(Math.round(pct)) : String(Math.round(pct * 10) / 10);
-      var txt3 = code + ' ' + shown + '%';
-      var tw3 = ctx.measureText(txt3).width + 24;
-      if (lx + tw3 > x1 && lx > x0) {
-        lx = x0;
-        ly += rowH;
-      }
-      ctx.fillStyle = col(n - 1, jl);
-      ctx.fillRect(lx, ly - 5, 10, 10);
+    for (var jl = 0; jl < legend.chips.length; jl++) {
+      var ch = legend.chips[jl];
+      var ly = ly0 + ch.row * rowH;
+      ctx.fillStyle = ch.color;
+      ctx.fillRect(ch.x, ly - 5, 10, 10);
       ctx.fillStyle = v.S.labelInk;
-      ctx.fillText(txt3, lx + 14, ly);
-      lx += tw3;
+      ctx.fillText(ch.text, ch.x + 14, ly);
     }
 
     // 时间轴：一条细线加每段短刻度，段名挂在刻度下方
@@ -657,10 +681,12 @@
                        + '柱内是占比，柱外是主题前两词；无入边为新生，无出边为消亡，虚线框标出',
                       'Stages trained separately, topics aligned by cosine over top terms; '
                       + 'no incoming link is a birth, no outgoing link a death, dashed boxes mark both');
-    var cap = capBox(v, capText, 66);
+    var cap = v.flowTight ? { lines: [], lineH: 0, h: 0 } : capBox(v, capText, 66);
     var labH = 15 * v.fontScale + 16;
     // 右边界留出短标签的位置，最后一列的标签也挂右侧，五列口径一致
-    var area = flowBox(v, 34, 40, 116, labH + 12 + cap.h + 10);
+    // 矮卡片省掉图注，底部留白随之收紧，柱体才不至于只剩一条缝
+    var area = flowBox(v, 34, v.flowTight ? 26 : 40, v.flowTight ? 74 : 116,
+                       labH + 12 + cap.h + 10);
     // 分阶段对齐的列比等分切片多，占满可用高度，只在上下留一点呼吸
     var b = { x: area.x, y: area.y + area.h * 0.06, w: area.w, h: area.h * 0.84 };
     var colW = Math.max(14, Math.min(42, b.w / (n * 2.6)));
