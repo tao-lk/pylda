@@ -630,9 +630,11 @@ def plot_surface3d(scores, doc=None, order=None, ax=None, cmap=None,
                  ha='center', va='bottom', fontsize=sz['small'],
                  color=conf['muted'], fontproperties=_font(sz['small']))
     if table:
+        # 副标题已经写了指数与等级，表底再写一遍是重复，只在没有副标题时补
         _dim_table(fig, banner or [pos.x0 + 0.012, pos.y1 - 0.30 * pos.height,
                                   0.26 * pos.width, 0.26 * pos.height],
-                   grid, dims, conf, sz, lang, mark, label_fmt)
+                   grid, dims, conf, sz, lang, None if subtitle else mark,
+                   label_fmt)
     if panel:
         fig.text(pos.x0 + pos.width / 2.0, pos.y0 - 0.02, '(%s)' % panel,
                  ha='center', va='top', fontsize=sz['label'], color=conf['ink'],

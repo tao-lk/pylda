@@ -584,8 +584,10 @@ def test_plot_surface3d_carries_table_and_grade(tmp_path):
     # 分表是另一根二维轴，画布上至少两轴
     assert len(fig.axes) >= 2
     texts = [t.get_text() for a in fig.axes for t in a.texts]
-    assert any('PMC' in t for t in texts)
     assert any(t.startswith('X1') for t in texts)
+    # 指数与等级写在标题下行的副标题里，不在分表底部重复
+    heads = [t.get_text() for t in fig.texts]
+    assert any('PMC' in t for t in heads)
     fig.savefig(tmp_path / 'surface3d.png', dpi=110, bbox_inches='tight')
     assert (tmp_path / 'surface3d.png').stat().st_size > 5000
 
