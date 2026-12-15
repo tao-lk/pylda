@@ -10,7 +10,7 @@
 
 除包名外，模块路径、类名、方法签名、参数默认值、属性与数值行为均与gensim一致，既有代码仅需将`gensim`替换为`pylda`，其余部分无需改动。可视化独立为`pylda.vis`，`import pylda.vis`不再加载pyLDAvis。
 
-包版本由`pylda.__version__`给出，与上游4.4.0解耦，按本包节奏递增，当前为0.2.19。`utils.gensim_version`为同值别名，名称沿用上游，不作改动。
+包版本由`pylda.__version__`给出，与上游4.4.0解耦，按本包节奏递增，当前为0.2.20。`utils.gensim_version`为同值别名，名称沿用上游，不作改动。
 
 ![主题气泡图](https://raw.githubusercontent.com/tao-lk/pylda/main/images/bubble.png)
 
@@ -921,18 +921,22 @@ queue = pmc.review_queue(long, schema=schema)  # 需要人读原文的格子
 
 ### 出图与参数
 
-六张图都返回`(figure, axes)`，传入`ax`即画在该轴，不落盘，不改全局。六张都接受`lang`、`style`、`fontsize`、`figsize`、`dpi`，缺省读主题层。
+六张图都返回`(figure, axes)`，传入`ax`即画在该轴，不落盘，不改全局。六张都接受`lang`、`style`、`fontsize`、`figsize`、`dpi`，缺省读主题层。唯一例外是`plot_surface3d`在`faceted=True`时返回`(figure, axes列表)`。
 
 | 图 | 读法 | 关键参数 |
 |---|---|---|
 | `plot_surface` | 单份政策的九宫格方阵，格内上方小字标维度编号与名称、居中大字标分值，按底色取黑白字 | `doc`选文档、`order`九维顺序、`cmap`默认取当前配色的双向色阶、`annotate`、`cbar` |
-| `plot_surface3d` | 同一方阵抬成三维曲面，九个格点按原值打点，格间双三次插值，底面投等高线，峰谷对应长板与短板 | `doc`、`order`、`elev`仰角、`azim`方位角、`factor`插值倍率、`contour`、`markers`、`zlim`固定0到1、`footer` |
+| `plot_surface3d` | 同一方阵抬成三维曲面，九个格点按原值打点，格间双三次插值，底面投等高线，峰谷对应长板与短板；左栏留出九维分表，标题下行写指数与等级，右缘竖排色条，末行给出维度名，单图即可读数 | `doc`、`order`、`table`左栏分表、`subtitle`指数等级副标题、`panel`面板编号、`labels`顶点标值、`label_fmt`标值格式、`mesh`曲面网格线、`floor`地板投影、`levels`地板等高线级数、`view`视角预设`iso`/`front`/`top`、`faceted`多文档拼版、`elev`仰角、`azim`方位角、`factor`插值倍率、`contour`、`markers`、`zlim`固定0到1、`footer` |
 | `plot_radar` | 一级得分雷达，径向固定0到1不按最大值缩放，维数不限，四维到十二维都能看形状 | `doc`、`order`扇区次序、`fill`填充透明度、`gridlines`环数、`labelpad`、`values`顶点标值、`labels`、`value_fmt` |
 | `plot_scores` | 文档乘维度热力图，行按指数降序，刻度只留`X1`到`X9`，维度名与编号的对照折行放在轴下 | `order`列顺序、`cmap`、`annotate`、`names`关掉对照行、`figsize` |
 | `plot_pmc` | 指数条形图，条按分级着色，三档阈值按维度数换算到指数刻度并注明分界值 | `ref`改参考线、`annotate`、`xlim`、`figsize` |
 | `plot_compare` | 精确率、召回率、F1三根条并排，短板立刻显现，横轴方法名带κ | `ax`、`title`、`figsize` |
 
 二维与三维回答的问题不同：二维方阵便于逐格读数与放进两栏排版的论文，三维曲面便于一次看清九个维度的相对高低与整体形态，跨文档比较时`zlim`钉住0到1才可比。曲面要求九个一级变量、按列填充，雷达不要求，八维或十维体系直接看雷达。
+
+三维曲面的默认形态按期刊单栏设计：`figsize`取5.6乘4.8英寸，画布左侧三成留给分表，曲面本体占右七成，六号字以下不出现，色条与地板等高线同时承担读数与形态两个任务。多份政策比较用`faceted=True`，两列排布，各格标题带指数与等级，左上角标面板字母，九维名只在最后一格下方写一次，色条共享一条以免同色不同义。
+
+三维曲面默认不标顶点数值。九个格点上都压字会盖住曲面形态，数值由左栏分表承担；只在答辩或单页汇报里需要图内直接读数时传`labels=True`，`label_fmt`给格式化串。
 
 两处口径：缺值格画灰底斜线，因为缺值在双向色阶上落成白色，与刚好0.5分不开；九维时阈值线落在8.1、6.3、4.5，各文档维度数不一致时不画，阈值对不上同一刻度。精确率或F1的分母为零时柱高是NaN，位置上留短横而不是空白。
 

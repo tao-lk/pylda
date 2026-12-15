@@ -81,7 +81,7 @@ with pylda.theme(lang='zh', style='default'):
 | 全部政策在各维度上如何 | `pmc.plot_scores` | 行按指数降序，列按理论顺序 |
 | 哪份政策整体更好 | `pmc.plot_pmc` | 条从 0 起，三条分级线按维度数换算 |
 | 单份政策的二维格局 | `pmc.plot_surface` | 3×3 按列填充，0.5 中性 |
-| 单份政策的起伏 | `pmc.plot_surface3d` | 双三次插值加格点打点，`zlim` 固定 0 到 1 |
+| 单份政策的起伏 | `pmc.plot_surface3d` | 双三次插值加格点打点，`zlim` 固定 0 到 1；左栏九维分表、副标题带指数等级，多份政策用 `faceted=True` |
 | 单份政策的形状 | `pmc.plot_radar` | 径向固定 0 到 1，`values=True` 标顶点值 |
 | 机器编码准不准 | `pmc.plot_compare` | 精确率、召回率、F1 三根条并排 |
 

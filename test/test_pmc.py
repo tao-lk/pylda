@@ -574,6 +574,85 @@ def test_plots_write_files(tmp_path):
         assert (tmp_path / name).stat().st_size > 1000
 
 
+def test_plot_surface3d_carries_table_and_grade(tmp_path):
+    """三维曲面必须自带九维分表与指数等级，读者不另翻表就能下判断。"""
+    schema = pmc.variable_table(_small_schema(dims=9))
+    mat = pd.DataFrame(1, index=['d1'], columns=schema['var_id'])
+    scores = pmc.score_table(mat, schema)
+    fig, ax = pmc.plot_surface3d(scores, doc='d1')
+    assert hasattr(ax, 'plot_surface')
+    # 分表是另一根二维轴，画布上至少两轴
+    assert len(fig.axes) >= 2
+    texts = [t.get_text() for a in fig.axes for t in a.texts]
+    assert any('PMC' in t for t in texts)
+    assert any(t.startswith('X1') for t in texts)
+    fig.savefig(tmp_path / 'surface3d.png', dpi=110, bbox_inches='tight')
+    assert (tmp_path / 'surface3d.png').stat().st_size > 5000
+
+
+def test_plot_surface3d_borrowed_axis_returns_it():
+    """嵌进别人画布时按给定轴画，不另建画布。"""
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+
+    schema = pmc.variable_table(_small_schema(dims=9))
+    mat = pd.DataFrame(1, index=['d1'], columns=schema['var_id'])
+    scores = pmc.score_table(mat, schema)
+    fig = plt.figure(figsize=(4.6, 4.2))
+    ax = fig.add_subplot(111, projection='3d')
+    out_fig, out_ax = pmc.plot_surface3d(scores, doc='d1', ax=ax, table=False)
+    assert out_ax is ax and out_fig is fig
+    plt.close(fig)
+
+
+def test_plot_surface3d_rejects_planar_axis():
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+
+    schema = pmc.variable_table(_small_schema(dims=9))
+    mat = pd.DataFrame(1, index=['d1'], columns=schema['var_id'])
+    scores = pmc.score_table(mat, schema)
+    fig, ax = plt.subplots()
+    with pytest.raises(ValueError, match='三维轴'):
+        pmc.plot_surface3d(scores, doc='d1', ax=ax)
+    plt.close(fig)
+
+
+def test_plot_surface3d_faceted_shares_one_colorbar(tmp_path):
+    """四份政策拼成两列，共享一条色条与同一 z 轴刻度。"""
+    schema = pmc.variable_table(_small_schema(dims=9))
+    docs = ['d1', 'd2', 'd3', 'd4']
+    mat = pd.DataFrame(1, index=docs, columns=schema['var_id'])
+    mat.iloc[1, :4] = 0
+    mat.iloc[2, 4:7] = 0
+    mat.iloc[3, 7:] = 0
+    scores = pmc.score_table(mat, schema)
+    fig, axes = pmc.plot_surface3d(scores, faceted=True)
+    assert isinstance(axes, list) and len(axes) == 4
+    assert all(hasattr(a, 'plot_surface') for a in axes)
+    for a in axes:
+        assert a.get_zlim() == pytest.approx((-0.02, 1.02))
+    # 四格共用一条色条
+    bars = [a for a in fig.axes if getattr(a, 'get_ylabel', None) and a not in axes]
+    assert len(bars) == 1
+    fig.savefig(tmp_path / 'facet.png', dpi=100, bbox_inches='tight')
+    assert (tmp_path / 'facet.png').stat().st_size > 5000
+
+
+def test_plot_surface3d_view_presets():
+    """视角预设改俯仰，显式传值优先于预设。"""
+    schema = pmc.variable_table(_small_schema(dims=9))
+    mat = pd.DataFrame(1, index=['d1'], columns=schema['var_id'])
+    scores = pmc.score_table(mat, schema)
+    _, ax_iso = pmc.plot_surface3d(scores, doc='d1', table=False, view='iso')
+    _, ax_top = pmc.plot_surface3d(scores, doc='d1', table=False, view='top')
+    assert ax_iso.elev != ax_top.elev
+    _, ax_given = pmc.plot_surface3d(scores, doc='d1', table=False, elev=20.0)
+    assert ax_given.elev == pytest.approx(20.0)
+
+
 def test_plot_surface_rejects_short_schema():
     schema = pmc.variable_table(_small_schema())
     mat = pd.DataFrame(1, index=['d1'], columns=schema['var_id'])

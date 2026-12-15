@@ -250,16 +250,251 @@ def plot_surface(scores, doc=None, order=None, ax=None, cmap=None,
     return fig, ax
 
 
+_VIEWS = {'iso': (32.0, -62.0), 'front': (14.0, -90.0), 'top': (64.0, -90.0)}
+_PANEL_LETTERS = 'abcdefghijklmnop'
+
+
+def _cmap_obj(cmap):
+    """色阶名转对象。新旧 matplotlib 的取法不同，包一层。"""
+    if not isinstance(cmap, str):
+        return cmap
+    try:
+        from matplotlib import colormaps
+
+        return colormaps.get(cmap)
+    except (ImportError, AttributeError):
+        return _plt().get_cmap(cmap)
+
+
+def _index_map(scores, order=None):
+    """每份文档的指数与等级。
+
+    曲面只给形状，分表只给九个一级得分，单看这两样判断不出整体水平。总分
+    与等级一并算出来直接印在图上，读者不必再翻另一张表才能下判断。
+    """
+    from ._index import grade, pmc_index
+
+    idx = pmc_index(scores, order=order)
+    lab = grade(idx)
+    return {str(d): (float(v), str(l)) for d, v, l in
+            zip(idx['doc_id'].tolist(), idx['pmc'].tolist(), lab['label'].tolist())}
+
+
+def _fmt_score(value, fmt='%.2f'):
+    if value is None or not np.isfinite(value):
+        return '缺'
+    return fmt % float(value)
+
+
+def _dim_table(fig, rect, grid, dims, conf, sz, lang, mark, fmt='%.2f'):
+    """左侧九维分表，按列填充的次序摆成三行三列。
+
+    九个一级变量在三维图上只靠刻度认不出来，格点标签又会互相压住，所以
+    单独占一栏：格内写编号与分值，表底写指数与等级。这一栏由调用方从画布
+    里划出来，表不会压到曲面上。
+    """
+    tab = fig.add_axes(rect)
+    tab.set_xlim(0.0, 1.0)
+    tab.set_ylim(0.0, 1.0)
+    tab.set_xticks([])
+    tab.set_yticks([])
+    tab.patch.set_facecolor(conf['panel'])
+    tab.patch.set_alpha(0.92)
+    for side in tab.spines.values():
+        side.set_color(conf['faint'])
+        side.set_linewidth(0.6)
+    tab.text(0.5, 0.93, _style.t('pmc.dim_score', lang), ha='center', va='center',
+             fontsize=sz['small'], color=conf['muted'],
+             fontproperties=_font(sz['small']))
+    for i in range(3):
+        for j in range(3):
+            dim = dims[j * 3 + i]
+            cx = 0.17 + 0.33 * j
+            # 编号靠格心右缘、分值靠左缘，两串字不挤在一起，列也拉得开
+            tab.text(cx - 0.02, 0.72 - 0.195 * i, dim, ha='right', va='center',
+                     fontsize=sz['small'], color=conf['muted'],
+                     fontproperties=_font(sz['small']))
+            tab.text(cx + 0.015, 0.72 - 0.195 * i, _fmt_score(grid[i, j], fmt),
+                     ha='left', va='center', fontsize=sz['small'],
+                     color=conf['ink'], fontproperties=_font(sz['small']))
+    if mark and mark[0] is not None:
+        tab.text(0.5, 0.11, '%s %.2f  %s' % (_style.t('pmc.index', lang), mark[0], mark[1]),
+                 ha='center', va='center', fontsize=sz['small'],
+                 color=conf['ink'],
+                 fontproperties=_font(sz['small'], 'bold'))
+    return tab
+
+
+def _draw3d(ax, grid, dims, conf, sz, opts, lang, label_offset):
+    """在一根三维轴上画完一张曲面，返回色条用的 mappable。"""
+    cmap = opts['cmap']
+    zlo, zhi = opts['zlim']
+    fine = _catmull_rom(grid, factor=opts['factor'])
+    n = fine.shape[0]
+    axis = np.linspace(0.0, 2.0, n)
+    X, Y = np.meshgrid(axis, axis)
+
+    surf = ax.plot_surface(X, Y, fine, cmap=cmap, vmin=0.0, vmax=1.0, linewidth=0,
+                           antialiased=True, alpha=0.96, rstride=1, cstride=1,
+                           shade=True)
+    if opts['mesh']:
+        # 面本身颜色过渡平缓，低谷与高原的界线读不出来，靠细网线给一层等高提示
+        ax.plot_wireframe(X, Y, fine, rstride=1, cstride=1, color=opts['mesh_color'],
+                          linewidth=0.35, alpha=opts['mesh_alpha'])
+    if opts['floor']:
+        # 投影板压浅，做地板而不是第二张图，避免与曲面抢视线
+        ax.contourf(X, Y, fine, levels=opts['levels'], zdir='z', offset=zlo,
+                    cmap=cmap, alpha=0.15, antialiased=False)
+    if opts['contour']:
+        ax.contour(X, Y, fine, levels=opts['levels'], zdir='z', offset=zlo,
+                   cmap=cmap, linewidths=0.5, alpha=0.5)
+    if opts['markers']:
+        gx, gy = np.meshgrid([0, 1, 2], [0, 1, 2])
+        gz = np.nan_to_num(grid, nan=zlo)
+        ax.scatter(gx.ravel(), gy.ravel(), gz.ravel(), s=13, c='white',
+                   edgecolors=conf['ink'], linewidths=0.5, depthshade=False,
+                   zorder=6)
+    if opts['labels']:
+        from matplotlib import patheffects as pe
+
+        cmap_obj = _cmap_obj(cmap)
+        for i in range(3):
+            for j in range(3):
+                v = grid[i, j]
+                if not np.isfinite(v):
+                    continue
+                ink = matrix_text_color(cmap_obj, v, 0.0, 1.0, dark=conf['ink'])
+                halo = conf['panel'] if ink == conf['ink'] else conf['ink']
+                ax.text(j, i, min(float(v) + 0.06, zhi),
+                        '%s %s' % (dims[j * 3 + i], opts['fmt'] % v),
+                        ha='center', va='bottom', fontsize=sz['small'], color=ink,
+                        fontproperties=_font(sz['small']), zorder=7,
+                        path_effects=[pe.withStroke(linewidth=2.0, foreground=halo)])
+
+    # 刻度只承担行列定位：九个变量各占一格，三根刻度分别标 X3 与 X1 起头
+    # 的写法会让读者以为一格里只有一个变量，所以改回 1、2、3
+    ax.set_xlim(0.0, 2.0)
+    ax.set_ylim(0.0, 2.0)
+    ax.set_zlim(zlo, zhi)
+    ax.set_xticks([0, 1, 2])
+    ax.set_yticks([0, 1, 2])
+    ax.set_xticklabels(['1', '2', '3'])
+    ax.set_yticklabels(['1', '2', '3'])
+    ax.set_xlabel(_style.t('pmc.col', lang), fontproperties=_font(sz['small']),
+                  color=conf['muted'], labelpad=4)
+    ax.set_ylabel(_style.t('pmc.row', lang), fontproperties=_font(sz['small']),
+                  color=conf['muted'], labelpad=4)
+    # z 轴名与色条名重复，只留色条那一个
+    ax.set_zlabel('')
+    ax.set_zticks([0.0, 0.2, 0.4, 0.6, 0.8, 1.0])
+    ax.tick_params(axis='both', labelsize=sz['tick'], pad=label_offset * 10,
+                   colors=conf['muted'])
+    for lab in list(ax.get_xticklabels()) + list(ax.get_yticklabels()) + \
+            list(ax.get_zticklabels()):
+        lab.set_fontproperties(_font(sz['tick']))
+        lab.set_color(conf['muted'])
+
+    # 三维轴的三块背景面板在浅底上很扎眼，统一压成透明，只留网格；
+    # 深色方案下画布本身就是 panel 色，面板一并填成同色，免得留一圈浅框
+    dark = _style._is_dark(conf)
+    pane = conf['panel'] if dark else (1.0, 1.0, 1.0, 0.0)
+    for axis3 in (ax.xaxis, ax.yaxis, ax.zaxis):
+        axis3.pane.set_facecolor(pane)
+        axis3.pane.set_alpha(1.0 if dark else 0.0)
+        axis3.pane.set_edgecolor(conf['spine'])
+        axis3.line.set_color(conf['spine'])
+        axis3.line.set_linewidth(0.7)
+        axis3._axinfo['grid']['color'] = conf['faint']
+        axis3._axinfo['grid']['linewidth'] = 0.5
+    return surf
+
+
+def _colorbar3d(fig, mappable, ax, conf, sz, lang, own_fig=True):
+    cb = fig.colorbar(mappable, ax=ax, fraction=0.030 if own_fig else 0.040,
+                      pad=0.105 if own_fig else 0.13,
+                      shrink=0.58 if own_fig else 0.46, aspect=20)
+    cb.ax.tick_params(labelsize=sz['small'], length=2, width=0.6)
+    for lab in cb.ax.get_yticklabels():
+        lab.set_fontproperties(_font(sz['small']))
+    # 竖排标签与刻度同列，字一多就被裁；改放色条顶部当标题
+    cb.ax.set_title(_style.t('pmc.surface_z', lang),
+                    fontproperties=_font(sz['small'] + 0.4),
+                    color=conf['muted'], pad=13, loc='left')
+    cb.outline.set_linewidth(0.5)
+    cb.outline.set_edgecolor(conf['faint'])
+    return cb
+
+
+def _faceted_3d(res, docs, dims, names, marks, conf, sz, lang, opts, figsize,
+                elev, azim, colorbar, footer, subtitle, panel, dpi):
+    """多政策拼版：两列排开，共享 z 轴与一条色条，逐格编号。"""
+    n = len(docs)
+    cols = 1 if n == 1 else 2
+    rows = int(np.ceil(n / float(cols)))
+    plt = _plt()
+    fig = plt.figure(figsize=(figsize[0] * cols * 0.96, figsize[1] * rows * 0.94))
+    fig.set_dpi(dpi or _style.cfg()['dpi'])
+    axes = []
+    mappable = None
+    for k in range(n):
+        ax = fig.add_subplot(rows, cols, k + 1, projection='3d')
+        ax.view_init(elev=elev, azim=azim)
+        if _style._is_dark(conf):
+            # 深色方案只换前景色不换底，浅字落白底读不出来
+            _style._paint_dark(ax, conf)
+        try:
+            ax.set_box_aspect((1.0, 1.0, 0.85))
+        except AttributeError:
+            pass
+        mappable = _draw3d(ax, res['grid'][k], dims, conf, sz, opts, lang, 0.06)
+        mark = marks.get(docs[k], (None, ''))
+        # 拼版每格幅面小，副标题另起一行会压到下格，指数与等级并进标题一行
+        head = docs[k] if mark[0] is None else '%s   %.2f  %s' % (
+            docs[k], mark[0], mark[1])
+        ax.set_title(head, fontproperties=_font(sz['label'], 'bold'), pad=8)
+        pos = ax.get_position()
+        letter = panel if (panel and n == 1) else _PANEL_LETTERS[k]
+        fig.text(pos.x0 + 0.008, pos.y1 + 0.006, '(%s)' % letter,
+                 ha='left', va='bottom', fontsize=sz['label'], color=conf['ink'],
+                 fontproperties=_font(sz['label']))
+        axes.append(ax)
+    if colorbar and mappable is not None:
+        mappable.set_clim(0.0, 1.0)
+        cb = fig.colorbar(mappable, ax=axes, fraction=0.020, pad=0.02,
+                          shrink=0.46, aspect=22)
+        cb.ax.tick_params(labelsize=sz['small'], length=2, width=0.6)
+        for lab in cb.ax.get_yticklabels():
+            lab.set_fontproperties(_font(sz['small']))
+        cb.ax.set_title(_style.t('pmc.surface_z', lang),
+                        fontproperties=_font(sz['small'] + 0.4),
+                        color=conf['muted'], pad=10, loc='left')
+        cb.outline.set_linewidth(0.5)
+        cb.outline.set_edgecolor(conf['faint'])
+    if names:
+        text = '   '.join('%s %s' % (d, names.get(d, '')) for d in dims)
+        fig.text(0.5, 0.02, text, ha='center', va='bottom', fontsize=sz['small'],
+                 color=conf['muted'], fontproperties=_font(sz['small']))
+    fig.subplots_adjust(bottom=0.09, top=0.92, left=0.02, right=0.86,
+                        wspace=0.06, hspace=0.20)
+    return fig, axes
+
+
 def plot_surface3d(scores, doc=None, order=None, ax=None, cmap=None,
-                   title=None, figsize=(5.4, 4.6), elev=28.0, azim=-58.0,
+                   title=None, figsize=(5.6, 4.8), elev=None, azim=None,
                    factor=8, contour=True, colorbar=True, markers=True,
-                   zlim=(0.0, 1.0), lang=None, style=None, fontsize=None,
-                   dpi=None, label_offset=0.06, footer='auto'):
-    """单个文档的PMC三维曲面。
+                   zlim=(-0.02, 1.02), lang=None, style=None, fontsize=None,
+                   dpi=None, label_offset=0.06, footer='auto',
+                   table=True, labels=False, label_fmt='%.2f', mesh=True,
+                   floor=True, levels=5, view='iso', subtitle=True,
+                   panel=None, faceted=False):
+    """单个文档的PMC三维曲面，自带分表与结论。
 
     九个一级变量按列填入3×3网格，行方向为 X1 至 X3 的次序，列方向为 X1、
     X4、X7 起头。格点按原值标出，格点之间用双三次插值连接，只影响呈现，
     不改变分值。
+
+    可读性分三层：曲面给形状，网格线与地板投影给高差，左上分表给九个
+    一级得分与指数等级。读者不离开这张图也能把结论读完。
 
     Parameters
     ----------
@@ -270,33 +505,52 @@ def plot_surface3d(scores, doc=None, order=None, ax=None, cmap=None,
     order : list of str
         九维顺序，按列填充。跨批次必须给。
     ax : mpl_toolkits.mplot3d Axes, optional
-        给定则画在该轴。传入二维轴会报错。
+        给定则画在该轴。传入二维轴会报错。拼版时不能传。
     cmap : str, optional
-        曲面色阶，缺省取当前配色的双向色阶。
+        曲面色阶，缺省取当前配色的曲面顺序色阶。参考图那种灰度传 gray。
     title : str, optional
     figsize : tuple
         三维图的宽高比建议保持在 1.2 左右，扁平画布会把 z 轴压扁。
-    elev, azim : float
-        视角俯仰与方位角。默认值让九个格点错开，不互相遮挡。
+    elev, azim : float, optional
+        视角俯仰与方位角。缺省按 view 预设，显式给值则覆盖预设。
     factor : int
         插值倍率。3×3 取 8 得到 17×17 的网格，再高对观感没有增益。
     contour : bool
-        是否在底面投影等高线，起伏的高低位靠它读得更快。
+        是否在底面投影等高线。
     colorbar : bool
     markers : bool
-        是否在原始格点位置打点。插值面会把九个点糊成连续曲面，打点保留
-        可核对的位置。
+        是否在原始格点位置打点，插值面会把九个点糊成连续曲面。
     zlim : tuple
-        z 轴范围。缺省固定 0 到 1，跨文档对比时才可比。
+        z 轴范围。上下各留一点余量，贴底的格点不会被轴面切掉。
     label_offset : float
         坐标轴刻度标签离轴的间距。
     footer : {'auto', True, False}
-        是否在图底列出九个维度名。auto 只在函数自建画布时列，嵌进子图时
-        不列，否则多张子图会把同一行字叠印在一起。
+        是否在图底列出九个维度名。auto 只在函数自建画布时列。
+    table : bool
+        是否画左上角九维分表。拼版每格不画，避免压住曲面。
+    labels : bool
+        是否在格点旁写维度号与分值。
+    label_fmt : str
+        分值格式。
+    mesh : bool
+        是否在曲面上加细网格线。
+    floor : bool
+        是否在底面铺投影板。
+    levels : int
+        投影板与等高线的级数。
+    view : {'iso', 'front', 'top'}
+        视角预设。front 把曲面转到正面，适合读左右差异；top 近似俯视。
+    subtitle : bool
+        是否在标题下印指数与等级。
+    panel : str, optional
+        面板编号，只写字母，括号由函数补。
+    faceted : bool
+        多文档时开启拼版，两列排开，共享 z 轴与一条色条。
 
     Returns
     -------
     (figure, axes)
+        非拼版时返回单根三维轴，拼版时返回轴列表。
     """
     from mpl_toolkits.mplot3d import Axes3D  # noqa: F401
     from ._surface import surface
@@ -305,106 +559,95 @@ def plot_surface3d(scores, doc=None, order=None, ax=None, cmap=None,
     sz = _sizes(fontsize)
     cmap = cmap or conf['surface']
     res = surface(scores, order=order)
-    docs = res['doc_ids']
+    docs = [str(d) for d in res['doc_ids']]
     if not docs:
         raise ValueError('得分表为空')
-    target = 0 if doc is None else docs.index(str(doc))
-    grid = res['grid'][target]
     dims = res['order']
+    names = _names_of(scores)
+    marks = _index_map(scores, order=order) if (subtitle or table or faceted) else {}
+    preset = _VIEWS.get(view, _VIEWS['iso'])
+    elev_v = preset[0] if elev is None else float(elev)
+    azim_v = preset[1] if azim is None else float(azim)
+    opts = {'cmap': cmap, 'factor': int(factor), 'mesh': bool(mesh),
+            'mesh_color': conf['faint'] if _style._is_dark(conf) else conf['ink'],
+            'mesh_alpha': 0.34 if _style._is_dark(conf) else 0.16,
+            'floor': bool(floor), 'contour': bool(contour), 'levels': int(levels),
+            'markers': bool(markers), 'labels': bool(labels), 'fmt': label_fmt,
+            'zlim': (float(zlim[0]), float(zlim[1]))}
 
+    if faceted and len(docs) > 1:
+        if ax is not None:
+            raise ValueError('拼版按文档数自建画布，不能再传入 ax')
+        return _faceted_3d(res, docs, dims, names, marks, conf, sz, lang, opts,
+                           figsize, elev_v, azim_v, colorbar, footer, subtitle,
+                           panel, dpi)
+
+    target = 0 if doc is None else docs.index(str(doc))
+    label = docs[target]
+    grid = res['grid'][target]
     own_fig = ax is None
+    banner = None
     if own_fig:
-        fig = _plt().figure(figsize=figsize)
+        plt = _plt()
+        fig = plt.figure(figsize=figsize)
         fig.set_dpi(_style.cfg()['dpi'])
-        ax = fig.add_subplot(111, projection='3d')
+        # 分表单独占左栏，三维轴只能从栏右侧起。三维轴的纵横比在绘制时
+        # 会重算位置，靠 set_position 让不开，必须一开始就把轴放在右半边
+        if table:
+            ax = fig.add_axes([0.30, 0.09, 0.56, 0.80], projection='3d')
+            banner = [0.03, 0.50, 0.235, 0.36]
+        else:
+            ax = fig.add_axes([0.05, 0.08, 0.80, 0.82], projection='3d')
     else:
-        fig = ax.figure
         if not hasattr(ax, 'plot_surface'):
             raise ValueError('plot_surface3d 需要三维轴，二维轴无法画曲面')
+        fig = ax.figure
     if dpi:
         fig.set_dpi(dpi)
-
-    fine = _catmull_rom(grid, factor=factor)
-    n = fine.shape[0]
-    xs = np.linspace(0, 2, n)
-    ys = np.linspace(0, 2, n)
-    X, Y = np.meshgrid(xs, ys)
-
-    surf = ax.plot_surface(X, Y, fine, cmap=cmap, vmin=0.0, vmax=1.0,
-                           linewidth=0, antialiased=True, alpha=0.96,
-                           rstride=1, cstride=1, shade=True)
-    if contour:
-        ax.contour(X, Y, fine, levels=8, zdir='z', offset=zlim[0],
-                   cmap=cmap, linewidths=0.6, alpha=0.55)
-    if markers:
-        gx, gy = np.meshgrid([0, 1, 2], [0, 1, 2])
-        gz = np.nan_to_num(grid, nan=zlim[0])
-        ax.scatter(gx.ravel(), gy.ravel(), gz.ravel(), s=13, c='white',
-                   edgecolors=conf['ink'], linewidths=0.5, depthshade=False,
-                   zorder=6)
-
-    ax.set_xlabel('', labelpad=-2)
-    ax.set_ylabel('', labelpad=-2)
-    # z 轴标签与色条标签重复，只留色条那一个，z 轴让给刻度
-    ax.set_zlabel('')
-    ax.set_zlim(*zlim)
-    ax.set_xticks([0, 1, 2])
-    ax.set_yticks([0, 1, 2])
-    # 刻度写维度编号，含义看标题旁与脚注；九个四字名贴在三根轴上必然重叠
-    ax.set_xticklabels([dims[j * 3 + 2] for j in range(3)])
-    ax.set_yticklabels([dims[j * 3] for j in range(3)])
-    ax.tick_params(axis='both', labelsize=sz['tick'], pad=label_offset * 10,
-                   colors=conf['muted'])
-    for lab in list(ax.get_xticklabels()) + list(ax.get_yticklabels()) + \
-            list(ax.get_zticklabels()):
-        lab.set_fontproperties(_font(sz['tick']))
-        lab.set_color(conf['muted'])
-    ax.set_zticks([0.0, 0.2, 0.4, 0.6, 0.8, 1.0])
-    ax.view_init(elev=elev, azim=azim)
-
-    # 三维轴的三块背景面板在浅底上很扎眼，统一压成透明，只留网格
-    for axis in (ax.xaxis, ax.yaxis, ax.zaxis):
-        axis.pane.set_facecolor((1.0, 1.0, 1.0, 0.0))
-        axis.pane.set_edgecolor((1.0, 1.0, 1.0, 0.0))
-        axis.line.set_color(conf['spine'])
-        axis.line.set_linewidth(0.7)
-        axis._axinfo['grid']['color'] = conf['faint']
-        axis._axinfo['grid']['linewidth'] = 0.5
-
-    names = _names_of(scores)
-    head = title if title is not None else '%s %s' % (
-        _style.t('pmc.surface3d', lang), docs[target])
-    # 三维轴的标题按轴的包围盒定位，pad 给小了会切到字顶
-    ax.set_title(head, fontproperties=_font(sz['title'], 'bold'),
-                 pad=12 if not own_fig else 6)
+    if _style._is_dark(conf):
+        # 深色方案只换前景色不换底，浅字落白底读不出来
+        _style._paint_dark(ax, conf)
+    ax.view_init(elev=elev_v, azim=azim_v)
     try:
-        # 立方体默认等比，z 轴被压扁成一条，纵向起伏读不出来
-        ax.set_box_aspect((1.0, 1.0, 0.72))
+        ax.set_box_aspect((1.0, 1.0, 0.85))
     except AttributeError:
         pass
+
+    surf = _draw3d(ax, grid, dims, conf, sz, opts, lang, label_offset)
+    head = title if title is not None else '%s %s' % (
+        _style.t('pmc.surface3d', lang), label)
+    # 主副标题都按轴的包围盒定位：三维轴的标题本来就按轴框算位置，
+    # 副标题若压在同一处会与主标题叠印，必须让开一行
+    ax.set_title('')
+    pos = ax.get_position()
+    fig.text(pos.x0 + pos.width / 2.0, pos.y1 + 0.052, head, ha='center',
+             va='bottom', fontsize=sz['title'], color=conf['ink'],
+             fontproperties=_font(sz['title'], 'bold'))
+    mark = marks.get(label, (None, ''))
+    if subtitle and mark[0] is not None:
+        fig.text(pos.x0 + pos.width / 2.0, pos.y1 + 0.020,
+                 '%s %.2f  %s' % (_style.t('pmc.index', lang), mark[0], mark[1]),
+                 ha='center', va='bottom', fontsize=sz['small'],
+                 color=conf['muted'], fontproperties=_font(sz['small']))
+    if table:
+        _dim_table(fig, banner or [pos.x0 + 0.012, pos.y1 - 0.30 * pos.height,
+                                  0.26 * pos.width, 0.26 * pos.height],
+                   grid, dims, conf, sz, lang, mark, label_fmt)
+    if panel:
+        fig.text(pos.x0 + pos.width / 2.0, pos.y0 - 0.02, '(%s)' % panel,
+                 ha='center', va='top', fontsize=sz['label'], color=conf['ink'],
+                 fontproperties=_font(sz['label']))
     if colorbar:
-        # 子图里给色条留更窄的份额，否则色条挤掉曲面本身的宽度
-        cb = fig.colorbar(surf, ax=ax, fraction=0.030 if own_fig else 0.040,
-                          pad=0.105 if own_fig else 0.13,
-                          shrink=0.56 if own_fig else 0.44, aspect=20)
-        cb.ax.tick_params(labelsize=sz['small'], length=2, width=0.6)
-        for lab in cb.ax.get_yticklabels():
-            lab.set_fontproperties(_font(sz['small']))
-        # 竖排标签与刻度同列，字一多就被裁；改放色条顶部当标题
-        cb.ax.set_title(_style.t('pmc.surface_z', lang),
-                        fontproperties=_font(sz['small'] + 0.4),
-                        color=conf['muted'], pad=13, loc='left')
-        cb.outline.set_linewidth(0.5)
-        cb.outline.set_edgecolor(conf['faint'])
+        _colorbar3d(fig, surf, ax, conf, sz, lang, own_fig=own_fig)
 
     show_footer = own_fig if footer == 'auto' else bool(footer)
     if names and show_footer:
         # 九个维度名贴在三根轴上必然互相压，统一放图底一行
         text = '   '.join('%s %s' % (d, names.get(d, '')) for d in dims)
-        fig.text(0.5, 0.035, text, ha='center', va='bottom',
+        fig.text(0.5, 0.03, text, ha='center', va='bottom',
                  fontsize=sz['small'], color=conf['muted'],
                  fontproperties=_font(sz['small']))
-        fig.subplots_adjust(bottom=0.16)
+        fig.subplots_adjust(bottom=0.15)
     return fig, ax
 
 
