@@ -32,6 +32,15 @@
     return o;
   }
 
+  // 演变图的固定留白最多：段名、篇数、图例两行加图注一路排到画布底。
+  // 画布被窗口压矮时，宁可把图区压薄，也不能让下面那一摞挤出画布、互相压字，
+  // 所以这一张的下限只留 12 像素，不套 40 的那条通用下限
+  function flowBox(v, l, t, r, b) {
+    var o = { x: l, y: t, w: Math.max(v.w - l - r, 40), h: Math.max(v.h - t - b, 12) };
+    v.boxRect = o;
+    return o;
+  }
+
   // 画布内的说明文字统一走这里，字号跟随主查看器的字号档位
   // 空态提示只有一行，直接写在左上角，不参与页脚排版
   function caption(v, text, x, y) {
@@ -143,11 +152,21 @@
         ctx.fillStyle = v.palette[r % v.palette.length];
         ctx.fillRect(ox + cw * k + 1, oy + cw * r + 1, cw - 2, cw - 2);
         ctx.globalAlpha = 1;
-        if (cw >= 46) {
+        // 格值随格子大小自适应：字号按边长定，量完放得下就写，放不下先退到一位小数，
+        // 仍放不下才省。原先以 46 像素一刀切，K 稍大整块矩阵就不写数，读者只能按深浅猜
+        var lab = num(sim, 2);
+        var fsV = Math.min(13, Math.max(4.5, cw * 0.34));
+        fsV = Math.min(fsV * (v.fontScale || 1), cw * 0.52);
+        ctx.font = v.fntPx('500', fsV);
+        var tw = ctx.measureText(lab).width;
+        if (tw > cw - 2) {
+          lab = num(sim, 1);
+          tw = ctx.measureText(lab).width;
+        }
+        if (tw <= cw - 1) {
           ctx.fillStyle = r === k ? '#ffffff' : v.S.labelInk;
-          ctx.font = v.fnt('500', 10);
           ctx.textAlign = 'center';
-          ctx.fillText(num(sim, 2), ox + cw * (k + 0.5), oy + cw * (r + 0.5));
+          ctx.fillText(lab, ox + cw * (k + 0.5), oy + cw * (r + 0.5));
         }
       }
       ctx.textAlign = 'right';
@@ -343,7 +362,46 @@
   };
 
   // 主题演变按口径分派：单模型切成色带河流，分阶段对齐画成桑基
+  // 导出图区固定 3:2，屏幕画布却跟着窗口与侧栏走，宽扁得多，同一张河流图在线看与导出的比例
+  // 对不上，带子被压塌、上下留白也不一样。这里只改在线：内容画进居中的 3:2 卡片，
+  // 卡片以外留白，导出路径本来就是 3:2，原样直出
+  var FLOW_ASPECT = 1.5;
+
+  function flowCard(v) {
+    if (v.exportMode) { return null; }
+    var ch = Math.min(v.h, v.w / FLOW_ASPECT);
+    var cw0 = ch * FLOW_ASPECT;
+    // 画布本身已经贴着 3:2 时按整张画，不给自己多围一圈边
+    if (cw0 > v.w - 2 && ch > v.h - 2) { return null; }
+    return { x: (v.w - cw0) / 2, y: (v.h - ch) / 2, w: cw0, h: ch,
+             keepW: v.w, keepH: v.h };
+  }
+
   V.flow = function (v) {
+    var card = flowCard(v);
+    if (!card) { return V.flowInner(v); }
+    var ctx = v.ctx;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(card.x, card.y, card.w, card.h);
+    ctx.clip();
+    ctx.translate(card.x, card.y);
+    v.w = card.w;
+    v.h = card.h;
+    try {
+      V.flowInner(v);
+    } finally {
+      v.w = card.keepW;
+      v.h = card.keepH;
+      ctx.restore();
+    }
+    // 卡片边框最后画，不参与裁剪，读者一眼能看出这块就是导出图的图区
+    ctx.strokeStyle = v.S.line || 'rgba(0,0,0,0.08)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(card.x + 0.5, card.y + 0.5, card.w - 1, card.h - 1);
+  };
+
+  V.flowInner = function (v) {
     var fl = v.views.flow || {};
     if ((fl.mode || 'aligned') === 'single') { return V.flowStream(v); }
     return V.flowSankey(v);
@@ -365,13 +423,15 @@
                             'One model; ribbon width is the topic mean share per slice, '
                             + 'each slice sums to 1, so there are no births or deaths'), 66);
     var rowH = 15 * v.fontScale;
+    // 主题数先取：图例行数与底部留白都要按它算，取晚了 legendRows 读到的是 undefined，
+    // 十二个主题以上会被压成一行，两行图例叠在一起
+    var k = nodes[0].length;
     // 底部两行：段名与篇数，下面一行放图例。图例进画布，色带里就不再写字
     var legendRows = k > 8 ? 2 : 1;
     var labH = 15 * v.fontScale + 16 + legendRows * rowH + 16;
-    var area = box(v, 56, 46, 46, labH + 20 + cap.h + 12);
+    var area = flowBox(v, 56, 46, 46, labH + 20 + cap.h + 12);
     var top = area.y + area.h * 0.06, bot = area.y + area.h * 0.94;
     var hgt = bot - top;
-    var k = nodes[0].length;
     var col = function (i, j) {
       var nd = (nodes[i] || [])[j] || {};
       var c = (nd.c === undefined ? j : nd.c) % v.palette.length;
@@ -600,7 +660,7 @@
     var cap = capBox(v, capText, 66);
     var labH = 15 * v.fontScale + 16;
     // 右边界留出短标签的位置，最后一列的标签也挂右侧，五列口径一致
-    var area = box(v, 34, 40, 116, labH + 12 + cap.h + 10);
+    var area = flowBox(v, 34, 40, 116, labH + 12 + cap.h + 10);
     // 分阶段对齐的列比等分切片多，占满可用高度，只在上下留一点呼吸
     var b = { x: area.x, y: area.y + area.h * 0.06, w: area.w, h: area.h * 0.84 };
     var colW = Math.max(14, Math.min(42, b.w / (n * 2.6)));

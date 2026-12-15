@@ -71,7 +71,11 @@ def _cluster(distance):
 
 
 def _doc_map(doc_topic_dists, max_docs, random_state, with_theta=True):
-    """UMAP embedding of the document-topic simplex, subsampled for speed.
+    """UMAP embedding of the document-topic simplex.
+
+    ``max_docs`` 缺省为 None，全量文档都参与嵌入；只有显式给上限时才按固定种子抽样。
+    上限的取舍交给调用方，图与导出表始终用同一批文档，行序与下标保持对应。
+    语料上万时不建议全量画：UMAP 的邻域搜索是 O(n log n)，页面也要装下每个点的坐标。
 
     ``with_theta`` 把抽样到的文档主题矩阵一并返回，即每篇文档一行 K 个概率。
     图和导出的 CSV 用的是同一批文档，行序、下标都对得上；关掉能省页面体积。
@@ -872,7 +876,7 @@ def topic_coherence_scores(model=None, topics=None, corpus=None, texts=None,
 
 
 def prepare_views(topic_term_dists, doc_topic_dists, vocab, term_frequency=None,
-                  corpus=None, max_docs=4000, top_terms=40,
+                  corpus=None, max_docs=None, top_terms=40,
                   min_cooccur=6, random_state=42, id2word=None,
                   cloud_terms=60, stage_models=None, stage_corpora=None,
                   stage_shares=None, stage_labels=None, match_threshold=0.30,
@@ -906,6 +910,8 @@ def prepare_views(topic_term_dists, doc_topic_dists, vocab, term_frequency=None,
 
     ``docmap_theta`` 决定是否把抽样文档的主题矩阵放进页面，导出「文档×主题」
     那张表要用它；关掉页面体积更小，但文档分布只能导坐标与主导主题。
+    ``max_docs`` 缺省不给，全部文档都进 UMAP，图上的点数就是语料篇数；
+    语料上万时显式给个上限才抽样，抽样数会写进图注。
     ``coherence`` 接收 :func:`topic_coherence_scores` 的返回值，给了就写进
     payload，气泡图导出的词表会多一列该主题的一致性分数。
     """

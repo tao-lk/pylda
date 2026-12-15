@@ -10,7 +10,7 @@
 
 除包名外，模块路径、类名、方法签名、参数默认值、属性与数值行为均与gensim一致，既有代码仅需将`gensim`替换为`pylda`，其余部分无需改动。可视化独立为`pylda.vis`，`import pylda.vis`不再加载pyLDAvis。
 
-包版本由`pylda.__version__`给出，与上游4.4.0解耦，按本包节奏递增，当前为0.2.22。`utils.gensim_version`为同值别名，名称沿用上游，不作改动。
+包版本由`pylda.__version__`给出，与上游4.4.0解耦，按本包节奏递增，当前为0.2.23。`utils.gensim_version`为同值别名，名称沿用上游，不作改动。
 
 ![主题气泡图](https://raw.githubusercontent.com/tao-lk/pylda/main/images/bubble.png)
 
@@ -285,7 +285,7 @@ html = pylda.vis.prepared_data_to_html(data, lang="zh", views=views,
 | `stage_labels` | None | 各段名称，默认`第 1 段` |
 | `match_threshold` | 0.30 | 余弦低于此值不连边，记为消亡或新生；同时要求不低于两侧最佳匹配的三成 |
 | `time_slices`、`n_slices` | None、4 | `single`模式的时间标签或等分段数 |
-| `max_docs` | 4000 | 文档分布最大绘制篇数，固定种子抽样 |
+| `max_docs` | None | 文档分布绘制的篇数上限，缺省不设限，语料有几千篇时图上的点数就是全量；显式给数才按种子抽样 |
 | `top_terms`、`min_cooccur` | 40、6 | 共现网络节点数与边的最小共现次数 |
 | `cloud_terms` | 60 | 每个主题的词云候选词数 |
 | `docmap_theta` | True | 是否把文档主题矩阵写进页面，导出「文档×主题」表要用 |
@@ -396,7 +396,7 @@ PNG按2倍像素合成，只保留标题、副标题与图形本身，图注与�
 | 气泡图 | `topic_terms` | term, category, freq, total, prob, logprob, loglift | 只导各主题词表，不含全局占位行；给了`coherence`时多一列`coherence_<度量>` |
 | 主题相似度 | `topic_similarity` | 首列主题号，其余K列主题号 | K行K列，格值是1减JS散度，对角线恒为1，可由`sqrt(1-sim)`还原距离 |
 | 层次聚类 | `topic_cluster` | step, left, right, distance, size, members | 一步一行，`distance`是原始平均连接距离，叶子记`T<主题号>`，内部节点记`C<步数>` |
-| 文档分布 | `doc_topic` | doc_index, 各主题概率, dom_topic, confidence, x, y | 行数与图上点数一致，受`max_docs`控制 |
+| 文档分布 | `doc_topic` | doc_index, 各主题概率, dom_topic, confidence, x, y | 行数与图上点数一致，缺省全量，显式给`max_docs`才抽样 |
 | 主题演变 | `topic_flow` | slice_index, slice, topic_id, chain, share, top_terms | 长表，透视即成主题乘时间段；主题号跨段不通用，认链看`chain` |
 | 关键词共现 | `topic_cooccurrence` | subnet, source, target, npmi, cooccur, mix, cosine, cross_topic, source_freq, target_freq | 导当前下拉档，主题子网记`T<主题号>`，全局网记`global` |
 | 主题词云 | `topic_words` | topic_id, rank, term, weight | 一行一个词，`weight`是主题内概率，`rank`从1起 |
@@ -427,10 +427,10 @@ html = prepared_data_to_html(data, views=views)
 | 页签 | 数据 | 画法 |
 | --- | --- | --- |
 | 气泡图 | `prepare`原有产物 | 主视图，交互不变 |
-| 主题相似度 | 主题词分布的JS散度 | 方阵热力图，格内标`1`减散度，对角线恒为`1` |
+| 主题相似度 | 主题词分布的JS散度 | 方阵热力图，格内标`1`减散度，字号按格子边长自适应，装不下才退到一位小数或省略 |
 | 层次聚类 | 同上的距离矩阵 | 平均连接，叶子为主题号 |
-| 文档分布 | 文档主题向量 | `pylda.umap`降至二维散点，颜色编码主题，透明度编码置信度 |
-| 主题演变 | 单模型分片或各段独立训练 | `single`画连续色带河流，`aligned`画桑基 |
+| 文档分布 | 文档主题向量 | `pylda.umap`降至二维散点，颜色编码主题，透明度编码置信度，默认不抽样 |
+| 主题演变 | 单模型分片或各段独立训练 | `single`画连续色带河流，`aligned`画桑基；在线按导出图区的3:2出图 |
 | 关键词共现 | 共现计数与PPMI词向量 | 全局档按频次与排他度混合选40词，边权融合NPMI与余弦，分组力导向布局 |
 | 主题词云 | 每主题至多60候选词 | 一主题一格，字号按概率非线性映射，形状可下拉切换 |
 
@@ -471,7 +471,9 @@ print(flow["born"], flow["died"])
 若干口径说明：
 
 - UMAP用包内`pylda.umap`，邻域数按`max(2, min(15, 文档数 - 1))`收敛，`min_dist=0.12`，固定种子
-- 文档分布默认最多4000篇，随机抽样，抽样数与总数在图注中标明
+- 文档分布默认全量绘制，语料有几千篇时图上点数就是篇数；显式给`max_docs`才按固定种子抽样，抽样数与总数写进图注
+- 演变图在线按导出图区的3:2居中出图，宽画布两侧留白并描一圈细边框，窄画布上下留白；导出图本身就是3:2，不参与这一步
+- 画布被窗口压矮时，演变图把段名、图例与图注的位置先算好再定图区，宁可图矮也不让文字互相压住
 - 演变图两种口径的带宽含义不同：`single`不画边，宽度直接取该主题在该片的平均占比；`aligned`按源节点归一，一个主题可出多条边。两者都先把每片占比归一到和为1
 - 共现网络同篇文档内每对词记一次，单篇最多取400个命中词，线宽取融合值而非共现次数
 - 布局由圆周起步而非随机撒点，收尾按2%与98%分位裁剪

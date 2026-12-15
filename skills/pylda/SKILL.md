@@ -1,6 +1,6 @@
 ---
 name: pylda
-version: 0.2.22
+version: 0.2.23
 display_name: 主题建模与分析
 display_name_en: Topic Modeling and Analysis
 description: LDA主题建模与主题分析全流程。做LDA建模、主题词表、文档主题分布、主题相似度、层次聚类、文档分布、主题演变、词云、共现网络、主题评价与排序、指标融合诊断、主题情感结构与演化、构念映射、模糊集组态分析、政策文本PMC指数与曲面、文本地理空间统计，或统一调整出图语言、字体、字号、配色与尺寸时用pylda。已装gensim的项目改import即可复用。凡是用户提到pylda、pylda-topic、主题模型出图、LDAvis、主题图谱、QCA组态、fsQCA、主题情感、构念效度、PMC指数、政策文本编码、空间自相关与热点分析，都先读本文件
@@ -279,7 +279,7 @@ html = pylda.vis.prepared_data_to_html(
 | 参数 | 默认 | 说明 |
 |---|---|---|
 | `corpus` | None | 分词列表，共现网必需。传 BoW 时同时给 `id2word` |
-| `max_docs` | 4000 | 文档分布最多画多少篇，超出随机抽样，抽样数写进图注 |
+| `max_docs` | None | 文档分布最多画多少篇，缺省不设限、全量绘制；显式给数才抽样，抽样数写进图注 |
 | `top_terms` | 40 | 全局共现网的候选词数 |
 | `min_cooccur` | 6 | 边的最小文档共现次数 |
 | `cloud_terms` | 60 | 每主题词云的词数 |
@@ -327,6 +327,7 @@ print(flow['born'], flow['died'])
 - 显式写 `flow_mode='aligned'` 却没给 `stage_models` 会抛 `ValueError`
 - 匹配用主题前 60 个高频词的余弦，阈值默认 0.3
 - 分阶段训练本身有漂移，K、阈值、种子都会改变生灭结论。换三个种子复核，只报三次都稳定的生灭
+- 页面上这两张图固定按导出图区的 3:2 居中绘制，宽窗口两侧留白并描一圈细边框，窄窗口上下留白。导出的 PNG 本来就是 3:2，屏幕比例与导出比例因此一致，截图放进文档前不必再裁
 - 单模型分片的各段占比之和恒为 1，分阶段对齐的各阶段独立归一，两者不能直接比数值
 
 ### 6.4 页面交互与导出
@@ -943,8 +944,8 @@ from pylda.models import LdaModel, CoherenceModel
 
 | 规模 | 建模 | 可视化 |
 |---|---|---|
-| 小于 1000 篇 | `LdaModel` 单进程，passes 30 约几十秒 | 全量画，`max_docs` 不用改 |
-| 1000 到 1 万篇 | 单进程 passes 20 到 30，或 `LdaMulticore` workers 3 | `max_docs=4000` 抽样，UMAP 首次编译慢 |
+| 小于 1000 篇 | `LdaModel` 单进程，passes 30 约几十秒 | 全量画，`max_docs` 留空 |
+| 1000 到 1 万篇 | 单进程 passes 20 到 30，或 `LdaMulticore` workers 3 | 缺省也是全量，嫌慢再显式 `max_docs=4000` 抽样，UMAP 首次编译慢 |
 | 1 万到 10 万篇 | `LdaMulticore`，`chunksize` 5000 到 10000 | 只画抽样，词云 `cloud_terms` 降到 30 |
 | 超过 10 万篇 | 分片训练再合并，或换在线变分 | 文档分布只画 2000 篇，共现 `top_terms` 降到 20 |
 

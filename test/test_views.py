@@ -75,6 +75,19 @@ class TestViewsPayload(unittest.TestCase):
         views = self._views(max_docs=8, docmap_theta=False)
         self.assertNotIn('theta', views['docmap'])
 
+    def test_docmap_keeps_every_document_by_default(self):
+        """文档分布默认不抽样，图上点数就是语料篇数。
+
+        旧版默认截到 4000 篇，少了的那部分只写进图注；读者看到的是抽样分布，
+        却容易当成全量。要抽样必须显式给 max_docs，图注才写明抽了多少。
+        """
+        if not UMAP_OK:
+            self.skipTest("numba 或 umap 不可用")
+        dm = self._views()['docmap']
+        self.assertEqual(dm['total'], len(common_corpus))
+        self.assertEqual(len(dm['index']), len(common_corpus))
+        self.assertEqual(len(dm['x']), len(common_corpus))
+
     def test_coherence_written_into_payload(self):
         scores = topic_coherence_scores(model=self.model, corpus=common_corpus,
                                         texts=common_texts,
@@ -185,6 +198,25 @@ class TestQuickInterface(unittest.TestCase):
             views = f.read()
         self.assertIn('var W = 1000, H = 1000', views)
         self.assertNotIn('var W = 1400, H = 980', views)
+
+    def test_view_rules_in_js(self):
+        """两处画法约束写在视图脚本里，改口径必须同步这里。
+
+        相似度矩阵的格值随格子边长自适应，不再以 46 像素为门限整块留白；
+        演变图在线按导出图区的 3:2 出图，导出路径不再二次改尺寸。
+        """
+        import io
+        import os
+        js = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                          '..', 'vis', 'js')
+        with io.open(os.path.join(js, 'ldavis.views.js'), encoding='utf-8') as f:
+            views = f.read()
+        self.assertNotIn('cw >= 46', views)
+        self.assertIn("ctx.font = v.fntPx('500', fsV);", views)
+        self.assertIn('var FLOW_ASPECT = 1.5;', views)
+        # 导出已是 3:2，卡片只在线生效
+        self.assertIn('if (v.exportMode) { return null; }', views)
+        self.assertIn('V.flowInner = function (v) {', views)
 
 
 if __name__ == '__main__':
