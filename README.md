@@ -10,7 +10,7 @@
 
 除包名外，模块路径、类名、方法签名、参数默认值、属性与数值行为均与gensim一致，既有代码仅需将`gensim`替换为`pylda`，其余部分无需改动。可视化独立为`pylda.vis`，`import pylda.vis`不再加载pyLDAvis。
 
-包版本由`pylda.__version__`给出，与上游4.4.0解耦，按本包节奏递增，当前为0.2.23。`utils.gensim_version`为同值别名，名称沿用上游，不作改动。
+包版本由`pylda.__version__`给出，与上游4.4.0解耦，按本包节奏递增，当前为0.2.24。`utils.gensim_version`为同值别名，名称沿用上游，不作改动。
 
 ![主题气泡图](https://raw.githubusercontent.com/tao-lk/pylda/main/images/bubble.png)
 
@@ -50,7 +50,8 @@
 
 **可视化**
 
-- 一份语料出七张图：气泡图、主题相似度、层次聚类、文档分布、主题演变、关键词共现、主题词云
+- 一份语料出六张图：气泡图、主题相似度、层次聚类、文档分布、关键词共现、主题词云；有分片或分阶段模型时再加主题演变
+- 图与页签都按数据出：没算演变就没有演变页签，没给语料就不出共现网络
 - 单文件HTML，脚本与样式全部内联，离线可开，不依赖npm与网络
 - 2倍像素PNG导出、按主题批量导出词云、七张图各自导出数据CSV
 - 四套视觉风格、五套配色、中英双语、三档字号
@@ -280,11 +281,12 @@ html = pylda.vis.prepared_data_to_html(data, lang="zh", views=views,
 | `topic_term_dists`、`doc_topic_dists` | 必填 | 与`prepare`同一份 |
 | `vocab`、`term_frequency` | 必填、None | 词表与词频，词频缺省时不画共现网络 |
 | `corpus`、`id2word` | None | 分词词列表或BoW，后者必须给`id2word` |
-| `flow_mode` | None | 缺省按`stage_models`自动选：给了走`aligned`，否则`single` |
+| `flow_mode` | None | 不给时自动判：有`stage_models`走`aligned`，否则`single`；但需先开口，见下一行 |
+| `with_flow` | None | 演变图默认不算，给`flow_mode`、`stage_models`、`time_slices`或`n_slices`任一项即开口，也可直接`with_flow=True` |
 | `stage_models`、`stage_corpora`、`stage_shares` | None | 分段模型、对应语料、或直接给占比 |
 | `stage_labels` | None | 各段名称，默认`第 1 段` |
 | `match_threshold` | 0.30 | 余弦低于此值不连边，记为消亡或新生；同时要求不低于两侧最佳匹配的三成 |
-| `time_slices`、`n_slices` | None、4 | `single`模式的时间标签或等分段数 |
+| `time_slices`、`n_slices` | None、None | `single`模式的分段依据：逐篇标签长度须等于文档数，段序按标签首次出现；不给标签时按`n_slices`切等篇数的块，开演变时缺省4段 |
 | `max_docs` | None | 文档分布绘制的篇数上限，缺省不设限，语料有几千篇时图上的点数就是全量；显式给数才按种子抽样 |
 | `top_terms`、`min_cooccur` | 40、6 | 共现网络节点数与边的最小共现次数 |
 | `cloud_terms` | 60 | 每个主题的词云候选词数 |
@@ -438,7 +440,7 @@ html = prepared_data_to_html(data, views=views)
 
 图2　层次聚类图页。每个主题一行，标签为主题号加前两词；横轴为归一化合并高度，越靠右并合越晚。
 
-演变图存在两套口径，回答的问题不同，均予保留。`flow_mode`缺省时自动判定，显式指定`aligned`而未给分段模型时抛`ValueError`。
+演变图存在两套口径，回答的问题不同，均予保留。它默认不算：没给`flow_mode`、分阶段模型、`time_slices`或`n_slices`时，`flow`是一份字段齐全的空骨架，列表为空、`mode`为`None`，页面也不出演变页签，因为把没有时序信息的语料均分成几段画出来的河道读不出真实迁移。骨架而不是`None`，旧代码里`views['flow']['slices']`这类直接取下标的写法照样能跑，拿到空列表。显式开口后`flow_mode`缺省时自动判定，显式指定`aligned`而未给分段模型时抛`ValueError`。
 
 ![主题演变](https://raw.githubusercontent.com/tao-lk/pylda/main/images/flow.png)
 

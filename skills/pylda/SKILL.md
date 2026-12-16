@@ -1,6 +1,6 @@
 ---
 name: pylda
-version: 0.2.23
+version: 0.2.24
 display_name: 主题建模与分析
 display_name_en: Topic Modeling and Analysis
 description: LDA主题建模与主题分析全流程。做LDA建模、主题词表、文档主题分布、主题相似度、层次聚类、文档分布、主题演变、词云、共现网络、主题评价与排序、指标融合诊断、主题情感结构与演化、构念映射、模糊集组态分析、政策文本PMC指数与曲面、文本地理空间统计，或统一调整出图语言、字体、字号、配色与尺寸时用pylda。已装gensim的项目改import即可复用。凡是用户提到pylda、pylda-topic、主题模型出图、LDAvis、主题图谱、QCA组态、fsQCA、主题情感、构念效度、PMC指数、政策文本编码、空间自相关与热点分析，都先读本文件
@@ -288,8 +288,10 @@ html = pylda.vis.prepared_data_to_html(
 | `docmap_theta` | True | 是否把文档主题矩阵写进页面，导出文档×主题表要用 |
 | `coherence` | None | 传 `topic_coherence_scores` 的结果，气泡图页签会显示一致性 |
 | `time_slices` | None | 单模型分片演变的分段标签 |
+| `n_slices` | None | 单模型分片演变的等分段数，开演变时缺省 4 段 |
 | `stage_models` | None | 分阶段对齐演变的模型列表 |
-| `flow_mode` | None | 不给时自动判：有 `stage_models` 走 aligned，否则 single |
+| `flow_mode` | None | 给了就开演变；不给时按 `stage_models` 判 aligned 或 single |
+| `with_flow` | None | 演变图默认不算，这项或 `flow_mode`、`stage_models`、`time_slices`、`n_slices` 任一项才出 |
 
 一致性分数要先算：
 
@@ -312,6 +314,8 @@ views = pylda.vis.prepare_views(ttd, dtd, vocab, tf, corpus=texts,
                                flow_mode='single', time_slices=labels)
 ```
 
+`time_slices` 是逐篇标签，不是时间轴刻度：长度必须等于文档数，按标签值分组，段序取标签首次出现的顺序。文档要先按时间排好，时间戳要归到年、季、月这类桶里再传，直接传精确时间戳会让每个唯一时间点各成一段。不给标签时按 `n_slices` 顺序切等篇数的块，同样以文档按时间排序为前提。
+
 分阶段独立训练，看新生、消亡、分裂、合并，画桑基：
 
 ```python
@@ -324,6 +328,9 @@ views = pylda.vis.prepare_views(ttd, dtd, vocab, tf, corpus=texts,
 print(flow['born'], flow['died'])
 ```
 
+- 演变图默认不算，没给任何分片或分阶段参数时页面没有演变页签，`views['flow']` 是空骨架，列表长度为零、`mode` 为 None
+- `with_flow` 或分片参数一给就照常出图，旧代码里读 `views['flow']['slices']` 的写法不会因为升级而报错
+- 页签按数据出：没算演变就没有演变页签，没给 `corpus` 与 `term_frequency` 就没有共现页签
 - 显式写 `flow_mode='aligned'` 却没给 `stage_models` 会抛 `ValueError`
 - 匹配用主题前 60 个高频词的余弦，阈值默认 0.3
 - 分阶段训练本身有漂移，K、阈值、种子都会改变生灭结论。换三个种子复核，只报三次都稳定的生灭
@@ -332,7 +339,7 @@ print(flow['born'], flow['died'])
 
 ### 6.4 页面交互与导出
 
-页面是单文件，JS 已内联，不联网也能开。六个补充视图加气泡图共七个页签，每个页签都能导 PNG 与 CSV。
+页面是单文件，JS 已内联，不联网也能开。气泡图之外还有六个补充视图，页签按实际算出的数据出现，全部齐备时是七个。
 
 导出尺寸在当前版本是固定图区，不随浏览器窗口变：
 

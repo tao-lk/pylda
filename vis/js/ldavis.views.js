@@ -12,7 +12,28 @@
   // 视图里的固定文案都过这一道，中英切换只改页面语言，不改数据
   function L(v, zh, en) { return v.lang === 'en' ? en : zh; }
 
+  // 页签目录只管顺序，实际出哪几个看数据：演变、共现、词云都可能没算
   V.kinds = ['sim', 'cluster', 'docmap', 'flow', 'network', 'cloud'];
+
+  // 某类视图有没有东西可画。加新视图时这里要与 prepare_views 的字段一起改；
+  // 相似度页签读的是 similarity 这一段，字段名与页签名并不一致
+  function hasKind(views, kind) {
+    var d = views && views[kind === 'sim' ? 'similarity' : kind];
+    if (!d) { return false; }
+    if (kind === 'flow') { return !!(d.nodes && d.nodes.length); }
+    if (kind === 'network') { return !!(d.topics && d.topics.length); }
+    if (kind === 'cloud') { return !!(d.topics && d.topics.length); }
+    return true;
+  }
+
+  // 按目录顺序取有数据的页签，气泡图由主查看器自己加在最前面
+  V.pickKinds = function (views) {
+    var out = [];
+    for (var i = 0; i < V.kinds.length; i++) {
+      if (hasKind(views, V.kinds[i])) { out.push(V.kinds[i]); }
+    }
+    return out;
+  };
 
   V.label = {
     zh: { bubble: '气泡图', sim: '主题相似度', cluster: '层次聚类图', docmap: '文档分布',

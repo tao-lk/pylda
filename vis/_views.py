@@ -825,6 +825,9 @@ def _topic_flow_single(doc_topic_dists, time_slices=None, n_slices=4):
         groups = [np.arange(edges[i], edges[i + 1]) for i in range(n_slices)]
     else:
         arr = np.asarray(time_slices)
+        if arr.ndim != 1 or arr.shape[0] != n:
+            raise ValueError("time_slices 是逐篇标签，长度 %d 与文档数 %d 不一致"
+                             % (int(np.asarray(arr).size), n))
         order = list(dict.fromkeys(list(arr)))
         labels = [str(v) for v in order]
         groups = [np.where(arr == v)[0] for v in order]
@@ -880,7 +883,8 @@ def prepare_views(topic_term_dists, doc_topic_dists, vocab, term_frequency=None,
                   min_cooccur=6, random_state=42, id2word=None,
                   cloud_terms=60, stage_models=None, stage_corpora=None,
                   stage_shares=None, stage_labels=None, match_threshold=0.30,
-                  flow_mode=None, time_slices=None, n_slices=4,
+                  flow_mode=None, time_slices=None, n_slices=None,
+                  with_flow=None,
                   topic_terms=15, npmi_min=0.05, docmap_theta=True,
                   coherence=None):
     """Build the payload for the extra canvases.
@@ -903,10 +907,23 @@ def prepare_views(topic_term_dists, doc_topic_dists, vocab, term_frequency=None,
     ``time_slices`` or ``n_slices`` equal blocks; it is steadier but cannot
     show structural change.
 
+    单模型口径的 ``time_slices`` 是逐篇标签，不是时间轴刻度：长度必须等于文档数，
+    按标签值分组，段序取标签首次出现的顺序。所以先把文档按时间排好，再把时间戳
+    归到年、季、月这类桶里传进来；直接传精确时间戳会让每个唯一时间点各成一段，
+    段数等于时间点个数。不给标签时按 ``n_slices`` 把文档顺序切成等篇数的几块，
+    同样以文档已按时间排序为前提。
+
     ``flow_mode=None`` derives the mode from the arguments: ``aligned`` when
     ``stage_models`` is given, ``single`` otherwise. Asking for ``aligned``
     without stage models raises ``ValueError`` instead of failing deeper in
     the alignment step.
+
+    演变图默认不算：缺省既没有 ``flow_mode``、也没给 ``stage_models``、
+    ``time_slices`` 或 ``n_slices`` 时，``flow`` 返回一份字段齐全的空骨架，
+    各列表为空、``mode`` 为 None，页面据此不出演变页签。要它就显式给其中
+    任意一个，或者 ``with_flow=True``；这些写法与旧版一致，旧调用不用改。
+    语料没有时序信息时算出来的河道只是把语料均分成几段，读不出真实迁移，
+    不值得占一个页签。``n_slices`` 缺省为 None，只有开启演变图时才回落到 4 段。
 
     ``docmap_theta`` 决定是否把抽样文档的主题矩阵放进页面，导出「文档×主题」
     那张表要用它；关掉页面体积更小，但文档分布只能导坐标与主导主题。
@@ -917,19 +934,36 @@ def prepare_views(topic_term_dists, doc_topic_dists, vocab, term_frequency=None,
     """
     vocab = [str(v) for v in vocab]
     dist = _topic_distance(topic_term_dists)
-    if flow_mode is None:
-        flow_mode = "aligned" if stage_models else "single"
-    elif flow_mode not in ("aligned", "single"):
+    if flow_mode is not None and flow_mode not in ("aligned", "single"):
         raise ValueError("flow_mode 只接受 'aligned' 或 'single'，收到 %r" % (flow_mode,))
-    if flow_mode == "single":
-        flow = _topic_flow_single(doc_topic_dists, time_slices, n_slices)
-    elif not stage_models:
-        raise ValueError("flow_mode='aligned' 需要 stage_models，每段一个已训练的模型；"
-                         "只有单个模型时用 flow_mode='single'")
+    # 演变图默认不出：显式给模式、给分阶段模型、给时间切片，或 with_flow=True 才画。
+    # 这几种都是旧口径，旧调用不用改；什么都没给时语料多半没有时序信息，
+    # 把语料均分成几段画出来的河道读不出真实迁移，不值得占一个页签
+    want_flow = with_flow
+    if want_flow is None:
+        want_flow = (bool(flow_mode) or stage_models is not None
+                     or time_slices is not None or n_slices is not None)
+    if flow_mode:
+        want_flow = True
+    if not want_flow:
+        # 不开演变时给一份字段齐全的空骨架，而不是 None：
+        # 老代码里 views['flow']['slices'] 这类直接取下标的写法照样能跑，
+        # 拿到的是空列表；页面按 nodes 为空判定，不画页签
+        flow = {"slices": [], "counts": [], "nodes": [], "links": [],
+                "born": [], "died": [], "threshold": 0.0,
+                "topicCounts": [], "mode": None}
     else:
-        flow = topic_flow(stage_models, stage_corpora=stage_corpora,
-                          stage_shares=stage_shares, labels=stage_labels,
-                          threshold=match_threshold)
+        mode = flow_mode or ("aligned" if stage_models else "single")
+        if mode == "single":
+            flow = _topic_flow_single(doc_topic_dists, time_slices,
+                                      4 if n_slices is None else n_slices)
+        elif not stage_models:
+            raise ValueError("flow_mode='aligned' 需要 stage_models，每段一个已训练的模型；"
+                             "只有单个模型时用 flow_mode='single'")
+        else:
+            flow = topic_flow(stage_models, stage_corpora=stage_corpora,
+                              stage_shares=stage_shares, labels=stage_labels,
+                              threshold=match_threshold)
     # jensenshannon 返回的距离是 JS 散度开方，这里还原成散度再取补：
     # 0 为两分布同一，越大越不同；自然对数下散度上限是 ln2 约 0.693，
     # 所以相似度下界是 1 减 ln2 约 0.307，到不了 0。
@@ -943,11 +977,13 @@ def prepare_views(topic_term_dists, doc_topic_dists, vocab, term_frequency=None,
         },
         "cluster": _cluster(dist),
         "docmap": _doc_map(doc_topic_dists, max_docs, random_state, docmap_theta),
+        # 不算演变时这一项给 None 而不是删键：老代码里有直接读 views['flow'] 的写法，
+        # 少一个键会抛 KeyError，给 None 只让页签消失
         "flow": flow,
         "cloud": _cloud(topic_term_dists, vocab, cloud_terms),
         "meta": {"docs": int(np.asarray(doc_topic_dists).shape[0]),
                  "topics": int(np.asarray(doc_topic_dists).shape[1]),
-                 "flowAligned": flow is not None and flow.get("mode") == "aligned",
+                 "flowAligned": bool(flow and flow.get("mode") == "aligned"),
                  "flowMode": flow.get("mode") if flow else None,
                  "threshold": float(match_threshold)}
     }

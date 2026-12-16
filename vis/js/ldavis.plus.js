@@ -422,7 +422,9 @@
   // 页签栏：气泡图加上 prepare_views 算出来的补充视图，没数据就不生成这一行
   Viewer.prototype.tabsHTML = function () {
     var V = global.LDV_VIEWS || {};
-    var kinds = ['bubble'].concat(V.kinds || []);
+    // 补充视图按 payload 里实际有的字段出页签，没算演变就不出演变页签
+    var rest = V.pickKinds ? V.pickKinds(this.views) : (V.kinds || []);
+    var kinds = ['bubble'].concat(rest);
     var field = (V.label && V.label[this.lang]) || {};
     return '  <nav class="ldv-tabs">' + kinds.map(function (k) {
       return '<button data-tab="' + k + '"' + (k === this.tab ? ' class="on"' : '') + '>' +

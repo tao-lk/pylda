@@ -88,6 +88,37 @@ class TestViewsPayload(unittest.TestCase):
         self.assertEqual(len(dm['index']), len(common_corpus))
         self.assertEqual(len(dm['x']), len(common_corpus))
 
+    def test_flow_is_off_by_default(self):
+        """演变图默认不算：没给模式、分阶段模型或切片时，flow 是空骨架。
+
+        语料没有时序信息时按等分切片画出来的河道读不出真实迁移，多一个空页签
+        反而误导；要它就显式开口。骨架保留全部字段但列表为空，旧代码里
+        views['flow']['slices'] 这类直接取下标的写法照样能跑。
+        """
+        views = self._views()
+        fl = views['flow']
+        self.assertEqual(fl['slices'], [])
+        self.assertEqual(fl['nodes'], [])
+        self.assertEqual(fl['links'], [])
+        self.assertIsNone(fl['mode'])
+        self.assertIsNone(views['meta']['flowMode'])
+        self.assertFalse(views['meta']['flowAligned'])
+
+    def test_flow_still_built_when_asked(self):
+        """旧写法照旧生效：给 flow_mode、n_slices 或 with_flow=True 仍然算单模型演变。"""
+        for kwargs in ({'flow_mode': 'single'}, {'n_slices': 3}, {'with_flow': True}):
+            views = self._views(**kwargs)
+            self.assertIn('flow', views)
+            self.assertEqual(views['flow']['mode'], 'single')
+            self.assertTrue(views['flow']['nodes'])
+            self.assertEqual(views['meta']['flowMode'], 'single')
+
+    def test_flow_derived_from_stage_models(self):
+        """给分阶段模型就按对齐口径算，无需再写 flow_mode。"""
+        views = self._views(stage_models=[self.model])
+        self.assertEqual(views['flow']['mode'], 'aligned')
+        self.assertTrue(views['meta']['flowAligned'])
+
     def test_coherence_written_into_payload(self):
         scores = topic_coherence_scores(model=self.model, corpus=common_corpus,
                                         texts=common_texts,
@@ -216,6 +247,11 @@ class TestQuickInterface(unittest.TestCase):
         self.assertIn('var FLOW_ASPECT = 1.5;', views)
         # 卡片矮到装不下段名与图例时退回整张画布，不再硬套 3:2
         self.assertIn('var FLOW_CARD_MIN_H = 340;', views)
+        # 页签按数据出，没算演变就不出演变页签
+        self.assertIn('V.pickKinds = function (views) {', views)
+        with io.open(os.path.join(js, 'ldavis.plus.js'), encoding='utf-8') as f:
+            plus = f.read()
+        self.assertIn('V.pickKinds(this.views)', plus)
         # 导出已是 3:2，卡片只在线生效
         self.assertIn('if (v.exportMode) { return null; }', views)
         self.assertIn('V.flowInner = function (v) {', views)
