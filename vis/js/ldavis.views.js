@@ -128,6 +128,30 @@
     return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')';
   }
 
+  // ---------- 交互命中区 ----------
+  // 视图绘制时把可命中的几何体与提示字段存到 v 上，主查看器把指针坐标按当前
+  // 缩放平移反变换后调用 hitAt 判断，再用 tipHTML 生成悬停提示。
+  // 高亮状态也挂在 v 上：vHover 是悬停项 key，vSel 是点击选中项 key，
+  // 各视图重绘时比对 key 决定描边或压暗。导出图不要交互痕迹，统一置空
+  function liveKey(v, name) { return v.exportMode ? null : (v[name] || null); }
+  function isHot(v, key) {
+    return !!key && (liveKey(v, 'vHover') === key || liveKey(v, 'vSel') === key);
+  }
+  function isSel(v, key) { return !!key && liveKey(v, 'vSel') === key; }
+
+  function escHtml(s) {
+    return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+    });
+  }
+  function tipHtml(title, rows) {
+    var out = '<b>' + escHtml(title) + '</b>';
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i]) { out += '<div>' + escHtml(rows[i]) + '</div>'; }
+    }
+    return out;
+  }
+
   // 相似度矩阵：行是主题、列是主题，格子的颜色深浅表示 JS 距离换算出的相似度
   V.sim = function (v) {
     var ctx = v.ctx;
@@ -153,6 +177,7 @@
     var cw = size / n;
     var ox = b.x + (b.w - size) / 2;
     var oy = b.y;
+    var mat = [];
 
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -166,8 +191,10 @@
       ctx.fillStyle = v.palette[r % v.palette.length];
       ctx.textAlign = 'right';
       ctx.fillText(L(v, '主题 ', 'Topic ') + v.topics[r], ox - 10, oy + cw * (r + 0.5));
+      var rowVals = [];
       for (var k = 0; k < n; k++) {
         var sim = Math.max(0, Math.min(1, simOf(r, k)));
+        rowVals.push(sim);
         // 相似度越高越实，对角线永远是自己，画成整格深色并读 1
         ctx.globalAlpha = r === k ? 0.92 : (0.08 + 0.72 * sim);
         ctx.fillStyle = v.palette[r % v.palette.length];
@@ -192,6 +219,21 @@
       }
       ctx.textAlign = 'right';
       ctx.font = v.fnt('600', 11);
+      mat.push(rowVals);
+    }
+    v.simHit = { ox: ox, oy: oy, cw: cw, n: n, mat: mat };
+    // 悬停与选中的格子描边，其余格子保持原样，读数值时知道指的是哪一格
+    var marks = [liveKey(v, 'vSel'), liveKey(v, 'vHover')];
+    for (var mi = 0; mi < marks.length; mi++) {
+      var mk = /^sim:(\d+):(\d+)$/.exec(marks[mi] || '');
+      if (!mk) { continue; }
+      var rr0 = parseInt(mk[1], 10), cc0 = parseInt(mk[2], 10);
+      if (rr0 >= n || cc0 >= n) { continue; }
+      ctx.globalAlpha = mi === 0 ? 1 : 0.62;
+      ctx.strokeStyle = v.S.labelInk;
+      ctx.lineWidth = mi === 0 ? 2.4 : 1.7;
+      ctx.strokeRect(ox + cw * cc0 + 1.5, oy + cw * rr0 + 1.5, cw - 3, cw - 3);
+      ctx.globalAlpha = 1;
     }
     drawCap(v, cap, ox, oy + size + 14);
   };
@@ -281,6 +323,30 @@
       ctx.lineTo(pxH(q[3]), pyL(q[2]));
       ctx.stroke();
     }
+    v.clHit = { pxH: pxH, pyL: pyL, bx: b.x, rows: rows, segs: segs, leaves: leaves,
+                n: n, rowH: rowH };
+    // 悬停或选中的枝在外侧垫一圈半透明墨色，原枝颜色保持可见
+    if (!v.exportMode) {
+      for (var hs = 0; hs < segs.length; hs++) {
+        if (!isHot(v, 'cl-seg:' + hs)) { continue; }
+        var qh = segs[hs];
+        ctx.globalAlpha = 0.30;
+        ctx.strokeStyle = v.S.labelInk;
+        ctx.lineWidth = 9;
+        ctx.beginPath();
+        ctx.moveTo(pxH(qh[1]), pyL(qh[0]));
+        ctx.lineTo(pxH(qh[3]), pyL(qh[2]));
+        ctx.stroke();
+        ctx.globalAlpha = 0.9;
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = v.S.labelInk;
+        ctx.beginPath();
+        ctx.moveTo(pxH(qh[1]), pyL(qh[0]));
+        ctx.lineTo(pxH(qh[3]), pyL(qh[2]));
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+    }
 
     for (var i = 0; i < n; i++) {
       var r = rows[i];
@@ -289,6 +355,16 @@
       ctx.beginPath();
       ctx.arc(b.x - 10, cy, 3.4, 0, Math.PI * 2);
       ctx.fill();
+      var rk = 'cl-leaf:' + i;
+      if (isHot(v, rk)) {
+        ctx.strokeStyle = v.S.labelInk;
+        ctx.lineWidth = isSel(v, rk) ? 2 : 1.5;
+        ctx.globalAlpha = isSel(v, rk) ? 1 : 0.7;
+        ctx.beginPath();
+        ctx.arc(b.x - 10, cy, 6.4, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
       ctx.font = v.fnt('600', fs);
       ctx.fillStyle = v.S.labelInk;
       ctx.textAlign = 'right';
@@ -351,11 +427,14 @@
     var order = v.topics.map(function (t, i) { return i; });
     var freq = v.freq || [];
     order.sort(function (a, b2) { return (freq[a] || 0) - (freq[b2] || 0); });
+    // 画点顺序同时就是命中优先级：后画的点在上层，悬停时先命中它
+    var prio = [], stepNo = 0;
     for (var oi = 0; oi < order.length; oi++) {
       var t = order[oi];
       ctx.fillStyle = v.palette[t % v.palette.length];
       for (var d = 0; d < n; d++) {
         if (dm.topic[d] !== t) { continue; }
+        prio[d] = stepNo++;
         ctx.globalAlpha = 0.34 + 0.42 * Math.min(1, dm.conf[d] || 0);
         ctx.beginPath();
         ctx.arc(ox + xs[d] * k, oy - dm.y[d] * k, rad, 0, Math.PI * 2);
@@ -363,6 +442,28 @@
       }
     }
     ctx.globalAlpha = 1;
+    v.dmHit = { ox: ox, oy: oy, k: k, rad: rad, xs: xs, dm: dm, n: n, prio: prio };
+    // 悬停或选中的文档点描一圈墨色外环并补实一次，免得被周围同类点淹没
+    if (!v.exportMode) {
+      for (var hd = 0; hd < n; hd++) {
+        var dk = 'doc:' + hd;
+        if (!isHot(v, dk)) { continue; }
+        var dx0 = ox + xs[hd] * k, dy0 = oy - dm.y[hd] * k;
+        var dt = dm.topic[hd];
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = v.palette[dt % v.palette.length];
+        ctx.beginPath();
+        ctx.arc(dx0, dy0, rad, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = v.S.labelInk;
+        ctx.lineWidth = isSel(v, dk) ? 2 : 1.5;
+        ctx.globalAlpha = isSel(v, dk) ? 1 : 0.72;
+        ctx.beginPath();
+        ctx.arc(dx0, dy0, rad + 3.2, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+    }
 
     // 底部图例：每个主题一个色点加样本数，位置沿用上面量好的行与列
     var lTop = b.y + b.h + 12;
@@ -424,6 +525,34 @@
     return { x: (v.w - cw0) / 2, y: (v.h - ch) / 2, w: cw0, h: ch, keepW: v.w, keepH: v.h };
   }
 
+  // 在线画布上演变图套了 3:2 卡片，图内画在卡片的局部坐标里，
+  // 命中区要用画布全局坐标查，出图后统一把登记的几何体平移过去
+  function shiftFlowHits(v, dx, dy) {
+    if (!dx && !dy) { return; }
+    var fs = v.fsHit;
+    if (fs) {
+      if (fs.single) {
+        fs.bx += dx; fs.top += dy;
+      } else {
+        fs.x0 += dx; fs.x1 += dx; fs.top += dy; fs.bot += dy;
+      }
+    }
+    var sk = v.skHit;
+    if (sk) {
+      for (var i = 0; i < sk.xs.length; i++) { sk.xs[i] += dx; }
+      for (var c = 0; c < sk.nodes.length; c++) {
+        for (var t = 0; t < sk.nodes[c].length; t++) {
+          sk.nodes[c][t].x += dx;
+          sk.nodes[c][t].y += dy;
+        }
+      }
+      for (var e = 0; e < sk.links.length; e++) {
+        var ln = sk.links[e];
+        ln.x0 += dx; ln.x1 += dx; ln.ya += dy; ln.yb += dy;
+      }
+    }
+  }
+
   V.flow = function (v) {
     var card = flowCard(v);
     // 没有卡片但画布本身很矮时，页脚同样要收紧：省掉图注，只留段名与图例
@@ -441,6 +570,7 @@
     v.h = card.h;
     try {
       V.flowInner(v);
+      shiftFlowHits(v, card.x, card.y);
     } finally {
       v.w = card.keepW;
       v.h = card.keepH;
@@ -498,6 +628,7 @@
     if (n === 1) {
       var bw = Math.min(96, area.w * 0.24), bx = area.x + (area.w - bw) / 2;
       var yy = top;
+      var singleCum = [top];
       for (var q1 = 0; q1 < k; q1++) {
         var s1 = (nodes[0][q1] || {}).s || 0, hh1 = s1 * hgt;
         var g1 = ctx.createLinearGradient(bx, 0, bx + bw, 0);
@@ -514,6 +645,21 @@
           ctx.stroke();
         }
         yy += hh1;
+        singleCum.push(yy);
+      }
+      v.fsHit = { single: true, bx: bx, bw: bw, top: top, hgt: hgt, k: k,
+                  nodes: nodes[0], cum: singleCum };
+      if (!v.exportMode) {
+        for (var hq = 0; hq < k; hq++) {
+          var hkq = 'fs:' + hq;
+          if (!isHot(v, hkq)) { continue; }
+          ctx.strokeStyle = v.S.labelInk;
+          ctx.lineWidth = isSel(v, hkq) ? 2.2 : 1.6;
+          ctx.globalAlpha = 0.9;
+          ctx.strokeRect(bx + 1, singleCum[hq] + 1, bw - 2,
+                         Math.max(singleCum[hq + 1] - singleCum[hq] - 2, 1));
+          ctx.globalAlpha = 1;
+        }
       }
       ctx.fillStyle = v.S.labelInk;
       ctx.font = v.fnt('500', 11);
@@ -576,6 +722,16 @@
 
     var lines = [];
     for (var j2 = 0; j2 <= k; j2++) { lines.push(curve(bounds[j2])); }
+    v.fsHit = { single: false, x0: x0, x1: x1, top: top, bot: bot, hgt: hgt, xs: xs,
+                bounds: bounds, n: n, k: k, nodes: nodes, slices: slices };
+    // 悬停或选中的色带保持原饱和度，其余色带压淡，窄带叠在一起时也能认出哪条亮着
+    var hotFs = -1, hotFsSel = false;
+    if (!v.exportMode) {
+      var mfs = /^fs:(\d+)$/;
+      var hm = mfs.exec(v.vHover || '') || mfs.exec(v.vSel || '');
+      if (hm) { hotFs = Math.min(k - 1, parseInt(hm[1], 10)); }
+      if (hotFs >= 0 && v.vSel === 'fs:' + hotFs) { hotFsSel = true; }
+    }
 
     ctx.save();
     roundPath(ctx, x0, top, x1 - x0, hgt, 7);
@@ -594,8 +750,10 @@
       for (var p = 1; p < up.length; p++) { ctx.lineTo(up[p][0], up[p][1]); }
       for (var q = lo.length - 1; q >= 0; q--) { ctx.lineTo(lo[q][0], lo[q][1]); }
       ctx.closePath();
+      ctx.globalAlpha = (hotFs >= 0 && j3 !== hotFs) ? 0.28 : 1;
       ctx.fillStyle = g2;
       ctx.fill();
+      ctx.globalAlpha = 1;
     }
 
     // 内部边界描一道极细白线，代替把下边界压半像素的硬拼接
@@ -609,6 +767,21 @@
       ctx.stroke();
     }
     ctx.restore();
+
+    // 高亮色带沿上下边界描一道墨线，颜色本身已经在填充阶段保持原样
+    if (hotFs >= 0 && hotFs < k) {
+      var upH = lines[hotFs + 1], loH = lines[hotFs];
+      ctx.beginPath();
+      ctx.moveTo(upH[0][0], upH[0][1]);
+      for (var ph1 = 1; ph1 < upH.length; ph1++) { ctx.lineTo(upH[ph1][0], upH[ph1][1]); }
+      for (var ph2 = loH.length - 1; ph2 >= 0; ph2--) { ctx.lineTo(loH[ph2][0], loH[ph2][1]); }
+      ctx.closePath();
+      ctx.globalAlpha = 0.85;
+      ctx.strokeStyle = v.S.labelInk;
+      ctx.lineWidth = hotFsSel ? 2.2 : 1.6;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
 
     // 段间竖线很淡，只用来读数，不与色带抢视觉
     ctx.strokeStyle = ink(v, 0.12);
@@ -721,7 +894,7 @@
         var nd = nodes[i][j];
         var slot = nd.s * b.h;
         list.push({ y: y, h: Math.max(slot - 1, 0.6), s: nd.s, c: nd.c,
-                    w: nd.w || '', outUse: 0, inUse: 0 });
+                    w: nd.w || '', t: nd.t, p: nd.p, outUse: 0, inUse: 0 });
         y += slot;
       }
       cols.push(list);
@@ -730,11 +903,15 @@
     var lane = [];
     for (var lz = 0; lz < n; lz++) { lane.push([]); }
     // 没有匹配到相邻段落的主题没有带子，用虚线框标出来
-    var marks = {};
-    var mark = function (arr) {
-      for (var m = 0; m < (arr || []).length; m++) { marks[arr[m][0] + ':' + arr[m][1]] = 1; }
+    var marks = {}, bornM = {}, diedM = {};
+    var mark = function (arr, tag) {
+      for (var m = 0; m < (arr || []).length; m++) {
+        var ky = arr[m][0] + ':' + arr[m][1];
+        marks[ky] = 1;
+        if (tag) { tag[ky] = 1; }
+      }
     };
-    mark(fl.died); mark(fl.born);
+    mark(fl.died, diedM); mark(fl.born, bornM);
 
     // 先画带子再画柱子，柱子的实色压住带子的毛边
     var links = fl.links || [];
@@ -794,6 +971,24 @@
       it2.yb = it2.B.y + it2.B.inUse;
       it2.B.inUse += wb2;
     }
+    var hotN = null, hotL = -1, hotLsel = false;
+    if (!v.exportMode) {
+      var mn = /^sk-n:(\d+):(\d+)$/;
+      var nm = mn.exec(v.vHover || '') || mn.exec(v.vSel || '');
+      if (nm) { hotN = { c: parseInt(nm[1], 10), t: parseInt(nm[2], 10) }; }
+      var ml = /^sk-l:(\d+)$/;
+      var lm = ml.exec(v.vHover || '') || ml.exec(v.vSel || '');
+      if (lm) { hotL = parseInt(lm[1], 10); hotLsel = v.vSel === 'sk-l:' + hotL; }
+    }
+    var linkHits = [], endHot = {};
+    if (hotL >= 0) {
+      for (var te = 0; te < drawn.length; te++) {
+        if (te !== hotL) { continue; }
+        var tlk = drawn[te].lk;
+        endHot[tlk[0] + ':' + tlk[1]] = 1;
+        endHot[(tlk[0] + 1) + ':' + tlk[2]] = 1;
+      }
+    }
     for (var e = 0; e < drawn.length; e++) {
       var st = drawn[e];
       var A = st.A;
@@ -804,6 +999,14 @@
       var wa = st.w;
       var wb = st.wb;
       var mx = (x0 + x1) / 2;
+      // 悬停的节点或带子保持醒目，与它无关的带子压到很淡，密集处也能顺着看走向
+      var strong = false, dimmed = false;
+      if (hotL >= 0) { strong = e === hotL; dimmed = !strong; }
+      else if (hotN) {
+        strong = (lk[0] === hotN.c && lk[1] === hotN.t) ||
+                 (lk[0] + 1 === hotN.c && lk[2] === hotN.t);
+        dimmed = !strong;
+      }
       ctx.beginPath();
       ctx.moveTo(x0, ya);
       ctx.bezierCurveTo(mx, ya, mx, yb, x1, yb);
@@ -811,14 +1014,16 @@
       ctx.bezierCurveTo(mx, yb + wb, mx, ya + wa, x0, ya + wa);
       ctx.closePath();
       // 带宽合计等于源柱高度，透明度过低时整根柱子像空的，看不出流向
-      ctx.globalAlpha = 0.46;
+      ctx.globalAlpha = dimmed ? 0.10 : 0.46;
       ctx.fillStyle = v.palette[A.c % v.palette.length];
       ctx.fill();
-      ctx.globalAlpha = 0.55;
-      ctx.lineWidth = 0.8;
-      ctx.strokeStyle = v.palette[A.c % v.palette.length];
+      ctx.globalAlpha = strong ? 0.95 : (dimmed ? 0.14 : 0.55);
+      ctx.lineWidth = strong ? (hotLsel ? 1.9 : 1.5) : 0.8;
+      ctx.strokeStyle = strong ? v.S.labelInk : v.palette[A.c % v.palette.length];
       ctx.stroke();
       ctx.globalAlpha = 1;
+      linkHits.push({ e: e, x0: x0, x1: x1, ya: ya, wa: wa, yb: yb, wb: wb,
+                      c: lk[0], i: lk[1], j: lk[2], weight: lk[3], sim: lk[4] });
     }
     for (var c = 0; c < n; c++) {
       var x = xi(c);
@@ -832,6 +1037,16 @@
           ctx.setLineDash([3, 2]);
           ctx.strokeRect(x + 0.5, seg.y + 0.5, colW - 1, Math.max(seg.h - 1, 1));
           ctx.setLineDash([]);
+        }
+        var nKey = c + ':' + t3;
+        var isHotNode = (hotN && hotN.c === c && hotN.t === t3) || endHot[nKey];
+        if (isHotNode) {
+          var nodeSel = v.vSel === 'sk-n:' + nKey;
+          ctx.strokeStyle = v.S.labelInk;
+          ctx.lineWidth = nodeSel ? 2.2 : 1.5;
+          ctx.globalAlpha = nodeSel ? 1 : 0.85;
+          ctx.strokeRect(x + 1, seg.y + 1, colW - 2, Math.max(seg.h - 2, 1));
+          ctx.globalAlpha = 1;
         }
         if (seg.h >= 18 * v.fontScale && colW >= 18) {
           // 百分比压在色块上会跟底色糊在一起，先垫一层 80% 黑底再写字
@@ -883,6 +1098,19 @@
         ctx.fillText(cnt + ' 篇', x + colW / 2, b.y + b.h + 8 + 15 * v.fontScale);
       }
     }
+    var skNodes = [], skXs = [];
+    for (var sc = 0; sc < n; sc++) {
+      skXs.push(xi(sc));
+      var sl = [];
+      for (var stt = 0; stt < cols[sc].length; stt++) {
+        var sg = cols[sc][stt];
+        sl.push({ x: xi(sc), y: sg.y, w: colW, h: Math.max(sg.h, 0.6),
+                  s: sg.s, c: sg.c, wd: sg.w, t: sg.t, p: sg.p });
+      }
+      skNodes.push(sl);
+    }
+    v.skHit = { xs: skXs, nodes: skNodes, links: linkHits, slices: slices,
+                born: bornM, died: diedM };
     drawCap(v, cap, b.x, b.y + b.h + labH + 10);
   };
 
@@ -933,7 +1161,31 @@
                      + edges.length + ' 条边，密度 ' + dens + '，线宽是 NPMI',
                      'Top ' + nodes.length + ' terms of topic ' + (tint + 1) + ', '
                      + edges.length + ' edges, density ' + dens + '; width is NPMI'), 40);
-    var b = box(v, 40, 36, 40, 14 + cap.h + 10);
+    // 全局网络按词的最强主题上色，底部补一行颜色图例；只列实际出现在网里的主题，
+    // 把没进图的主题也写上去会让读者以为颜色空着是渲染漏了
+    var legendChips = [], legendRows = 0, legendH = 0, legRowH = 17 * v.fontScale;
+    if (sel === 'g') {
+      var seenT = {}, tOrder = [];
+      for (var lt = 0; lt < nodes.length; lt++) {
+        var kk = nodes[lt].k;
+        if (!seenT[kk]) { seenT[kk] = 1; tOrder.push(kk); }
+      }
+      tOrder.sort(function (a, b3) { return a - b3; });
+      ctx.font = v.fnt('500', 10);
+      var lx = 40, lrow = 0, maxLx = v.w - 40;
+      for (var li = 0; li < tOrder.length; li++) {
+        var tid = tOrder[li];
+        var tName = (v.topics[tid] !== undefined) ? v.topics[tid] : (tid + 1);
+        var lab = L(v, '主题 ', 'Topic ') + tName;
+        var cwL = 12 + ctx.measureText(lab).width + 18;
+        if (lx + cwL > maxLx && lx > 40) { lx = 40; lrow += 1; }
+        legendChips.push({ x: lx, row: lrow, text: lab, k: tid });
+        lx += cwL;
+      }
+      legendRows = legendChips.length ? lrow + 1 : 0;
+      legendH = legendRows * legRowH;
+    }
+    var b = box(v, 40, 36, 40, 14 + cap.h + 10 + (legendH ? legendH + 8 : 0));
     // 网坐标由 Python 端的力导向布局给出，中心不落在原点，跨度也不定。
     // 原来按原点居中、半径取半短边，小语料的图会缩在角落里，导出成静态图后
     // 四周全是空白，也没法再滚轮拉近。这里改成按节点包围盒适配，
@@ -968,7 +1220,39 @@
       return cross ? v.S.labelInk : v.palette[a.k % v.palette.length];
     };
 
+    // 点击选中的节点与它的邻居保持原色，其余节点和边压灰；悬停只加亮不加灰
+    var selNode = -1, selEdge = -1, hovNode = -1, hovEdge = -1;
+    if (!v.exportMode) {
+      var mSelN = /^net-n:(\d+)$/.exec(v.vSel || '');
+      if (mSelN) { selNode = parseInt(mSelN[1], 10); }
+      var mSelE = /^net-e:(\d+)$/.exec(v.vSel || '');
+      if (mSelE) { selEdge = parseInt(mSelE[1], 10); }
+      var mHovN = /^net-n:(\d+)$/.exec(v.vHover || '');
+      if (mHovN) { hovNode = parseInt(mHovN[1], 10); }
+      var mHovE = /^net-e:(\d+)$/.exec(v.vHover || '');
+      if (mHovE) { hovEdge = parseInt(mHovE[1], 10); }
+    }
+    if (selNode >= nodes.length) { selNode = -1; }
+    if (hovNode >= nodes.length) { hovNode = -1; }
+    var nbr = null, incEdge = {}, hovInc = {};
+    if (selNode >= 0) {
+      nbr = {}; nbr[selNode] = 1;
+      for (var se0 = 0; se0 < edges.length; se0++) {
+        var ee0 = edges[se0];
+        if (ee0[0] === selNode || ee0[1] === selNode) {
+          nbr[ee0[0]] = 1; nbr[ee0[1]] = 1; incEdge[se0] = 1;
+        }
+      }
+    }
+    if (hovNode >= 0) {
+      for (var he0 = 0; he0 < edges.length; he0++) {
+        var eh0 = edges[he0];
+        if (eh0[0] === hovNode || eh0[1] === hovNode) { hovInc[he0] = 1; }
+      }
+    }
+
     ctx.lineCap = 'round';
+    var edgeGeo = [];
     for (var e = 0; e < edges.length; e++) {
       var ed = edges[e];
       var A = nodes[ed[0]], B = nodes[ed[1]];
@@ -978,23 +1262,47 @@
       var base = ed.length > 5 ? ed[5] : ed[2];
       var wgt = Math.sqrt(Math.max(0, Math.min(1, base)));
       var cross = ed[4] ? 1 : 0;
-      ctx.strokeStyle = edgeColor(A, cross);
+      var a0, w0;
       if (tint >= 0) {
-        ctx.globalAlpha = 0.15 + 0.52 * wgt;
-        ctx.lineWidth = 0.7 + 5.0 * wgt;
+        a0 = 0.15 + 0.52 * wgt;
+        w0 = 0.7 + 5.0 * wgt;
       } else if (cross) {
         // 桥接边穿越大半个画布，线宽再大就糊成一片，压到能看出走向为止
-        ctx.globalAlpha = 0.14 + 0.34 * wgt;
-        ctx.lineWidth = 0.7 + 3.4 * wgt;
+        a0 = 0.14 + 0.34 * wgt;
+        w0 = 0.7 + 3.4 * wgt;
       } else {
         // 全局档的同主题边只作背景，压淡以免盖住跨主题的桥
-        ctx.globalAlpha = 0.05 + 0.26 * wgt;
-        ctx.lineWidth = 0.5 + 3.5 * wgt;
+        a0 = 0.05 + 0.26 * wgt;
+        w0 = 0.5 + 3.5 * wgt;
       }
+      var dimE = (selNode >= 0 && !incEdge[e]) || (selEdge >= 0 && selEdge !== e);
+      if (dimE) {
+        ctx.strokeStyle = ink(v, 0.055);
+        ctx.globalAlpha = 1;
+        ctx.lineWidth = 0.6;
+      } else if (selEdge === e || hovEdge === e) {
+        ctx.strokeStyle = v.S.labelInk;
+        ctx.globalAlpha = 0.9;
+        ctx.lineWidth = Math.max(w0, 2.2);
+      } else if (selNode >= 0 && incEdge[e]) {
+        ctx.strokeStyle = edgeColor(A, cross);
+        ctx.globalAlpha = Math.min(0.95, a0 + 0.25);
+        ctx.lineWidth = Math.max(w0, 1.8);
+      } else if (hovInc[e]) {
+        ctx.strokeStyle = edgeColor(A, cross);
+        ctx.globalAlpha = Math.min(0.92, a0 * 1.7 + 0.16);
+        ctx.lineWidth = Math.max(w0, 1.4);
+      } else {
+        ctx.strokeStyle = edgeColor(A, cross);
+        ctx.globalAlpha = a0;
+        ctx.lineWidth = w0;
+      }
+      var ax = px(A.x), ay = py(A.y), bx2 = px(B.x), by2 = py(B.y);
       ctx.beginPath();
-      ctx.moveTo(px(A.x), py(A.y));
-      ctx.lineTo(px(B.x), py(B.y));
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx2, by2);
       ctx.stroke();
+      edgeGeo.push({ e: e, x1: ax, y1: ay, x2: bx2, y2: by2 });
     }
     ctx.globalAlpha = 1;
 
@@ -1042,32 +1350,74 @@
           if (r.y < b.y || r.y + r.h > b.y + b.h) { continue; }
           if (hits(r)) { continue; }
           placed.push(r);
+          var faded = selNode >= 0 && !nbr[seq[s]];
           ctx.textAlign = 'left';
           ctx.lineJoin = 'round';
           ctx.lineWidth = 3;
           ctx.strokeStyle = v.S.pageBg;
-          ctx.strokeText(node.t, r.x, r.y + r.h / 2);
-          ctx.fillStyle = v.S.labelInk;
+          if (!faded) { ctx.strokeText(node.t, r.x, r.y + r.h / 2); }
+          ctx.fillStyle = faded ? ink(v, 0.28) : v.S.labelInk;
           ctx.fillText(node.t, r.x, r.y + r.h / 2);
           break;
         }
       }
     };
+    var pts = [];
     for (var n3 = 0; n3 < nodes.length; n3++) {
       // 主题视图整张网就属于一个主题，统一用该主题色；全局视图按词的最强主题上色
       var nd3 = nodes[n3];
       var lone3 = nd3.d === 0;
-      ctx.fillStyle = tint >= 0 ? v.palette[tint % v.palette.length]
-                                : v.palette[nd3.k % v.palette.length];
+      var dimN = selNode >= 0 && !nbr[n3];
+      var nx3 = px(nd3.x), ny3 = py(nd3.y);
+      var rr3 = rad(nd3) * (lone3 ? 0.78 : 1);
+      ctx.fillStyle = dimN ? ink(v, 0.17)
+                    : (tint >= 0 ? v.palette[tint % v.palette.length]
+                                 : v.palette[nd3.k % v.palette.length]);
       // 没连边的词淡一些、小一圈，读者先看网，再看边缘的散点
-      ctx.globalAlpha = lone3 ? 0.42 : 0.9;
+      ctx.globalAlpha = dimN ? 0.75 : (lone3 ? 0.42 : 0.9);
       ctx.beginPath();
-      ctx.arc(px(nd3.x), py(nd3.y), rad(nd3) * (lone3 ? 0.78 : 1), 0, Math.PI * 2);
+      ctx.arc(nx3, ny3, rr3, 0, Math.PI * 2);
       ctx.fill();
       ctx.globalAlpha = 1;
+      // 选中节点、它的邻居与悬停节点各描一圈，选中环最实
+      if (!v.exportMode) {
+        var ringR = 0, ringA = 0, ringW = 0;
+        if (selNode === n3) { ringR = rr3 + 3.4; ringA = 1; ringW = 2.4; }
+        else if (selNode >= 0 && nbr[n3]) { ringR = rr3 + 2.4; ringA = 0.55; ringW = 1.4; }
+        else if (hovNode === n3) { ringR = rr3 + 2.6; ringA = 0.68; ringW = 1.8; }
+        if (ringR > 0) {
+          ctx.globalAlpha = ringA;
+          ctx.strokeStyle = v.S.labelInk;
+          ctx.lineWidth = ringW;
+          ctx.beginPath();
+          ctx.arc(nx3, ny3, ringR, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
+      }
+      pts.push({ x: nx3, y: ny3, r: rr3, idx: n3 });
     }
+    v.nwHit = { pts: pts, nodes: nodes, edges: edges, edgeGeo: edgeGeo,
+                hasSem: semOn };
     drawLabels();
-    drawCap(v, cap, b.x, b.y + b.h + 12);
+    if (legendH) {
+      ctx.font = v.fnt('500', 10);
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      for (var lc = 0; lc < legendChips.length; lc++) {
+        var chip = legendChips[lc];
+        var ly = b.y + b.h + 10 + chip.row * legRowH + legRowH / 2;
+        ctx.fillStyle = v.palette[chip.k % v.palette.length];
+        ctx.beginPath();
+        ctx.arc(chip.x + 5, ly, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = v.S.labelInk;
+        ctx.fillText(chip.text, chip.x + 13, ly);
+      }
+      drawCap(v, cap, b.x, b.y + b.h + 10 + legendH + 8);
+    } else {
+      drawCap(v, cap, b.x, b.y + b.h + 12);
+    }
   };
 
   // ---------- 词云 ----------
@@ -1350,8 +1700,227 @@
     drawCap(v, cap, b.x, b.y + b.h + 12);
   };
 
+  // ---------- 命中检测与提示 ----------
+  // 指针位置已由主查看器反变换回画布坐标，这里按当前页签读对应视图登记的数据
+  function distSeg(px0, py0, x1, y1, x2, y2) {
+    var dx = x2 - x1, dy = y2 - y1;
+    var len2 = dx * dx + dy * dy;
+    var t = len2 > 0 ? ((px0 - x1) * dx + (py0 - y1) * dy) / len2 : 0;
+    t = Math.max(0, Math.min(1, t));
+    var qx = x1 + t * dx, qy = y1 + t * dy;
+    return Math.sqrt((px0 - qx) * (px0 - qx) + (py0 - qy) * (py0 - qy));
+  }
+
+  function topicName(v, idx) {
+    return (v.topics && v.topics[idx] !== undefined) ? v.topics[idx] : (idx + 1);
+  }
+
+  V.hitAt = function (v, x, y) {
+    var kind = v.viewKind;
+    if (kind === 'sim') {
+      var hs = v.simHit;
+      if (!hs || !hs.n) { return null; }
+      var c = Math.floor((x - hs.ox) / hs.cw), r = Math.floor((y - hs.oy) / hs.cw);
+      if (c < 0 || r < 0 || c >= hs.n || r >= hs.n) { return null; }
+      var val = hs.mat[r][c];
+      var tr = L(v, '主题 ', 'Topic ') + v.topics[r];
+      var tc = L(v, '主题 ', 'Topic ') + v.topics[c];
+      return { key: 'sim:' + r + ':' + c,
+               html: tipHtml(tr + ' × ' + tc,
+                 [L(v, '相似度 ', 'Similarity ') + num(val, 4),
+                  L(v, 'JS 散度 ', 'JS divergence ') + num(Math.max(0, 1 - val), 4)]) };
+    }
+    if (kind === 'cluster') {
+      var hc = v.clHit;
+      if (!hc) { return null; }
+      for (var i = 0; i < hc.n; i++) {
+        var cy = hc.pyL((i + 0.5) / hc.n);
+        var ddx = x - (hc.bx - 10), ddy = y - cy;
+        var row = hc.rows[i];
+        var inLabel = x >= hc.bx - 18 - row.w && x <= hc.bx - 4 && Math.abs(y - cy) <= 8;
+        if (ddx * ddx + ddy * ddy <= 81 || inLabel) {
+          var ti = hc.leaves[i];
+          var terms = (v.topTerms && v.topTerms[ti]) ? v.topTerms[ti] : [];
+          return { key: 'cl-leaf:' + i,
+                   html: tipHtml(row.label,
+                     [L(v, '占比 ', 'Share ') + v.shareOf(ti).toFixed(1) + '%',
+                      terms.length ? terms.join(' · ') : '']) };
+        }
+      }
+      var bs = -1, bd = 7;
+      for (var s = 0; s < hc.segs.length; s++) {
+        var q = hc.segs[s];
+        var dd = distSeg(x, y, hc.pxH(q[1]), hc.pyL(q[0]), hc.pxH(q[3]), hc.pyL(q[2]));
+        if (dd < bd) { bd = dd; bs = s; }
+      }
+      if (bs >= 0) {
+        var qq = hc.segs[bs];
+        return { key: 'cl-seg:' + bs,
+                 html: tipHtml(L(v, '层次合并枝', 'Dendrogram branch'),
+                   [L(v, '并合高度 ', 'Merge height ') + Math.max(qq[1], qq[3]).toFixed(3)]) };
+      }
+      return null;
+    }
+    if (kind === 'docmap') {
+      var hd = v.dmHit;
+      if (!hd || !hd.n) { return null; }
+      var best = -1, bestP = -1;
+      var reach = hd.rad + 4;
+      for (var d = 0; d < hd.n; d++) {
+        var dx0 = x - (hd.ox + hd.xs[d] * hd.k);
+        var dy0 = y - (hd.oy - hd.dm.y[d] * hd.k);
+        if (dx0 * dx0 + dy0 * dy0 <= reach * reach && hd.prio[d] > bestP) {
+          bestP = hd.prio[d]; best = d;
+        }
+      }
+      if (best < 0) { return null; }
+      var dm = hd.dm;
+      var docNo = (dm.index && dm.index[best] !== undefined) ? dm.index[best] + 1 : best + 1;
+      var rows = [L(v, '主题 ', 'Topic ') + topicName(v, dm.topic[best]) +
+                  ' · ' + L(v, '置信度 ', 'confidence ') + (dm.conf[best] * 100).toFixed(1) + '%'];
+      if (dm.theta && dm.theta[best]) {
+        var th = dm.theta[best];
+        var ord = th.map(function (p, ti) { return { p: p, t: ti }; });
+        ord.sort(function (a, b) { return b.p - a.p; });
+        var parts = [];
+        for (var oi = 0; oi < Math.min(3, ord.length); oi++) {
+          if (ord[oi].p <= 0.0005) { continue; }
+          parts.push('T' + topicName(v, ord[oi].t) + ' ' + (ord[oi].p * 100).toFixed(1) + '%');
+        }
+        if (parts.length) { rows.push(L(v, '分布 ', 'Mix ') + parts.join(' · ')); }
+      }
+      return { key: 'doc:' + best,
+               html: tipHtml(L(v, '文档 #', 'Document #') + docNo, rows) };
+    }
+    if (kind === 'flow' && v.fsHit) {
+      var fs = v.fsHit;
+      if (fs.single) {
+        if (x < fs.bx - 6 || x > fs.bx + fs.bw + 6) { return null; }
+        if (y < fs.top - 4 || y > fs.cum[fs.cum.length - 1] + 6) { return null; }
+        for (var j = 0; j < fs.k; j++) {
+          if (y >= fs.cum[j] - 2 && y <= fs.cum[j + 1] + 2) {
+            var nd = (fs.nodes && fs.nodes[j]) || {};
+            var code = (nd.p === undefined ? j : nd.p);
+            return { key: 'fs:' + j,
+                     html: tipHtml('T' + code,
+                       [L(v, '占比 ', 'Share ') + ((nd.s || 0) * 100).toFixed(1) + '%']) };
+          }
+        }
+        return null;
+      }
+      if (x < fs.x0 - 6 || x > fs.x1 + 6 || y < fs.top - 4 || y > fs.bot + 4) { return null; }
+      var pos = (x - fs.x0) / Math.max(fs.x1 - fs.x0, 1e-6) * (fs.n - 1);
+      pos = Math.max(0, Math.min(fs.n - 1, pos));
+      var i0 = Math.min(Math.floor(pos), fs.n - 2), fr = fs.n > 1 ? pos - i0 : 0;
+      for (var j2 = 0; j2 < fs.k; j2++) {
+        var b0 = fs.bounds[j2][i0] * (1 - fr) + fs.bounds[j2][i0 + 1] * fr;
+        var b1 = fs.bounds[j2 + 1][i0] * (1 - fr) + fs.bounds[j2 + 1][i0 + 1] * fr;
+        var yTop = fs.top + fs.hgt * (1 - b1), yBot = fs.top + fs.hgt * (1 - b0);
+        if (yBot - yTop < 0.4) { continue; }
+        if (y >= yTop - 1.5 && y <= yBot + 1.5) {
+          var si = Math.max(0, Math.min(fs.n - 1, Math.round(pos)));
+          var nd2 = (fs.nodes[si] && fs.nodes[si][j2]) || {};
+          var code2 = (nd2.p === undefined ? j2 : nd2.p);
+          return { key: 'fs:' + j2,
+                   html: tipHtml('T' + code2,
+                     [String(fs.slices[si]) + L(v, ' 占比 ', ' share ') +
+                      ((nd2.s || 0) * 100).toFixed(1) + '%']) };
+        }
+      }
+      return null;
+    }
+    if (kind === 'network') {
+      var nw = v.nwHit;
+      if (!nw) { return null; }
+      var bn = -1;
+      for (var p = 0; p < nw.pts.length; p++) {
+        var pt = nw.pts[p];
+        var rx0 = x - pt.x, ry0 = y - pt.y;
+        var rr = pt.r + 4;
+        if (rx0 * rx0 + ry0 * ry0 <= rr * rr && p > bn) { bn = p; }
+      }
+      if (bn >= 0) {
+        var ndn = nw.nodes[bn];
+        var tName = topicName(v, ndn.k);
+        var rowsN = [L(v, '主题 ', 'Topic ') + tName,
+                     L(v, '频次 ', 'Frequency ') + ndn.f,
+                     L(v, '连边 ', 'Degree ') + ndn.d];
+        return { key: 'net-n:' + bn, html: tipHtml(ndn.t, rowsN) };
+      }
+      var be = -1, bed = 6;
+      for (var ge = 0; ge < nw.edgeGeo.length; ge++) {
+        var eg = nw.edgeGeo[ge];
+        if (x < Math.min(eg.x1, eg.x2) - 6 || x > Math.max(eg.x1, eg.x2) + 6 ||
+            y < Math.min(eg.y1, eg.y2) - 6 || y > Math.max(eg.y1, eg.y2) + 6) { continue; }
+        var de = distSeg(x, y, eg.x1, eg.y1, eg.x2, eg.y2);
+        if (de < bed) { bed = de; be = eg.e; }
+      }
+      if (be >= 0) {
+        var edg = nw.edges[be];
+        var na = nw.nodes[edg[0]], nb = nw.nodes[edg[1]];
+        if (na && nb) {
+          var rowsE = [L(v, 'NPMI ', 'NPMI ') + Number(edg[2]).toFixed(3),
+                       L(v, '共现 ', 'Co-occurrence ') + edg[3] + L(v, ' 篇', ' docs')];
+          if (edg.length > 5) {
+            rowsE.push(L(v, '融合权重 ', 'Blended ') + Number(edg[5]).toFixed(3));
+          }
+          if (edg.length > 6 && Number(edg[6]) > 0) {
+            rowsE.push(L(v, '语义余弦 ', 'Semantic cosine ') + Number(edg[6]).toFixed(3));
+          }
+          if (edg[4]) { rowsE.push(L(v, '跨主题边', 'Cross-topic edge')); }
+          return { key: 'net-e:' + be, html: tipHtml(na.t + ' — ' + nb.t, rowsE) };
+        }
+      }
+      return null;
+    }
+    if (kind === 'flow' && v.skHit) {
+      var sk = v.skHit;
+      for (var c2 = 0; c2 < sk.nodes.length; c2++) {
+        for (var t3 = 0; t3 < sk.nodes[c2].length; t3++) {
+          var sn = sk.nodes[c2][t3];
+          if (x >= sn.x - 2 && x <= sn.x + sn.w + 2 &&
+              y >= sn.y - 2 && y <= sn.y + sn.h + 2) {
+            var ky = c2 + ':' + t3;
+            var rowsS = [L(v, '占比 ', 'Share ') + (sn.s * 100).toFixed(1) + '%'];
+            if (sk.born[ky]) { rowsS.push(L(v, '本段新生', 'Born in this stage')); }
+            else if (sk.died[ky]) { rowsS.push(L(v, '下段消亡', 'Ends after this stage')); }
+            else if (c2 > 0) { rowsS.push(L(v, '延续自上一段', 'Continued from previous stage')); }
+            return { key: 'sk-n:' + c2 + ':' + t3,
+                     html: tipHtml(String(sk.slices[c2]) + ' · ' + L(v, '主题 ', 'Topic ') +
+                                   (sn.t + 1) + (sn.wd ? ' ' + sn.wd : ''), rowsS) };
+          }
+        }
+      }
+      for (var le = 0; le < sk.links.length; le++) {
+        var lk = sk.links[le];
+        if (x < lk.x0 - 2 || x > lk.x1 + 2) { continue; }
+        var tt = (x - lk.x0) / Math.max(lk.x1 - lk.x0, 1e-6);
+        var ss = tt * tt * (3 - 2 * tt);
+        var topY = lk.ya + (lk.yb - lk.ya) * ss;
+        var botY = topY + lk.wa + (lk.wb - lk.wa) * ss;
+        if (y >= topY - 2 && y <= botY + 2) {
+          var src = sk.nodes[lk.c] && sk.nodes[lk.c][lk.i];
+          var dst = sk.nodes[lk.c + 1] && sk.nodes[lk.c + 1][lk.j];
+          var stxt = src ? ('T' + (src.t + 1) + (src.wd ? ' ' + src.wd : '')) : ('T' + (lk.i + 1));
+          var dtxt = dst ? ('T' + (dst.t + 1) + (dst.wd ? ' ' + dst.wd : '')) : ('T' + (lk.j + 1));
+          return { key: 'sk-l:' + lk.e,
+                   html: tipHtml(stxt + ' → ' + dtxt,
+                     [String(sk.slices[lk.c]) + ' → ' + String(sk.slices[lk.c + 1]),
+                      L(v, '流量占比 ', 'Band share ') + (lk.weight * 100).toFixed(1) + '%',
+                      L(v, '对齐相似度 ', 'Alignment similarity ') + Number(lk.sim).toFixed(3)]) };
+        }
+      }
+      return null;
+    }
+    return null;
+  };
+
   V.render = function (v, kind) {
     v.capRect = null;
+    v.viewHits = [];
+    v.viewKind = kind;
+    v.simHit = null; v.clHit = null; v.dmHit = null; v.fsHit = null;
+    v.skHit = null; v.nwHit = null;
     if (kind === 'sim') { return V.sim(v); }
     if (kind === 'cluster') { return V.cluster(v); }
     if (kind === 'docmap') { return V.docmap(v); }

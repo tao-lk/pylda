@@ -255,6 +255,13 @@ class TestQuickInterface(unittest.TestCase):
         # 导出已是 3:2，卡片只在线生效
         self.assertIn('if (v.exportMode) { return null; }', views)
         self.assertIn('V.flowInner = function (v) {', views)
+        # 补充视图的悬停与选中：命中表由视图脚本登记，主查看器只做坐标反变换与状态切换
+        self.assertIn('V.hitAt = function (v, x, y) {', views)
+        self.assertIn('v.simHit = null; v.clHit = null; v.dmHit = null; v.fsHit = null;', views)
+        # 全局共现网底部带主题颜色图例
+        self.assertIn('var legendChips = [], legendRows = 0, legendH = 0', views)
+        self.assertIn('viewHitAt = function (sx, sy) {', plus)
+        self.assertIn("self.cv.style.cursor = self.boxMode ? 'crosshair' : (vh ? 'pointer' : 'move');", plus)
 
 
 if __name__ == '__main__':

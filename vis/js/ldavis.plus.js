@@ -201,6 +201,9 @@
     this.tab = 'bubble';
     // 每个补充视图各记一套缩放平移，切页签回来还是原来的视角
     this.vbox = {};
+    // 补充视图的悬停与选中项：key 由各视图自己命名，主查看器只负责保存与切换
+    this.vHover = null;
+    this.vSel = null;
     this.shapeName = 'circle';
 
     this.styleName = (this.opts.style || 'bubble');
@@ -472,6 +475,8 @@
     this.hover = -1;
     this.hoverLegend = -1;
     this.selRect = null;
+    this.vHover = null;
+    this.vSel = null;
     if (this.boxMode) { this.toggleBox(); }
     this.hideTip();
     this.applyHead();
@@ -544,6 +549,26 @@
       var b = e.target.closest('button');
       if (b) { self.switchTab(b.getAttribute('data-tab')); }
     });
+  };
+
+  // 补充视图的命中检测：画布坐标先按当前缩放平移反变换回图坐标，
+  // 几何数据由 LDV_VIEWS 在绘制时登记，主查看器不解析任何图元坐标
+  Viewer.prototype.viewHitAt = function (sx, sy) {
+    var V = global.LDV_VIEWS;
+    if (!V || !V.hitAt || !this.views) { return null; }
+    var st = this.vstate();
+    var p = { x: (sx - st.tx) / st.k, y: (sy - st.ty) / st.k };
+    return V.hitAt(this, p.x, p.y);
+  };
+
+  Viewer.prototype.showViewTip = function (sx, sy, html) {
+    this.tip.innerHTML = html;
+    this.tip.style.display = 'block';
+    var rect = this.cv.getBoundingClientRect();
+    var x = rect.left + sx + 14;
+    var y = rect.top + sy + 14;
+    this.tip.style.left = Math.min(x, global.innerWidth - 240) + 'px';
+    this.tip.style.top = y + 'px';
   };
 
   // 补充视图的缩放：绕指针缩放，坐标直接是画布像素，不经过 unit
@@ -638,6 +663,10 @@
     if (netSel) {
       netSel.addEventListener('change', function (e) {
         self.netSel = e.target.value;
+        // 换了一份子网，节点下标全变，旧的选中与悬停项不能沿用
+        self.vSel = null;
+        self.vHover = null;
+        self.hideTip();
         self.draw();
       });
     }
@@ -672,7 +701,8 @@
           dragging = { mode: 'vbox', x: e.offsetX, y: e.offsetY };
           self.selRect = { x0: e.offsetX, y0: e.offsetY, x1: e.offsetX, y1: e.offsetY };
         } else {
-          dragging = { mode: 'vpan', x: e.offsetX, y: e.offsetY };
+          dragging = { mode: 'vpan', x: e.offsetX, y: e.offsetY,
+                       sx: e.offsetX, sy: e.offsetY };
         }
         return;
       }
@@ -695,7 +725,14 @@
     this.cv.addEventListener('pointermove', function (e) {
       if (self.tab !== 'bubble') {
         if (!dragging) {
-          self.cv.style.cursor = self.boxMode ? 'crosshair' : 'move';
+          var vh = self.viewHitAt(e.offsetX, e.offsetY);
+          var vkey = vh ? vh.key : null;
+          if (vkey !== self.vHover) {
+            self.vHover = vkey;
+            self.draw();
+          }
+          self.cv.style.cursor = self.boxMode ? 'crosshair' : (vh ? 'pointer' : 'move');
+          if (vh) { self.showViewTip(e.offsetX, e.offsetY, vh.html); } else { self.hideTip(); }
           return;
         }
         if (dragging.mode === 'vbox') {
@@ -704,6 +741,7 @@
           return;
         }
         var st = self.vstate();
+        self.hideTip();
         st.tx += e.offsetX - dragging.x;
         st.ty += e.offsetY - dragging.y;
         dragging.x = e.offsetX;
@@ -760,6 +798,21 @@
           }
           return;
         }
+        // 拖动不足几像素当作点击：选中当前项，再点一次取消；背景点击清空
+        if (dragging && dragging.mode === 'vpan' &&
+            Math.abs(e.offsetX - dragging.sx) < 4 && Math.abs(e.offsetY - dragging.sy) < 4) {
+          var vhit = self.viewHitAt(e.offsetX, e.offsetY);
+          var vk = vhit ? vhit.key : null;
+          self.vSel = (vk && self.vSel === vk) ? null : vk;
+          dragging = null;
+          self.draw();
+          if (vhit) {
+            self.showViewTip(e.offsetX, e.offsetY, vhit.html);
+          } else {
+            self.hideTip();
+          }
+          return;
+        }
         dragging = null;
         return;
       }
@@ -791,6 +844,13 @@
 
     this.cv.addEventListener('pointerleave', function () {
       self.hideTip();
+      if (self.tab !== 'bubble') {
+        if (self.vHover) {
+          self.vHover = null;
+          self.draw();
+        }
+        return;
+      }
       if (self.hover !== -1 || self.hoverLegend !== -1) {
         self.hover = -1;
         self.hoverLegend = -1;
@@ -826,6 +886,15 @@
 
     global.addEventListener('keydown', function (e) {
       if (e.key === 'Escape') {
+        if (self.tab !== 'bubble') {
+          if (self.vSel) {
+            self.vSel = null;
+            self.draw();
+          }
+          self.hideTip();
+          if (self.boxMode) { self.toggleBox(); }
+          return;
+        }
         self.select(-1);
         if (self.boxMode) { self.toggleBox(); }
       }
