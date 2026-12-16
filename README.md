@@ -10,7 +10,7 @@
 
 除包名外，模块路径、类名、方法签名、参数默认值、属性与数值行为均与gensim一致，既有代码仅需将`gensim`替换为`pylda`，其余部分无需改动。可视化独立为`pylda.vis`，`import pylda.vis`不再加载pyLDAvis。
 
-包版本由`pylda.__version__`给出，与上游4.4.0解耦，按本包节奏递增，当前为0.2.24。`utils.gensim_version`为同值别名，名称沿用上游，不作改动。
+包版本由`pylda.__version__`给出，与上游4.4.0解耦，按本包节奏递增，当前为0.2.25。`utils.gensim_version`为同值别名，名称沿用上游，不作改动。
 
 ![主题气泡图](https://raw.githubusercontent.com/tao-lk/pylda/main/images/bubble.png)
 
@@ -435,6 +435,8 @@ html = prepared_data_to_html(data, views=views)
 | 主题演变 | 单模型分片或各段独立训练 | `single`画连续色带河流，`aligned`画桑基；在线按导出图区的3:2出图 |
 | 关键词共现 | 共现计数与PPMI词向量 | 全局档按频次与排他度混合选40词，边权融合NPMI与余弦，分组力导向布局 |
 | 主题词云 | 每主题至多60候选词 | 一主题一格，字号按概率非线性映射，形状可下拉切换 |
+
+除气泡图与词云图外，补充视图都带悬停交互：相似度格子、聚类叶与枝、文档点、演变色带与桑基节点连线在悬停时显示具体数值并高亮，点击可固定选中；共现网点击节点后该节点与其邻居保持原色，其余节点和边变灰。全局共现网底部附主题颜色图例，只列图中实际出现的主题。
 
 ![层次聚类图](https://raw.githubusercontent.com/tao-lk/pylda/main/images/cluster.png)
 
