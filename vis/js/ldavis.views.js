@@ -1398,7 +1398,7 @@
       pts.push({ x: nx3, y: ny3, r: rr3, idx: n3 });
     }
     v.nwHit = { pts: pts, nodes: nodes, edges: edges, edgeGeo: edgeGeo,
-                hasSem: semOn };
+                hasSem: semOn, globalView: sel === 'g', topic: tint };
     drawLabels();
     if (legendH) {
       ctx.font = v.fnt('500', 10);
@@ -1841,10 +1841,18 @@
       }
       if (bn >= 0) {
         var ndn = nw.nodes[bn];
-        var tName = topicName(v, ndn.k);
-        var rowsN = [L(v, '主题 ', 'Topic ') + tName,
-                     L(v, '频次 ', 'Frequency ') + ndn.f,
-                     L(v, '连边 ', 'Degree ') + ndn.d];
+        var rowsN = [];
+        if (nw.globalView) {
+          rowsN.push(L(v, '主题 ', 'Topic ') + topicName(v, ndn.k));
+        } else {
+          rowsN.push(L(v, '当前主题', 'Current topic ') + topicName(v, nw.topic));
+          if (ndn.k !== nw.topic) {
+            rowsN.push(L(v, '全模型最强主题', 'Strongest topic overall ') +
+                       topicName(v, ndn.k));
+          }
+        }
+        rowsN.push(L(v, '频次 ', 'Frequency ') + ndn.f,
+                   L(v, '连边 ', 'Degree ') + ndn.d);
         return { key: 'net-n:' + bn, html: tipHtml(ndn.t, rowsN) };
       }
       var be = -1, bed = 6;

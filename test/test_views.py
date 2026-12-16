@@ -260,6 +260,10 @@ class TestQuickInterface(unittest.TestCase):
         self.assertIn('v.simHit = null; v.clHit = null; v.dmHit = null; v.fsHit = null;', views)
         # 全局共现网底部带主题颜色图例
         self.assertIn('var legendChips = [], legendRows = 0, legendH = 0', views)
+        # 共现主题子网的悬停按当前选中主题写，词的最强主题只在不同时另列一行
+        self.assertIn('globalView: sel === \'g\', topic: tint', views)
+        self.assertIn("L(v, '当前主题', 'Current topic ')", views)
+        self.assertIn("L(v, '全模型最强主题', 'Strongest topic overall ')", views)
         self.assertIn('viewHitAt = function (sx, sy) {', plus)
         self.assertIn("self.cv.style.cursor = self.boxMode ? 'crosshair' : (vh ? 'pointer' : 'move');", plus)
 
