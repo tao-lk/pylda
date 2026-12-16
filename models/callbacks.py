@@ -90,6 +90,7 @@ Create and bind a callback to a topic model. This callback will log the perplexi
 """
 
 import pylda
+from pylda._perplexity import from_log_bound as _from_log_bound
 import logging
 import copy
 import sys
@@ -302,7 +303,7 @@ class PerplexityMetric(Metric):
         super(PerplexityMetric, self).set_parameters(**kwargs)
         corpus_words = sum(cnt for document in self.corpus for _, cnt in document)
         perwordbound = self.model.bound(self.corpus) / corpus_words
-        return np.exp2(-perwordbound)
+        return _from_log_bound(perwordbound)
 
 
 class DiffMetric(Metric):

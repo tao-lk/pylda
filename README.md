@@ -10,7 +10,7 @@
 
 除包名外，模块路径、类名、方法签名、参数默认值、属性与数值行为均与gensim一致，既有代码仅需将`gensim`替换为`pylda`，其余部分无需改动。可视化独立为`pylda.vis`，`import pylda.vis`不再加载pyLDAvis。
 
-包版本由`pylda.__version__`给出，与上游4.4.0解耦，按本包节奏递增，当前为0.2.25。`utils.gensim_version`为同值别名，名称沿用上游，不作改动。
+包版本由`pylda.__version__`给出，与上游4.4.0解耦，按本包节奏递增，当前为0.2.26。`utils.gensim_version`为同值别名，名称沿用上游，不作改动。
 
 ![主题气泡图](https://raw.githubusercontent.com/tao-lk/pylda/main/images/bubble.png)
 
@@ -684,7 +684,7 @@ assess.plot_sentiment_trend(trend)
 
 | 环节 | 函数 |
 |---|---|
-| K寻优 | `k_scan`、`pick_k` |
+| K寻优 | `perplexity`、`k_scan`、`pick_k` |
 | 主题与情感交叉 | `sentiment_cross`、`polarity_from_score`、`polarity_profile` |
 | 情感结构 | `polarization`、`sentiment_profile`、`sentiment_test`、`sentiment_trend` |
 | 象限 | `quadrant`、`ipa` |
@@ -697,7 +697,7 @@ assess.plot_sentiment_trend(trend)
 
 ### 数值口径
 
-- 困惑度取`log_perplexity`的负指数，衡量每词似然下界，换语料或换词典后绝对值不可比
+- 困惑度用`assess.perplexity(model, corpus)`或`pylda.perplexity(model, corpus)`直出，值为`exp(-log_perplexity)`，全程双精度。`log_perplexity`返回每词对数似然下界，本身是负值，不是困惑度；子集评估传`total_docs`。`k_scan`的`perplexity`列走同一函数。换语料或换词典后绝对值不可比
 - `R`为负面数比正面数，正负失衡的尖锐度。`P`为负面占比，`F`为主题文档占比。`R`是本库组合出来的指标，依据是负面偏差与服务失败研究，不是现成量表
 - `weighted_score`的min-max只在参与排序的主题之间做，加进新主题后旧分数不可直接沿用
 - `weight_perturb`在满足`w1 > w2 > w3`的权重网格上等距抽n组，网格确定性，同一输入必得同一组权重。Spearman只说明排序对权重不敏感，不说明指标有效
@@ -998,7 +998,7 @@ queue = pmc.review_queue(long, schema=schema)  # 需要人读原文的格子
 ## 与上游实现的差异
 
 1. 包名，`import gensim`改为`import pylda`
-2. 21个源文件在还原包名后与gensim逐字节一致，实现零改动
+2. 除下列各条外，其余源文件在还原包名后与gensim逐字节一致，实现零改动
 3. `topic_coherence/text_analysis.py`：`Word2Vec`由模块顶层导入改为`WordVectorsAccumulator.accumulate`内的延迟导入。理由是pylda不携带word2vec，而四条常用一致性路径都不经过该累加器
 4. `topic_coherence/probability_estimation.py`：新增内部函数，按语料规模下调进程数。公开接口与数值不变
 5. `models/ldamulticore.py`：worker进程池跨模型复用，新增模块级名字均以下划线开头，`update`的对外行为不变
@@ -1010,6 +1010,7 @@ queue = pmc.review_queue(long, schema=schema)  # 需要人读原文的格子
 11. `models/coherencemodel.py`摘掉`c_w2v`这一支，它要词向量与`KeyedVectors`，本包只带LDA分支。`COHERENCE_MEASURES`、`SLIDING_WINDOW_BASED`、`SLIDING_WINDOW_SIZES`三张表各少一项，不支持的度量在入口处直接报`ValueError`
 12. 新增`pylda.geo`、`pylda.assess`、`pylda.construct`、`pylda.qca`、`pylda.pmc`五个分析包，全部延迟导入，不影响`import pylda`的耗时
 13. 新增`pylda._style`主题层，五个分析包的出图统一从它取语言、字体、字号、配色与分辨率；根包转出`set_theme`、`get_theme`、`reset_theme`、`theme`、`colors`与`STYLES`、`TEXTS`，均为新增入口，不改变任何既有函数的行为
+14. 新增`pylda.perplexity`与`assess.perplexity`，把`log_perplexity`的每词对数似然下界换算为`exp(-bound)`。`LdaModel.log_perplexity`的日志与`PerplexityMetric`同步改用这一换算，`log_perplexity`返回值保持上游口径不变
 
 ## 性能优化与实测
 

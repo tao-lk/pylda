@@ -35,6 +35,7 @@
 
 ## 评价与情感
 
+- `log_perplexity` 返回每词对数似然下界，本身为负值，不是困惑度。要困惑度用 `pylda.perplexity(model, corpus)` 或 `assess.perplexity(model, corpus)`，值为 `exp(-log_perplexity)`，子集评估传 `total_docs`；`k_scan` 的 `perplexity` 列走同一函数
 - `weight_perturb` 的 `scheme='loo'` 删掉一个指标后，权重顺序约束失效，此时只查非负不查大小。别把 loo 的 τ 与 grid 的 τ 放一张表比
 - `normalization_sensitivity` 里 min-max、z-score、除以最大值、除以和都是逐指标仿射变换，同一方法用于全部指标时排序恒等，τ 为 1 是恒等式，不是稳健证据
 - 软权重下 `sentiment_profile` 的 `polar` 列是 NaN，不是 0。要读极化度就转硬分配

@@ -12,6 +12,8 @@ import warnings
 import numpy as np
 import pandas as pd
 
+from .._perplexity import perplexity
+
 
 def k_scan(corpus, id2word, texts=None, ks=None, passes=20, random_state=42,
            coherence='c_v', processes=1, alpha='auto', eta='auto'):
@@ -60,11 +62,9 @@ def k_scan(corpus, id2word, texts=None, ks=None, passes=20, random_state=42,
                          passes=passes, random_state=random_state,
                          alpha=alpha, eta=eta)
         try:
-            # log_perplexity 返回每词对数似然下界，本身是负数，
-            # 困惑度是它的负指数
-            perplexity = float(np.exp(-model.log_perplexity(corpus)))
+            score_perplexity = perplexity(model, corpus)
         except Exception:
-            perplexity = np.nan
+            score_perplexity = np.nan
 
         kwargs = {'model': model, 'dictionary': id2word, 'coherence': coherence}
         if needs_texts:
@@ -74,7 +74,7 @@ def k_scan(corpus, id2word, texts=None, ks=None, passes=20, random_state=42,
         if coherence == 'c_v':
             kwargs['processes'] = processes
         score = float(CoherenceModel(**kwargs).get_coherence())
-        rows.append({'K': k, 'perplexity': perplexity, 'coherence': score})
+        rows.append({'K': k, 'perplexity': score_perplexity, 'coherence': score})
 
     table = pd.DataFrame(rows)
     table.attrs['coherence'] = coherence

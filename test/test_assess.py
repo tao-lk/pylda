@@ -96,6 +96,71 @@ def test_sentiment_cross_soft_matches_hard_total():
     assert hard['n'].sum() == pytest.approx(soft['n'].sum())
 
 
+def test_perplexity_converts_log_bound():
+    import math
+    import pylda
+
+    class _Dummy:
+        def __init__(self, bound):
+            self.bound = bound
+            self.calls = []
+
+        def log_perplexity(self, corpus, total_docs=None):
+            self.calls.append((corpus, total_docs))
+            return self.bound
+
+    corpus = [[(0, 1.0)]]
+    bound = -7.123456789
+    model = _Dummy(bound)
+    got = assess.perplexity(model, corpus)
+    assert isinstance(got, float)
+    assert got == pytest.approx(math.exp(-bound), rel=1e-15)
+    assert model.calls == [(corpus, None)]
+    assert pylda.perplexity is assess.perplexity
+
+    model = _Dummy(bound)
+    assess.perplexity(model, corpus, total_docs=100)
+    assert model.calls == [(corpus, 100)]
+
+    assert math.isinf(assess.perplexity(_Dummy(float('-inf')), corpus))
+    assert assess.perplexity(_Dummy(float('inf')), corpus) == 0.0
+    assert math.isnan(assess.perplexity(_Dummy(float('nan')), corpus))
+    assert math.isinf(assess.perplexity(_Dummy(-1000.0), corpus))
+
+
+def test_k_scan_uses_perplexity_conversion(monkeypatch):
+    import math
+    import pylda.assess._kscan as ks
+
+    class _Model:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def log_perplexity(self, corpus, total_docs=None):
+            return -6.9
+
+        def __getattr__(self, name):
+            raise AttributeError(name)
+
+    from pylda import models
+    monkeypatch.setattr(models, 'LdaModel', _Model)
+    monkeypatch.setattr(models, 'CoherenceModel', lambda *a, **k: type(
+        'C', (), {'get_coherence': lambda self: 0.5})())
+    seen = {}
+    orig = ks.perplexity
+
+    def spy(model, corpus, total_docs=None):
+        seen.setdefault('hit', 0)
+        seen['hit'] += 1
+        return orig(model, corpus, total_docs=total_docs)
+
+    monkeypatch.setattr(ks, 'perplexity', spy)
+    table = ks.k_scan([[(0, 1.0)]], object(), ks=(2, 3), passes=1,
+                      coherence='u_mass')
+    assert seen.get('hit') == 2
+    assert table['perplexity'].tolist() == pytest.approx([math.exp(6.9)] * 2)
+
+
 def test_k_scan_runs_on_tiny_corpus():
     from pylda import corpora
 

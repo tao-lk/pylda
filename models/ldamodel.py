@@ -102,6 +102,7 @@ from scipy.special import gammaln, psi  # gamma function utils
 from scipy.special import polygamma
 
 from pylda import interfaces, utils, matutils
+from pylda._perplexity import from_log_bound as _from_log_bound
 from pylda.matutils import (
     kullback_leibler, hellinger, jaccard_distance, jensen_shannon,
     dirichlet_expectation, logsumexp, mean_absolute_difference,
@@ -828,7 +829,7 @@ class LdaModel(interfaces.TransformationABC, basemodel.BaseTopicModel):
     def log_perplexity(self, chunk, total_docs=None):
         """Calculate and return per-word likelihood bound, using a chunk of documents as evaluation corpus.
 
-        Also output the calculated statistics, including the perplexity=2^(-bound), to log at INFO level.
+        Also output the calculated statistics, including the perplexity=exp(-bound), to log at INFO level.
 
         Parameters
         ----------
@@ -850,7 +851,7 @@ class LdaModel(interfaces.TransformationABC, basemodel.BaseTopicModel):
         perwordbound = self.bound(chunk, subsample_ratio=subsample_ratio) / (subsample_ratio * corpus_words)
         logger.info(
             "%.3f per-word bound, %.1f perplexity estimate based on a held-out corpus of %i documents with %i words",
-            perwordbound, np.exp2(-perwordbound), len(chunk), corpus_words
+            perwordbound, _from_log_bound(perwordbound), len(chunk), corpus_words
         )
         return perwordbound
 
