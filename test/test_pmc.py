@@ -783,6 +783,53 @@ def test_plot_surface3d_footer_style_params():
         plt.close(f)
 
 
+def test_plot_radar_draws_text_above_data():
+    """雷达图文字统一在数据层之上，避免填充与折线盖住刻度或顶点标值。"""
+    import matplotlib.pyplot as plt
+
+    plt.close('all')
+    schema = pmc.variable_table(_small_schema(dims=9))
+    mat = pd.DataFrame(1, index=['d1'], columns=schema['var_id'])
+    scores = pmc.score_table(mat, schema)
+    fig, ax = pmc.plot_radar(scores, doc='d1', values=True)
+    data_z = max(max(line.get_zorder() for line in ax.lines),
+                 max(coll.get_zorder() for coll in ax.collections))
+    texts = (list(ax.get_xticklabels()) + list(ax.get_yticklabels())
+             + list(ax.texts) + [ax.title])
+    assert len(ax.texts) == 9
+    assert all(t.get_zorder() > data_z for t in texts)
+    plt.close(fig)
+
+
+def test_pmc_plots_switch_fixed_labels_to_english():
+    """固定文案与分级短名都随 lang 切换，不残留中文默认词。"""
+    import matplotlib.pyplot as plt
+
+    plt.close('all')
+    schema = pmc.variable_table(_small_schema(dims=9))
+    mat = pd.DataFrame(1, index=['d1', 'd2'], columns=schema['var_id'])
+    scores = pmc.score_table(mat, schema)
+
+    fig, ax = pmc.plot_radar(scores, doc='d1', lang='en', values=True)
+    assert ax.get_title() == 'PMC radar d1'
+
+    fig2, ax2 = pmc.plot_scores(scores, lang='en')
+    assert ax2.get_title() == 'First-level score'
+    assert ax2.get_xlabel() == 'First-level variable'
+
+    fig3, _ = pmc.plot_surface3d(scores, doc='d1', lang='en')
+    fixed = [t.get_text() for t in fig3.texts]
+    assert any('PMC 3-D surface d1' in s for s in fixed)
+    assert any('PMC index 9.00' in s and 'excellent' in s for s in fixed)
+    assert not any('优' in s or 'PMC指数' in s for s in fixed)
+
+    fig4, axes = pmc.plot_surface3d(scores, lang='en', faceted=True)
+    heads = [a.get_title() for a in axes]
+    assert all('excellent' in h for h in heads)
+    for f in (fig, fig2, fig3, fig4):
+        plt.close(f)
+
+
 def test_plot_compare_survives_undefined_metrics():
     """分母为零时精确率与 F1 是 NaN，柱画不出来但不能把整组柱挤出轴外。"""
     table = pd.DataFrame([{

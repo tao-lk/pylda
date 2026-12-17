@@ -29,6 +29,17 @@ GRADE_COLOR = {'perfect': '#2E6B4F', 'good': '#6A9A5B',
 _GRADE_KEY = ('perfect', 'good', 'acceptable', 'low')
 
 
+def _grade_text(mark, lang=None):
+    """分级短名按当前语言取词，未知分级保留调用方传入的原标签。"""
+    if not mark or len(mark) < 2:
+        return ''
+    key = mark[1] if len(mark) > 2 else ''
+    raw = mark[2] if len(mark) > 2 else mark[1]
+    if key in _GRADE_KEY:
+        return _style.t('pmc.grade.%s' % key, lang)
+    return str(raw or '')
+
+
 def _font(size=10, weight='normal'):
     """走主题层取字体，保留旧签名供本模块内调用。"""
     return _style.font(size, weight)
@@ -390,8 +401,9 @@ def _index_map(scores, order=None):
 
     idx = pmc_index(scores, order=order)
     lab = grade(idx)
-    return {str(d): (float(v), str(l)) for d, v, l in
-            zip(idx['doc_id'].tolist(), idx['pmc'].tolist(), lab['label'].tolist())}
+    return {str(d): (float(v), str(g), str(l)) for d, v, g, l in
+            zip(idx['doc_id'].tolist(), idx['pmc'].tolist(),
+                lab['grade'].tolist(), lab['label'].tolist())}
 
 
 def _fmt_score(value, fmt='%.2f'):
@@ -442,8 +454,9 @@ def _dim_table(fig, rect, grid, dims, conf, sz, lang, mark, fmt='%.2f'):
                      fontsize=sz['small'] + 0.3, color=conf['ink'],
                      fontproperties=_font(sz['small'] + 0.3))
     if has_mark:
-        tab.text(0.5, 0.11, '%s %.2f  %s' % (_style.t('pmc.index', lang), mark[0], mark[1]),
-                 ha='center', va='center', fontsize=sz['annot'],
+        tab.text(0.5, 0.11, '%s %.2f  %s' % (
+            _style.t('pmc.index', lang), mark[0], _grade_text(mark, lang)),
+            ha='center', va='center', fontsize=sz['annot'],
                  color=conf['ink'],
                  fontproperties=_font(sz['annot'], 'bold'))
     return tab
@@ -600,10 +613,10 @@ def _faceted_3d(res, docs, dims, names, marks, conf, sz, lang, opts, figsize,
         except AttributeError:
             pass
         mappable = _draw3d(ax, res['grid'][k], dims, conf, sz, opts, lang, 0.06)
-        mark = marks.get(docs[k], (None, ''))
+        mark = marks.get(docs[k], (None, '', ''))
         # 拼版每格幅面小，副标题另起一行会压到下格，指数与等级并进标题一行
         head = docs[k] if mark[0] is None else '%s   %.2f  %s' % (
-            docs[k], mark[0], mark[1])
+            docs[k], mark[0], _grade_text(mark, lang))
         ax.set_title(head, fontproperties=_font(sz['label'], 'bold'), pad=8)
         pos = ax.get_position()
         letter = panel if (panel and n == 1) else _PANEL_LETTERS[k]
@@ -802,10 +815,11 @@ def plot_surface3d(scores, doc=None, order=None, ax=None, cmap=None,
     fig.text(pos.x0 + pos.width / 2.0, pos.y1 + 0.048, head, ha='center',
              va='bottom', fontsize=sz['title'], color=conf['ink'],
              fontproperties=_font(sz['title'], 'bold'))
-    mark = marks.get(label, (None, ''))
+    mark = marks.get(label, (None, '', ''))
     if subtitle and mark[0] is not None:
         fig.text(pos.x0 + pos.width / 2.0, pos.y1 + 0.014,
-                 '%s %.2f  %s' % (_style.t('pmc.index', lang), mark[0], mark[1]),
+                 '%s %.2f  %s' % (
+                     _style.t('pmc.index', lang), mark[0], _grade_text(mark, lang)),
                  ha='center', va='bottom', fontsize=sz['small'],
                  color=conf['muted'], fontproperties=_font(sz['small']))
     if table:
@@ -900,45 +914,50 @@ def plot_radar(scores, doc=None, order=None, ax=None, title=None,
     yc = np.concatenate([y, y[:1]])
 
     color = conf['radar']
-    ax.plot(closed, yc, color=color, linewidth=conf['line_w'], zorder=3)
-    if fill:
-        ax.fill(closed, yc, color=color, alpha=fill, zorder=2)
-    ax.scatter(ang, y, s=22, color=color, edgecolors='white', linewidths=0.8,
-               zorder=4)
-
+    ax.set_axisbelow(True)
     ax.set_theta_offset(np.pi / 2)
     ax.set_theta_direction(-1)
     ax.set_ylim(0.0, 1.0)
     ax.set_yticks(np.linspace(0, 1, gridlines + 1)[1:])
-    # 环上要标数值，否则读者不知道最外圈是一还是别的量纲
-    ax.set_yticklabels(['%.1f' % v for v in np.linspace(0, 1, gridlines + 1)[1:]])
-    for lab in ax.get_yticklabels():
-        lab.set_fontproperties(_font(sz['small'] - 1.2))
-        lab.set_color(conf['muted'])
-    ax.set_rlabel_position(18)
     ax.grid(color=conf['faint'], linewidth=0.7)
     ax.spines['polar'].set_color(conf['spine'])
     ax.spines['polar'].set_linewidth(0.8)
     ax.set_xticks(ang)
+
+    # 先画填充、折线、顶点和网格，文字统一最后画并抬到数据层之上
+    if fill:
+        ax.fill(closed, yc, color=color, alpha=fill, zorder=2)
+    ax.plot(closed, yc, color=color, linewidth=conf['line_w'], zorder=3)
+    ax.scatter(ang, y, s=22, color=color, edgecolors='white', linewidths=0.8,
+               zorder=4)
+
+    # 环上要标数值，否则读者不知道最外圈是一还是别的量纲
+    ax.set_yticklabels(['%.1f' % v for v in np.linspace(0, 1, gridlines + 1)[1:]])
+    ax.set_rlabel_position(18)
+    for lab in ax.get_yticklabels():
+        lab.set_fontproperties(_font(sz['small'] - 1.2))
+        lab.set_color(conf['muted'])
+        lab.set_zorder(10)
     labels_ = (['%s %s' % (d, names.get(d, '')) if names.get(d) else d for d in dims]
                if labels else [''] * n)
     ax.set_xticklabels(labels_)
+    ax.tick_params(axis='x', pad=labelpad)
     for lab in ax.get_xticklabels():
         lab.set_fontproperties(_font(sz['tick']))
         lab.set_color(conf['ink'])
-    ax.tick_params(axis='x', pad=labelpad)
+        lab.set_zorder(10)
 
     if values:
         # 顶点标数用与折线相同的色，稍向外推，避免压在点上
         for a, v in zip(ang, y):
             ax.text(a, min(v + 0.07, 1.0), value_fmt % v, ha='center', va='center',
-                    fontproperties=_font(sz['small']), color=color, zorder=5)
+                    fontproperties=_font(sz['small']), color=color, zorder=12)
 
     head = title if title is not None else '%s %s' % (
         _style.t('pmc.radar', lang), docs[target])
     # 极坐标的顶部维度标签从圆外伸出，标题 pad 给少了会被它压住
     ax.set_title(head, fontproperties=_font(sz['title'], 'bold'),
-                 color=conf['ink'], pad=42)
+                 color=conf['ink'], pad=42, zorder=12)
     return fig, ax
 
 
