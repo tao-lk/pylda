@@ -281,7 +281,8 @@ html = pylda.vis.prepared_data_to_html(
 |---|---|---|
 | `corpus` | None | 分词列表，共现网必需。传 BoW 时同时给 `id2word` |
 | `max_docs` | None | 文档分布最多画多少篇，缺省不设限、全量绘制；显式给数才抽样，抽样数写进图注 |
-| `top_terms` | 40 | 全局共现网的候选词数 |
+| `top_terms` | 40 | 旧参数，保留兼容；未显式传 `global_terms` 时作为全局共现网节点上限 |
+| `global_terms` | None | 全局共现网节点上限，缺省回落到 `top_terms`，默认 40；如 `global_terms=80` 可放大全局网 |
 | `min_cooccur` | 6 | 边的最小文档共现次数 |
 | `cloud_terms` | 60 | 每主题词云的词数 |
 | `topic_terms` | 15 | 主题档共现网的每主题词数 |

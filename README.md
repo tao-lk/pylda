@@ -288,7 +288,8 @@ html = pylda.vis.prepared_data_to_html(data, lang="zh", views=views,
 | `match_threshold` | 0.30 | 余弦低于此值不连边，记为消亡或新生；同时要求不低于两侧最佳匹配的三成 |
 | `time_slices`、`n_slices` | None、None | `single`模式的分段依据：逐篇标签长度须等于文档数，段序按标签首次出现；不给标签时按`n_slices`切等篇数的块，开演变时缺省4段 |
 | `max_docs` | None | 文档分布绘制的篇数上限，缺省不设限，语料有几千篇时图上的点数就是全量；显式给数才按种子抽样 |
-| `top_terms`、`min_cooccur` | 40、6 | 共现网络节点数与边的最小共现次数 |
+| `top_terms`、`global_terms` | 40、None | 全局共现网节点上限；新代码用`global_terms`，旧参数`top_terms`继续接受并在`global_terms`缺省时生效，默认仍是40 |
+| `min_cooccur` | 6 | 边的最小文档共现次数 |
 | `cloud_terms` | 60 | 每个主题的词云候选词数 |
 | `docmap_theta` | True | 是否把文档主题矩阵写进页面，导出「文档×主题」表要用 |
 | `coherence` | None | 接`topic_coherence_scores`的返回值，气泡图CSV多一列 |

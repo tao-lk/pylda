@@ -129,6 +129,29 @@ class TestViewsPayload(unittest.TestCase):
         self.assertEqual(views['coherence']['measure'], 'u_mass')
         self.assertEqual(views['coherence']['perTopic'], scores['perTopic'])
 
+    def test_global_terms_controls_network_size(self):
+        """全局共现网节点数可由 global_terms 指定，旧参数 top_terms 仍兼容。"""
+        v, k = 90, 3
+        vocab = ['w%03d' % i for i in range(v)]
+        tt = np.zeros((k, v), dtype='float64')
+        for t in range(k):
+            tt[t, t * 30:(t + 1) * 30] = 1.0 / 30.0
+        corpus = [[vocab[(d % k) * 30 + j] for j in range(30)]
+                  for d in range(30)]
+        dt = np.zeros((30, k), dtype='float64')
+        for d in range(30):
+            dt[d, d % k] = 1.0
+        tf = np.full(v, 10.0)
+        small = prepare_views(tt, dt, vocab, tf, corpus=corpus,
+                              topic_terms=5, global_terms=12)
+        big = prepare_views(tt, dt, vocab, tf, corpus=corpus,
+                            topic_terms=5, global_terms=30)
+        legacy = prepare_views(tt, dt, vocab, tf, corpus=corpus,
+                               topic_terms=5, top_terms=18)
+        self.assertEqual(len(small['network']['global']['nodes']), 12)
+        self.assertEqual(len(big['network']['global']['nodes']), 30)
+        self.assertEqual(len(legacy['network']['global']['nodes']), 18)
+
     def test_c_w2v_is_gone(self):
         """c_w2v 依赖本包没有的 Word2Vec，入口处就该报不支持，而不是深层 import 崩。"""
         with self.assertRaises(ValueError):

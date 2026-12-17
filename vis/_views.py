@@ -646,8 +646,14 @@ def _network(topic_term_dists, vocab, term_frequency, corpus, top_terms, min_coo
     freq = np.asarray(term_frequency, dtype="float64")
     tt = np.asarray(topic_term_dists, dtype="float64")
     k, v = tt.shape
-    # 全局档的节点上限按 40 给，比主题档的 15 宽，网才撑得开
-    global_terms = int(global_terms or 40)
+    # 全局档节点上限：新参数 global_terms 优先；旧调用只给 top_terms 时回落到它，
+    # 两者都没给或为 None 时沿用 40，默认口径和旧版本一致
+    cap = top_terms if global_terms is None else global_terms
+    if cap is None:
+        cap = 40
+    global_terms = int(cap)
+    if global_terms < 1:
+        raise ValueError("global_terms 必须是正整数，收到 %r" % (cap,))
     topic_terms = max(3, min(int(topic_terms), v))
     arg = tt.argmax(axis=0)
     mass = np.maximum(tt.sum(axis=0), 1e-12)
@@ -886,7 +892,7 @@ def prepare_views(topic_term_dists, doc_topic_dists, vocab, term_frequency=None,
                   flow_mode=None, time_slices=None, n_slices=None,
                   with_flow=None,
                   topic_terms=15, npmi_min=0.05, docmap_theta=True,
-                  coherence=None):
+                  coherence=None, global_terms=None):
     """Build the payload for the extra canvases.
 
     Arguments follow :func:`prepare`. ``corpus`` is only needed by the
@@ -894,10 +900,15 @@ def prepare_views(topic_term_dists, doc_topic_dists, vocab, term_frequency=None,
     the latter together with ``id2word``.
 
     The co-occurrence canvas ships one subnet per topic plus a global bridge
-    view. ``topic_terms`` sets how many terms each subnet keeps, ``min_cooccur``
-    how many documents a pair must share, and ``npmi_min`` the NPMI floor; edge
-    weight is document-level NPMI, so a pair of mid-frequency terms that always
-    travel together outranks a frequent pair that merely meets often.
+    view. ``topic_terms`` sets how many terms each subnet keeps, ``global_terms``
+    caps the number of terms in the global bridge view, ``min_cooccur`` how many
+    documents a pair must share, and ``npmi_min`` the NPMI floor; edge weight is
+    document-level NPMI, so a pair of mid-frequency terms that always travel
+    together outranks a frequent pair that merely meets often. ``top_terms`` is
+    kept for old callers and is used when ``global_terms`` is omitted, so both
+    explicit ``global_terms=80`` and legacy ``top_terms=80`` enlarge the global
+    view; the default remains 40 nodes. Actual node count can be smaller after
+    isolated-term pruning and never exceeds the high-frequency candidate pool.
 
     The evolution canvas has two modes. ``flow_mode="aligned"`` needs
     ``stage_models``, one fitted model per stage in time order, and realigns
@@ -992,7 +1003,8 @@ def prepare_views(topic_term_dists, doc_topic_dists, vocab, term_frequency=None,
     if corpus is not None and term_frequency is not None:
         out["network"] = _network(topic_term_dists, vocab, term_frequency, corpus,
                                   top_terms, min_cooccur, random_state, id2word,
-                                  topic_terms=topic_terms, npmi_min=npmi_min)
+                                  topic_terms=topic_terms, global_terms=global_terms,
+                                  npmi_min=npmi_min)
     return out
 
 
