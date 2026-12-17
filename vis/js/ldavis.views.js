@@ -15,6 +15,9 @@
   // 页签目录只管顺序，实际出哪几个看数据：演变、共现、词云都可能没算
   V.kinds = ['sim', 'cluster', 'docmap', 'flow', 'network', 'cloud'];
 
+  // 补充视图初始上边界统一靠近画布上沿，避免打开时顶部先空出一大块
+  var VIEW_TOP = 16;
+
   // 某类视图有没有东西可画。加新视图时这里要与 prepare_views 的字段一起改；
   // 相似度页签读的是 similarity 这一段，字段名与页签名并不一致
   function hasKind(views, kind) {
@@ -172,7 +175,7 @@
     };
     var cap = capBox(v, L(v, '格值为 1 减 JS 散度，对角线为 1，格子越深越接近',
                           'Cell is 1 minus JS divergence; diagonal reads 1, darker means closer'), 78);
-    var b = box(v, 78, 46, 34, 40 + cap.h + 14);
+    var b = box(v, 78, VIEW_TOP + 12, 34, 40 + cap.h + 14);
     var size = Math.min(b.w, b.h);
     var cw = size / n;
     var ox = b.x + (b.w - size) / 2;
@@ -265,7 +268,7 @@
             'Horizontal axis starts at ' + x0v.toFixed(2) + '; earlier merges are not plotted')
         : L(v, '平均连接层次聚类，横轴为归一化合并高度，纵轴为主题',
             'Average-linkage tree; horizontal axis is normalised merge height'), 30);
-    var area = box(v, 30, 40, 30, 24 + cap.h + 10);
+    var area = box(v, 30, VIEW_TOP, 30, 24 + cap.h + 10);
 
     // 标签取主题号加前两词，量最长一条决定左侧留白，上限占三成宽
     ctx.font = v.fnt('600', 11);
@@ -284,10 +287,10 @@
     }
     var labelW = Math.min(maxw + 24, area.w * 0.36);
     var b = { x: area.x + labelW, y: area.y + 4, w: area.w - labelW - 16, h: area.h - 4 };
-    // 行距封顶，主题少的时候不把四条枝拉到满屏，整块垂直居中
+    // 行距封顶，主题少的时候不把几条枝拉到满屏，但整块从上沿起排，避免顶部留白
     var rowH = Math.min(52 * (v.fontScale || 1), b.h / n);
     var th = rowH * n;
-    var ty = b.y + (b.h - th) / 2;
+    var ty = b.y;
     // 行距撑不住 11 号字时收小字号，宁可字小也不让上下行叠在一起
     var fs = rowH < 15 ? Math.max(8, Math.floor(rowH * 0.72)) : 11;
     // 低于起点的坐标一律压到左基线，叶子的长横线不会越出绘图区盖住标签
@@ -415,12 +418,13 @@
                             'UMAP projection of ' + (dm.total || n) + ' documents'
                             + (dm.total && dm.total > n ? ', ' + n + ' sampled for drawing' : '')
                             + '; colour is the dominant topic, alpha the confidence'), 34);
-    var b = box(v, 34, 34, 34, 12 + legendH + 10 + cap.h + 10);
+    var b = box(v, 34, VIEW_TOP, 34, 12 + legendH + 10 + cap.h + 10);
     var spanx = Math.max(maxx - minx, 1e-6);
     var spany = Math.max(maxy - miny, 1e-6);
     var k = Math.min((b.w - 24) / spanx, (b.h - 24) / spany);
     var ox = b.x + (b.w - spanx * k) / 2 - minx * k;
-    var oy = b.y + (b.h - spany * k) / 2 + maxy * k;
+    // 纵向不居中，点云最高处贴近绘图区上沿，空白留在下方也不占顶部
+    var oy = b.y + 12 + maxy * k;
     var rad = Math.max(1.6, Math.min(4.2, 2.4 * v.fontScale));
 
     // 先按占比从大到小画，小主题的点浮在上面，不会被大团遮住
@@ -510,19 +514,22 @@
   // 对不上，带子被压塌、上下留白也不一样。这里只改在线：内容画进居中的 3:2 卡片，
   // 卡片以外留白，导出路径本来就是 3:2，原样直出
   var FLOW_ASPECT = 1.5;
+  // 卡片顶端贴近父容器上框，剩余空间留在下方
+  var FLOW_CARD_TOP = 10;
   // 卡片高度低于此值就不再外套 3:2，段名、篇数、图例加图注根本排不开
   var FLOW_CARD_MIN_H = 340;
 
   function flowCard(v) {
     if (v.exportMode) { return null; }
-    var ch = Math.min(v.h, v.w / FLOW_ASPECT);
+    var ch = Math.min(v.h - FLOW_CARD_TOP, v.w / FLOW_ASPECT);
     // 卡片矮到放不下段名与图例时不再往外框：三百像素以下的卡片只剩一条色带，
     // 读者什么也读不出来，此时退回整张画布，比例仍接近导出
     if (ch < FLOW_CARD_MIN_H) { return null; }
     var cw0 = ch * FLOW_ASPECT;
     // 画布本身已经贴着 3:2 时按整张画，不给自己多围一圈边
-    if (cw0 > v.w - 2 && ch > v.h - 2) { return null; }
-    return { x: (v.w - cw0) / 2, y: (v.h - ch) / 2, w: cw0, h: ch, keepW: v.w, keepH: v.h };
+    if (Math.abs(v.w / Math.max(v.h, 1) - FLOW_ASPECT) < 0.01) { return null; }
+    return { x: (v.w - cw0) / 2, y: FLOW_CARD_TOP, w: cw0, h: ch,
+             keepW: v.w, keepH: v.h };
   }
 
   // 在线画布上演变图套了 3:2 卡片，图内画在卡片的局部坐标里，
@@ -615,8 +622,8 @@
     var legend = flowLegend(v, nodes[n - 1], k, x0, x1);
     // 底部两行：段名与篇数，下面若干行放图例。图例进画布，色带里就不再写字
     var labH = 15 * v.fontScale + 16 + legend.rows * rowH + 16;
-    var area = flowBox(v, 56, tight ? 26 : 46, 46, (tight ? 30 : 46) + labH + 32 + cap.h);
-    var top = area.y + area.h * 0.06, bot = area.y + area.h * 0.94;
+    var area = flowBox(v, 56, VIEW_TOP, 46, (tight ? 30 : 46) + labH + 32 + cap.h);
+    var top = area.y + 4, bot = area.y + area.h * 0.94;
     var hgt = bot - top;
     var col = function (i, j) {
       var nd = (nodes[i] || [])[j] || {};
@@ -839,7 +846,14 @@
     ctx.font = v.fnt('500', 11);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
+    // 横轴标签按固定最小间距抽稀，在线按画布宽度算一次并记下来；
+    // 导出图区更宽，沿用在线的步长，否则导出会退回成每段都写，标签挤在一起
     var every = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(area.w / 64))));
+    if (v.exportMode) {
+      if (v.flowTickStep) { every = v.flowTickStep; }
+    } else {
+      v.flowTickStep = every;
+    }
     for (var si = 0; si < n; si++) {
       if (si % every !== 0 && si !== n - 1) { continue; }
       var nm = String(slices[si]);
@@ -879,10 +893,10 @@
     var labH = 15 * v.fontScale + 16;
     // 右边界留出短标签的位置，最后一列的标签也挂右侧，五列口径一致
     // 矮卡片省掉图注，底部留白随之收紧，柱体才不至于只剩一条缝
-    var area = flowBox(v, 34, v.flowTight ? 26 : 40, v.flowTight ? 74 : 116,
+    var area = flowBox(v, 34, VIEW_TOP, v.flowTight ? 74 : 116,
                        labH + 12 + cap.h + 10);
-    // 分阶段对齐的列比等分切片多，占满可用高度，只在上下留一点呼吸
-    var b = { x: area.x, y: area.y + area.h * 0.06, w: area.w, h: area.h * 0.84 };
+    // 分阶段对齐的列比等分切片多，贴顶排布并把原先分给上方的空隙让给柱体
+    var b = { x: area.x, y: area.y + 2, w: area.w, h: area.h * 0.90 - 2 };
     var colW = Math.max(14, Math.min(42, b.w / (n * 2.6)));
     var span = b.w - colW;
     var xi = function (i) { return n === 1 ? b.x : b.x + span * i / (n - 1); };
@@ -1185,7 +1199,7 @@
       legendRows = legendChips.length ? lrow + 1 : 0;
       legendH = legendRows * legRowH;
     }
-    var b = box(v, 40, 36, 40, 14 + cap.h + 10 + (legendH ? legendH + 8 : 0));
+    var b = box(v, 40, VIEW_TOP, 40, 14 + cap.h + 10 + (legendH ? legendH + 8 : 0));
     // 网坐标由 Python 端的力导向布局给出，中心不落在原点，跨度也不定。
     // 原来按原点居中、半径取半短边，小语料的图会缩在角落里，导出成静态图后
     // 四周全是空白，也没法再滚轮拉近。这里改成按节点包围盒适配，
@@ -1197,12 +1211,13 @@
     }
     var spanX = Math.max(maxX - minX, 1e-6);
     var spanY = Math.max(maxY - minY, 1e-6);
-    // 标签最长六七个字，四周留 34 像素；缩放上限沿用半短边，
+    // 标签最长六七个字，四周留 28 像素；缩放上限沿用半短边，
     // 只有两三个词时不能把它们放大成撑满画布的大圆点
-    var k = Math.min((b.w - 68) / spanX, (b.h - 68) / spanY,
+    var k = Math.min((b.w - 56) / spanX, (b.h - 56) / spanY,
                      Math.min(b.w, b.h) / 2 - 6);
     var cx = b.x + b.w / 2 - (minX + maxX) / 2 * k;
-    var cy = b.y + b.h / 2 - (minY + maxY) / 2 * k;
+    // 纵向贴顶而不是整网居中，节点最高处留在上沿附近
+    var cy = b.y + 28 - minY * k;
     var px = function (x) { return cx + x * k; };
     var py = function (y) { return cy + y * k; };
     // 节点大小读语料频次，和文献计量的共现图谱同一口径：越大越是热点词。
@@ -1663,7 +1678,7 @@
                             + '形状由工具栏下拉框切换，导出时每个主题单独出一张',
                             'Font size follows term probability; heavier terms sit nearer the centre; '
                             + 'export writes one PNG per topic'), 26);
-    var b = box(v, 26, 26, 26, cap.h + 30);
+    var b = box(v, 26, VIEW_TOP, 26, cap.h + 30);
     var cols = Math.ceil(Math.sqrt(n));
     var rows = Math.ceil(n / cols);
     var cw = b.w / cols, ch = b.h / rows;

@@ -234,7 +234,8 @@ class TestQuickInterface(unittest.TestCase):
         """两处画法约束写在视图脚本里，改口径必须同步这里。
 
         相似度矩阵的格值随格子边长自适应，不再以 46 像素为门限整块留白；
-        演变图在线按导出图区的 3:2 出图，导出路径不再二次改尺寸。
+        演变图在线按导出图区的 3:2 出图，导出路径不再二次改尺寸；
+        各补充视图的初始上边界贴近画布上沿，演变图的横轴刻度过导出沿用在线步长。
         """
         import io
         import os
@@ -247,6 +248,11 @@ class TestQuickInterface(unittest.TestCase):
         self.assertIn('var FLOW_ASPECT = 1.5;', views)
         # 卡片矮到装不下段名与图例时退回整张画布，不再硬套 3:2
         self.assertIn('var FLOW_CARD_MIN_H = 340;', views)
+        self.assertIn('var VIEW_TOP = 16;', views)
+        self.assertIn('var FLOW_CARD_TOP = 10;', views)
+        # 导出沿用在线算出的横轴标签步长，避免按更宽的导出图区退回成全部刻度
+        self.assertIn('v.flowTickStep = every;', views)
+        self.assertIn('if (v.flowTickStep) { every = v.flowTickStep; }', views)
         # 页签按数据出，没算演变就不出演变页签
         self.assertIn('V.pickKinds = function (views) {', views)
         with io.open(os.path.join(js, 'ldavis.plus.js'), encoding='utf-8') as f:
