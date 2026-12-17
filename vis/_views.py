@@ -909,6 +909,9 @@ def prepare_views(topic_term_dists, doc_topic_dists, vocab, term_frequency=None,
     explicit ``global_terms=80`` and legacy ``top_terms=80`` enlarge the global
     view; the default remains 40 nodes. Actual node count can be smaller after
     isolated-term pruning and never exceeds the high-frequency candidate pool.
+    Global selection is corpus-internal frequency and topic distinctiveness
+    only, so call those terms high-frequency or distinctiveness-weighted terms
+    rather than a standard keyness metric.
 
     The evolution canvas has two modes. ``flow_mode="aligned"`` needs
     ``stage_models``, one fitted model per stage in time order, and realigns
