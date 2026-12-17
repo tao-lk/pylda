@@ -735,6 +735,54 @@ def test_plot_scores_marks_missing_cells():
     assert len(hatched) == 3
 
 
+def test_plot_scores_footnote_has_official_style_and_fits():
+    """X1~X9 对照行直接开参数，旧脚本按首项文字定位仍只找到一个对象。"""
+    import matplotlib.pyplot as plt
+
+    schema = pmc.variable_table(_small_schema(dims=9))
+    mat = pd.DataFrame(1, index=['d1'], columns=schema['var_id'])
+    scores = pmc.score_table(mat, schema)
+    fig, ax = pmc.plot_scores(scores, fontsize=11)
+    notes = [t for t in ax.texts if t.get_text().startswith('X1 ')]
+    assert len(notes) == 1
+    foot = notes[0]
+    assert foot.get_fontsize() == pytest.approx(11 * 0.96, abs=0.05)
+    assert foot.get_color() == '#1A1A1A'
+    assert '\n' in foot.get_text()
+    fig.canvas.draw()
+    box = foot.get_window_extent(fig.canvas.get_renderer())
+    assert box.y0 >= 0 and box.x1 <= fig.bbox.x1
+
+    fig2, ax2 = pmc.plot_scores(scores, footnote_size=10.5,
+                                footnote_color='#123456')
+    foot2 = [t for t in ax2.texts if t.get_text().startswith('X1 ')][0]
+    assert foot2.get_fontsize() == pytest.approx(10.5, abs=0.05)
+    assert foot2.get_color() == '#123456'
+    plt.close(fig)
+    plt.close(fig2)
+
+
+def test_plot_surface3d_footer_style_params():
+    """三维图底部维度行同样开放字号与颜色，旧 footer 行为保持可用。"""
+    import matplotlib.pyplot as plt
+
+    schema = pmc.variable_table(_small_schema(dims=9))
+    mat = pd.DataFrame(1, index=['d1'], columns=schema['var_id'])
+    scores = pmc.score_table(mat, schema)
+    fig, _ = pmc.plot_surface3d(scores, doc='d1')
+    foot = [t for t in fig.texts if t.get_text().startswith('X1 ')]
+    assert len(foot) == 1 and foot[0].get_color() == '#1A1A1A'
+    fig2, _ = pmc.plot_surface3d(scores, doc='d1', footer_size=10.5,
+                                 footer_color='#123456')
+    foot2 = [t for t in fig2.texts if t.get_text().startswith('X1 ')][0]
+    assert foot2.get_fontsize() == pytest.approx(10.5, abs=0.05)
+    assert foot2.get_color() == '#123456'
+    fig3, _ = pmc.plot_surface3d(scores, doc='d1', footer=False)
+    assert not [t for t in fig3.texts if t.get_text().startswith('X1 ')]
+    for f in (fig, fig2, fig3):
+        plt.close(f)
+
+
 def test_plot_compare_survives_undefined_metrics():
     """分母为零时精确率与 F1 是 NaN，柱画不出来但不能把整组柱挤出轴外。"""
     table = pd.DataFrame([{

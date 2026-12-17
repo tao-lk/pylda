@@ -95,20 +95,133 @@ def _mark_missing(ax, values, conf=None):
                                hatch='///', zorder=2.5))
 
 
-def _dim_footnote(ax, dims, dim_names, per_line=5, size=6.8):
+def _text_em(text):
+    """估算一行文本的宽度，单位是当前字号。"""
+    width = 0.0
+    for ch in str(text):
+        if ch == ' ':
+            width += 0.32
+        elif ord(ch) >= 0x2E80:
+            width += 1.0
+        else:
+            width += 0.58
+    return width
+
+
+def _balanced_rows(items, nrows):
+    """把项目均分到固定行数，避免尾行只剩一项。"""
+    nrows = max(1, min(int(nrows), len(items)))
+    q, r = divmod(len(items), nrows)
+    rows = []
+    pos = 0
+    for i in range(nrows):
+        k = q + (1 if i < r else 0)
+        rows.append(list(items[pos:pos + k]))
+        pos += k
+    return rows
+
+
+def _footnote_rows(dims, dim_names, size, max_width=None, per_line=5, gap='   '):
+    """把维度编号与名称排成若干行。
+
+    名称长度和画布宽度都不固定，固定每行五项在窄图上会顶出轴框，在宽图上
+    又白白折成两行。这里按可用宽度贪心装行，行数确定后再均分，避免最后
+    一行只剩一个维度。宽度只用于排版，不改变任何分值或顺序。
+    """
+    items = [('%s %s' % (d, dim_names.get(d, '') or '')).strip() for d in dims]
+    if not items:
+        return []
+    per_line = max(1, int(per_line))
+    if max_width is None or not np.isfinite(max_width) or max_width <= 0:
+        return _balanced_rows(items, int(np.ceil(len(items) / float(per_line))))
+    sep = _text_em(gap) * size
+    rows = []
+    cur = []
+    used = 0.0
+    for item in items:
+        iw = _text_em(item) * size
+        add = iw if not cur else sep + iw
+        if cur and (len(cur) >= per_line or used + add > max_width):
+            rows.append(cur)
+            cur = [item]
+            used = iw
+        else:
+            cur.append(item)
+            used += add
+    if cur:
+        rows.append(cur)
+    if len(rows) > 1 and len(rows[-1]) < len(rows[0]) - 1:
+        balanced = _balanced_rows(items, len(rows))
+        widest = max(
+            sum(_text_em(it) * size for it in row) + sep * (len(row) - 1)
+            for row in balanced)
+        if widest <= max_width:
+            rows = balanced
+    return rows
+
+
+def _footnote_text(rows, gap='   '):
+    return '\n'.join(gap.join(row) for row in rows)
+
+
+def _available_width(ax, factor=0.93):
+    """当前轴上能放下对照行的宽度，单位点。"""
+    try:
+        width = ax.get_position().width * ax.figure.get_figwidth() * 72.0
+        return width * factor
+    except Exception:
+        return None
+
+
+def _scale():
+    """主题层的全局字号倍率，排版按实际点数算时要用。"""
+    try:
+        return float(_style.cfg().get('scale') or 1.0)
+    except Exception:
+        return 1.0
+
+
+def _fig_footnote(fig, dims, dim_names, size, color, y=0.022, linespacing=1.45,
+                  max_width=None, per_line=None):
+    """画布底部的维度编号与名称行，窄画布自动折行。"""
+    if per_line is None:
+        per_line = max(1, len(dims))
+    if max_width is None:
+        max_width = fig.get_figwidth() * 72.0 * 0.92
+    rows = _footnote_rows(dims, dim_names, size * _scale(),
+                          max_width=max_width, per_line=per_line)
+    if not rows:
+        return None, 0
+    text = _footnote_text(rows)
+    t = fig.text(0.5, y, text, ha='center', va='bottom', fontsize=size,
+                 color=color, linespacing=linespacing,
+                 fontproperties=_font(size))
+    return t, len(rows)
+
+
+def _dim_footnote(ax, dims, dim_names, per_line=5, size=6.8, color=None,
+                  pad=-34, linespacing=1.45, max_width=None, align='left'):
     """轴下给变量编号与维度名的对照表。
 
     九个四字维度名横排在刻度下会挤成一整串，所以刻度只留编号，名字挪到
     脚注里按行折开。纵向位置用点偏移锚在轴框下沿，不随图高变化。
     """
-    items = [('%s %s' % (d, dim_names.get(d, '') or '')).strip() for d in dims]
-    rows = [items[i:i + per_line] for i in range(0, len(items), per_line)]
-    text = '\n'.join('   '.join(row) for row in rows)
-    ax.annotate(text, xy=(0.0, 0.0), xycoords='axes fraction',
-                xytext=(0, -34), textcoords='offset points',
-                ha='left', va='top', fontsize=size, color=_style.colors()['muted'],
-                linespacing=1.5, annotation_clip=False,
-                fontproperties=_font(size))
+    if max_width is None:
+        max_width = _available_width(ax)
+    rows = _footnote_rows(dims, dim_names, size * _scale(),
+                          max_width=max_width, per_line=per_line)
+    if not rows:
+        return None
+    text = _footnote_text(rows)
+    if color is None:
+        color = _style.colors()['muted']
+    x0 = 0.5 if align == 'center' else 0.0
+    ha = 'center' if align == 'center' else 'left'
+    return ax.annotate(text, xy=(x0, 0.0), xycoords='axes fraction',
+                       xytext=(0, pad), textcoords='offset points',
+                       ha=ha, va='top', fontsize=size, color=color,
+                       linespacing=linespacing, annotation_clip=False,
+                       fontproperties=_font(size))
 
 
 def _names_of(scores):
@@ -234,16 +347,17 @@ def plot_surface(scores, doc=None, order=None, ax=None, cmap=None,
     ax.tick_params(length=0)
     _tick_font(ax, sz['tick'])
     ax.set_xlabel(_style.t('pmc.col', lang), fontproperties=_font(sz['small']),
-                  labelpad=3, color=conf['muted'])
+                  labelpad=4, color=conf['muted'])
     ax.set_ylabel(_style.t('pmc.row', lang), fontproperties=_font(sz['small']),
-                  labelpad=3, color=conf['muted'])
+                  labelpad=6, color=conf['muted'])
     for spine in ax.spines.values():
         spine.set_color(conf['spine'])
         spine.set_linewidth(0.8)
 
     head = title if title is not None else '%s %s' % (
         _style.t('pmc.surface', lang), docs[target])
-    ax.set_title(head, fontproperties=_font(sz['title'], 'bold'), pad=9)
+    ax.set_title(head, fontproperties=_font(sz['title'], 'bold'),
+                 color=conf['ink'], pad=10)
     if cbar:
         _style.colorbar(fig, im, ax=ax, label=_style.t('pmc.dim_score', lang),
                         size=sz['small'], fraction=0.042, pad=0.03, lang=lang)
@@ -303,25 +417,35 @@ def _dim_table(fig, rect, grid, dims, conf, sz, lang, mark, fmt='%.2f'):
     for side in tab.spines.values():
         side.set_color(conf['faint'])
         side.set_linewidth(0.6)
-    tab.text(0.5, 0.93, _style.t('pmc.dim_score', lang), ha='center', va='center',
+    has_mark = bool(mark and mark[0] is not None)
+    if has_mark:
+        head_y = 0.91
+        row_ys = (0.73, 0.54, 0.35)
+        gaps = (0.82, 0.635, 0.445, 0.22)
+    else:
+        head_y = 0.90
+        row_ys = (0.68, 0.45, 0.22)
+        gaps = (0.79, 0.565, 0.335)
+    tab.text(0.5, head_y, _style.t('pmc.dim_score', lang), ha='center', va='center',
              fontsize=sz['small'], color=conf['muted'],
-             fontproperties=_font(sz['small']))
+             fontproperties=_font(sz['small'], 'bold'))
+    # 细分隔线把表头和三行数据分开，浅灰线只做层次提示，不抢数值
+    for y in gaps:
+        tab.plot([0.06, 0.94], [y, y], color=conf['faint'], linewidth=0.5,
+                 alpha=0.9, zorder=1)
     for i in range(3):
         for j in range(3):
             dim = dims[j * 3 + i]
-            cx = 0.17 + 0.33 * j
-            # 编号靠格心右缘、分值靠左缘，两串字不挤在一起，列也拉得开
-            tab.text(cx - 0.02, 0.72 - 0.195 * i, dim, ha='right', va='center',
-                     fontsize=sz['small'], color=conf['muted'],
-                     fontproperties=_font(sz['small']))
-            tab.text(cx + 0.015, 0.72 - 0.195 * i, _fmt_score(grid[i, j], fmt),
-                     ha='left', va='center', fontsize=sz['small'],
-                     color=conf['ink'], fontproperties=_font(sz['small']))
-    if mark and mark[0] is not None:
+            cx = 0.18 + 0.32 * j
+            pair = '%s  %s' % (dim, _fmt_score(grid[i, j], fmt))
+            tab.text(cx, row_ys[i], pair, ha='center', va='center',
+                     fontsize=sz['small'] + 0.3, color=conf['ink'],
+                     fontproperties=_font(sz['small'] + 0.3))
+    if has_mark:
         tab.text(0.5, 0.11, '%s %.2f  %s' % (_style.t('pmc.index', lang), mark[0], mark[1]),
-                 ha='center', va='center', fontsize=sz['small'],
+                 ha='center', va='center', fontsize=sz['annot'],
                  color=conf['ink'],
-                 fontproperties=_font(sz['small'], 'bold'))
+                 fontproperties=_font(sz['annot'], 'bold'))
     return tab
 
 
@@ -443,18 +567,30 @@ def _colorbar3d(fig, mappable, ax, conf, sz, lang, own_fig=True):
 
 
 def _faceted_3d(res, docs, dims, names, marks, conf, sz, lang, opts, figsize,
-                elev, azim, colorbar, footer, subtitle, panel, dpi):
+                elev, azim, colorbar, footer, subtitle, panel, dpi,
+                note_size, note_color):
     """多政策拼版：两列排开，共享 z 轴与一条色条，逐格编号。"""
     n = len(docs)
     cols = 1 if n == 1 else 2
-    rows = int(np.ceil(n / float(cols)))
+    nrows = int(np.ceil(n / float(cols)))
     plt = _plt()
-    fig = plt.figure(figsize=(figsize[0] * cols * 0.96, figsize[1] * rows * 0.94))
+    fig = plt.figure(figsize=(figsize[0] * cols * 0.96, figsize[1] * nrows * 0.94))
     fig.set_dpi(dpi or _style.cfg()['dpi'])
+    show_footer = bool(names) and footer is not False
+    max_w = fig.get_figwidth() * 72.0 * 0.92
+    if show_footer:
+        foot_rows = _footnote_rows(dims, names, note_size * _scale(),
+                                   max_width=max_w, per_line=len(dims))
+        foot_h = len(foot_rows) * note_size * _scale() * 1.45
+        bottom = max(0.09, 0.02 + foot_h / (fig.get_figheight() * 72.0) + 0.018)
+    else:
+        bottom = 0.09
+    fig.subplots_adjust(bottom=bottom, top=0.92, left=0.02, right=0.86,
+                        wspace=0.06, hspace=0.20)
     axes = []
     mappable = None
     for k in range(n):
-        ax = fig.add_subplot(rows, cols, k + 1, projection='3d')
+        ax = fig.add_subplot(nrows, cols, k + 1, projection='3d')
         ax.view_init(elev=elev, azim=azim)
         if _style._is_dark(conf):
             # 深色方案只换前景色不换底，浅字落白底读不出来
@@ -487,12 +623,9 @@ def _faceted_3d(res, docs, dims, names, marks, conf, sz, lang, opts, figsize,
                         color=conf['muted'], pad=10, loc='left')
         cb.outline.set_linewidth(0.5)
         cb.outline.set_edgecolor(conf['faint'])
-    if names:
-        text = '   '.join('%s %s' % (d, names.get(d, '')) for d in dims)
-        fig.text(0.5, 0.02, text, ha='center', va='bottom', fontsize=sz['small'],
-                 color=conf['muted'], fontproperties=_font(sz['small']))
-    fig.subplots_adjust(bottom=0.09, top=0.92, left=0.02, right=0.86,
-                        wspace=0.06, hspace=0.20)
+    if show_footer:
+        _fig_footnote(fig, dims, names, note_size, note_color, y=0.02,
+                      max_width=max_w, per_line=len(dims))
     return fig, axes
 
 
@@ -503,7 +636,7 @@ def plot_surface3d(scores, doc=None, order=None, ax=None, cmap=None,
                    dpi=None, label_offset=0.06, footer='auto',
                    table=True, labels=None, label_id=True, label_fmt='%.2f',
                    mesh=True, floor=True, levels=5, view='iso', subtitle=True,
-                   panel=None, faceted=False):
+                   panel=None, faceted=False, footer_size=None, footer_color=None):
     """单个文档的PMC三维曲面，自带分表与结论。
 
     九个一级变量按列填入3×3网格，行方向为 X1 至 X3 的次序，列方向为 X1、
@@ -567,6 +700,10 @@ def plot_surface3d(scores, doc=None, order=None, ax=None, cmap=None,
         面板编号，只写字母，括号由函数补。
     faceted : bool
         多文档时开启拼版，两列排开，共享 z 轴与一条色条。
+    footer_size : float, optional
+        底部维度对照行字号，单位点。缺省按基准字号的一点不到派生。
+    footer_color : str, optional
+        底部维度对照行颜色。缺省取当前配色的主文字色。
 
     Returns
     -------
@@ -579,6 +716,8 @@ def plot_surface3d(scores, doc=None, order=None, ax=None, cmap=None,
     conf = _style.colors(style)
     sz = _sizes(fontsize)
     cmap = cmap or conf['surface']
+    note_size = sz['base'] * 0.96 if footer_size is None else float(footer_size)
+    note_color = conf['ink'] if footer_color is None else footer_color
     res = surface(scores, order=order)
     docs = [str(d) for d in res['doc_ids']]
     if not docs:
@@ -607,12 +746,13 @@ def plot_surface3d(scores, doc=None, order=None, ax=None, cmap=None,
             raise ValueError('拼版按文档数自建画布，不能再传入 ax')
         return _faceted_3d(res, docs, dims, names, marks, conf, sz, lang, opts,
                            figsize, elev_v, azim_v, colorbar, footer, subtitle,
-                           panel, dpi)
+                           panel, dpi, note_size, note_color)
 
     target = 0 if doc is None else docs.index(str(doc))
     label = docs[target]
     grid = res['grid'][target]
     own_fig = ax is None
+    show_footer = own_fig if footer == 'auto' else bool(footer)
     banner = None
     if own_fig:
         plt = _plt()
@@ -620,11 +760,21 @@ def plot_surface3d(scores, doc=None, order=None, ax=None, cmap=None,
         fig.set_dpi(_style.cfg()['dpi'])
         # 分表单独占左栏，三维轴只能从栏右侧起。三维轴的纵横比在绘制时
         # 会重算位置，靠 set_position 让不开，必须一开始就把轴放在右半边
-        if table:
-            ax = fig.add_axes([0.30, 0.09, 0.56, 0.80], projection='3d')
-            banner = [0.03, 0.50, 0.235, 0.36]
+        if names and show_footer:
+            foot_rows = _footnote_rows(dims, names, note_size * _scale(),
+                                       max_width=fig.get_figwidth() * 72.0 * 0.92,
+                                       per_line=len(dims))
+            foot_h = len(foot_rows) * note_size * _scale() * 1.45
+            foot_top = 0.022 + foot_h / (fig.get_figheight() * 72.0)
+            ax_bottom = max(0.09, foot_top + 0.018)
         else:
-            ax = fig.add_axes([0.05, 0.08, 0.80, 0.82], projection='3d')
+            ax_bottom = 0.09
+        ax_height = max(0.55, 0.89 - ax_bottom)
+        if table:
+            ax = fig.add_axes([0.30, ax_bottom, 0.56, ax_height], projection='3d')
+            banner = [0.025, 0.54, 0.26, 0.30]
+        else:
+            ax = fig.add_axes([0.05, ax_bottom, 0.80, ax_height], projection='3d')
     else:
         if not hasattr(ax, 'plot_surface'):
             raise ValueError('plot_surface3d 需要三维轴，二维轴无法画曲面')
@@ -641,18 +791,20 @@ def plot_surface3d(scores, doc=None, order=None, ax=None, cmap=None,
         pass
 
     surf = _draw3d(ax, grid, dims, conf, sz, opts, lang, label_offset)
+    if colorbar:
+        _colorbar3d(fig, surf, ax, conf, sz, lang, own_fig=own_fig)
     head = title if title is not None else '%s %s' % (
         _style.t('pmc.surface3d', lang), label)
-    # 主副标题都按轴的包围盒定位：三维轴的标题本来就按轴框算位置，
-    # 副标题若压在同一处会与主标题叠印，必须让开一行
+    # 主副标题都按色条收边后的轴包围盒定位：三维轴会按等比例居中收缩，
+    # 色条再把轴宽让出一截，用收缩前的位置标题会离曲面很远
     ax.set_title('')
     pos = ax.get_position()
-    fig.text(pos.x0 + pos.width / 2.0, pos.y1 + 0.052, head, ha='center',
+    fig.text(pos.x0 + pos.width / 2.0, pos.y1 + 0.048, head, ha='center',
              va='bottom', fontsize=sz['title'], color=conf['ink'],
              fontproperties=_font(sz['title'], 'bold'))
     mark = marks.get(label, (None, ''))
     if subtitle and mark[0] is not None:
-        fig.text(pos.x0 + pos.width / 2.0, pos.y1 + 0.020,
+        fig.text(pos.x0 + pos.width / 2.0, pos.y1 + 0.014,
                  '%s %.2f  %s' % (_style.t('pmc.index', lang), mark[0], mark[1]),
                  ha='center', va='bottom', fontsize=sz['small'],
                  color=conf['muted'], fontproperties=_font(sz['small']))
@@ -666,17 +818,12 @@ def plot_surface3d(scores, doc=None, order=None, ax=None, cmap=None,
         fig.text(pos.x0 + pos.width / 2.0, pos.y0 - 0.02, '(%s)' % panel,
                  ha='center', va='top', fontsize=sz['label'], color=conf['ink'],
                  fontproperties=_font(sz['label']))
-    if colorbar:
-        _colorbar3d(fig, surf, ax, conf, sz, lang, own_fig=own_fig)
 
-    show_footer = own_fig if footer == 'auto' else bool(footer)
     if names and show_footer:
-        # 九个维度名贴在三根轴上必然互相压，统一放图底一行
-        text = '   '.join('%s %s' % (d, names.get(d, '')) for d in dims)
-        fig.text(0.5, 0.03, text, ha='center', va='bottom',
-                 fontsize=sz['small'], color=conf['muted'],
-                 fontproperties=_font(sz['small']))
-        fig.subplots_adjust(bottom=0.15)
+        # 九个维度名贴在三根轴上必然互相压，统一放图底按宽折行
+        _fig_footnote(fig, dims, names, note_size, note_color, y=0.022,
+                      max_width=fig.get_figwidth() * 72.0 * 0.92,
+                      per_line=len(dims))
     return fig, ax
 
 
@@ -740,7 +887,7 @@ def plot_radar(scores, doc=None, order=None, ax=None, title=None,
         ax = fig.add_subplot(111, polar=True)
         # 极坐标的刻度标签画在轴框外，默认边距下水平方向的四字维度名
         # 会被画布右边缘切掉半个字，这里先让出左右侧栏
-        fig.subplots_adjust(left=0.17, right=0.83, top=0.86, bottom=0.12)
+        fig.subplots_adjust(left=0.17, right=0.83, top=0.84, bottom=0.12)
     else:
         fig = ax.figure
     if dpi:
@@ -767,7 +914,7 @@ def plot_radar(scores, doc=None, order=None, ax=None, title=None,
     ax.set_yticklabels(['%.1f' % v for v in np.linspace(0, 1, gridlines + 1)[1:]])
     for lab in ax.get_yticklabels():
         lab.set_fontproperties(_font(sz['small'] - 1.2))
-        lab.set_color(conf['faint'])
+        lab.set_color(conf['muted'])
     ax.set_rlabel_position(18)
     ax.grid(color=conf['faint'], linewidth=0.7)
     ax.spines['polar'].set_color(conf['spine'])
@@ -790,13 +937,14 @@ def plot_radar(scores, doc=None, order=None, ax=None, title=None,
     head = title if title is not None else '%s %s' % (
         _style.t('pmc.radar', lang), docs[target])
     # 极坐标的顶部维度标签从圆外伸出，标题 pad 给少了会被它压住
-    ax.set_title(head, fontproperties=_font(sz['title'], 'bold'), pad=26)
+    ax.set_title(head, fontproperties=_font(sz['title'], 'bold'),
+                 color=conf['ink'], pad=42)
     return fig, ax
 
 
 def plot_scores(scores, order=None, ax=None, cmap=None, annotate=True,
                 title=None, figsize=None, names=True, lang=None, style=None,
-                fontsize=None, dpi=None):
+                fontsize=None, dpi=None, footnote_size=None, footnote_color=None):
     """文档乘维度的得分热力图，一次看全样本。
 
     单份曲面适合讲一个案例，讲一批政策要看这张。行按指数降序排，高低一
@@ -817,6 +965,11 @@ def plot_scores(scores, order=None, ax=None, cmap=None, annotate=True,
     names : bool
         轴下是否给变量编号与维度名的对照行。刻度本身只放编号，九个四字
         维度名横排会挤成一串；不需要对照时关掉，省一行留白。
+    footnote_size : float, optional
+        对照行字号，单位点。缺省按基准字号的一点不到派生，比刻度略大，
+        和格内数字形成主次。
+    footnote_color : str, optional
+        对照行文字颜色。缺省取当前配色的主文字色，不随次要说明一起压灰。
     """
     conf = _style.colors(style)
     sz = _sizes(fontsize)
@@ -829,9 +982,33 @@ def plot_scores(scores, order=None, ax=None, cmap=None, annotate=True,
     wide = wide.loc[total.sort_values(ascending=False).index]
 
     dim_names = _names_of(table) if names else {}
+    note_active = bool(dim_names) and any(
+        str(dim_names.get(d, '') or '').strip() for d in dims)
+    note_size = sz['base'] * 0.96 if footnote_size is None else float(footnote_size)
+    note_color = conf['ink'] if footnote_color is None else footnote_color
+    note_space = 1.45
+    scale = _scale()
+    pad_pt = 1.25 * (sz['tick'] + sz['label']) * scale + 12.0
 
-    height = max(2.4, 0.34 * len(wide) + 1.2)
-    fig, ax = _canvas(ax, figsize or (5.0, height))
+    own_fig = ax is None
+    base_h = max(2.4, 0.34 * len(wide) + 1.2)
+    width = float(figsize[0]) if figsize else 5.0
+    height = float(figsize[1]) if figsize else base_h
+    fig, ax = _canvas(ax, (width, height))
+
+    avail_w = _available_width(ax)
+    rows = _footnote_rows(dims, dim_names, note_size * scale,
+                          max_width=avail_w, per_line=5) if note_active else []
+    n_rows = len(rows)
+    note_h_pt = n_rows * note_size * scale * note_space
+    bottom_pt = pad_pt + note_h_pt + 6.0 if n_rows else 0.0
+    if own_fig and n_rows:
+        if figsize is None:
+            # 保住热力图本身的格子高度，只把脚注需要的空间加到画布底部
+            new_h = (0.77 * base_h + bottom_pt / 72.0) / 0.88
+            fig.set_size_inches(width, new_h)
+        h_pt = fig.get_figheight() * 72.0
+        fig.subplots_adjust(bottom=min(0.68, max(0.08, bottom_pt / h_pt)))
     if dpi:
         fig.set_dpi(dpi)
 
@@ -857,17 +1034,20 @@ def plot_scores(scores, order=None, ax=None, cmap=None, annotate=True,
     ax.set_yticklabels([str(d) for d in wide.index])
     ax.tick_params(length=0)
     _tick_font(ax, sz['tick'])
-    ax.set_xlabel(_style.t('pmc.dim', lang), fontproperties=_font(sz['label']),
-                  labelpad=4)
+    ax.set_xlabel(_style.t('pmc.dim', lang), fontproperties=_font(sz['tick']),
+                  labelpad=5, color=conf['muted'])
     ax.set_title(title or _style.t('pmc.dim_score', lang),
-                 fontproperties=_font(sz['title'], 'bold'), pad=8)
-    if dim_names:
-        _dim_footnote(ax, dims, dim_names, size=sz['small'])
+                 fontproperties=_font(sz['title'], 'bold'), color=conf['ink'],
+                 pad=9)
     for spine in ax.spines.values():
         spine.set_color(conf['spine'])
         spine.set_linewidth(0.8)
     cb = _style.colorbar(fig, im, ax=ax, label=_style.t('common.score', lang),
                          size=sz['small'], fraction=0.035, pad=0.02, lang=lang)
+    if note_active:
+        _dim_footnote(ax, dims, dim_names, size=note_size, color=note_color,
+                      pad=-pad_pt, linespacing=note_space, max_width=avail_w,
+                      align='center')
     return fig, ax
 
 

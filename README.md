@@ -944,9 +944,9 @@ queue = pmc.review_queue(long, schema=schema)  # 需要人读原文的格子
 | 图 | 读法 | 关键参数 |
 |---|---|---|
 | `plot_surface` | 单份政策的九宫格方阵，格内上方小字标维度编号与名称、居中大字标分值，按底色取黑白字 | `doc`选文档、`order`九维顺序、`cmap`默认取当前配色的双向色阶、`annotate`、`cbar` |
-| `plot_surface3d` | 同一方阵抬成三维曲面，九个格点按原值打点并挂维度编号，格间双三次插值，底面投等高线，峰谷对应长板与短板；左栏留出九维分表，标题下行写指数与等级，右缘竖排色条，末行给出维度名，单图即可读数 | `doc`、`order`、`table`左栏分表、`subtitle`指数等级副标题、`panel`面板编号、`labels`格点分值、`label_id`格点编号、`label_fmt`标值格式、`mesh`曲面网格线、`floor`地板投影、`levels`地板等高线级数、`view`视角预设`iso`/`front`/`top`、`faceted`多文档拼版、`elev`仰角、`azim`方位角、`factor`插值倍率、`contour`、`markers`、`zlim`固定0到1、`footer` |
+| `plot_surface3d` | 同一方阵抬成三维曲面，九个格点按原值打点并挂维度编号，格间双三次插值，底面投等高线，峰谷对应长板与短板；左栏留出九维分表，标题下行写指数与等级，右缘竖排色条，末行给出维度名，单图即可读数 | `doc`、`order`、`table`左栏分表、`subtitle`指数等级副标题、`panel`面板编号、`labels`格点分值、`label_id`格点编号、`label_fmt`标值格式、`mesh`曲面网格线、`floor`地板投影、`levels`地板等高线级数、`view`视角预设`iso`/`front`/`top`、`faceted`多文档拼版、`elev`仰角、`azim`方位角、`factor`插值倍率、`contour`、`markers`、`zlim`固定0到1、`footer`、`footer_size`底部维度行字号、`footer_color`底部维度行颜色 |
 | `plot_radar` | 一级得分雷达，径向固定0到1不按最大值缩放，维数不限，四维到十二维都能看形状 | `doc`、`order`扇区次序、`fill`填充透明度、`gridlines`环数、`labelpad`、`values`顶点标值、`labels`、`value_fmt` |
-| `plot_scores` | 文档乘维度热力图，行按指数降序，刻度只留`X1`到`X9`，维度名与编号的对照折行放在轴下 | `order`列顺序、`cmap`、`annotate`、`names`关掉对照行、`figsize` |
+| `plot_scores` | 文档乘维度热力图，行按指数降序，刻度只留`X1`到`X9`，维度名与编号的对照居中折行放在轴下 | `order`列顺序、`cmap`、`annotate`、`names`关掉对照行、`figsize`、`footnote_size`对照行字号、`footnote_color`对照行颜色 |
 | `plot_pmc` | 指数条形图，条按分级着色，三档阈值按维度数换算到指数刻度并注明分界值 | `ref`改参考线、`annotate`、`xlim`、`figsize` |
 | `plot_compare` | 精确率、召回率、F1三根条并排，短板立刻显现，横轴方法名带κ | `ax`、`title`、`figsize` |
 
@@ -957,6 +957,8 @@ queue = pmc.review_queue(long, schema=schema)  # 需要人读原文的格子
 九个格点始终标注维度编号，编号是曲面与左栏分表之间的唯一锚点，关掉就只剩位置对应关系。分值是否注明由`labels`决定，缺省跟随拼版：单图不写，因为分表已经给了九个数；拼版每格没有分表，默认写明并把编号与分值排成两行，避免半幅宽的格子里横排相撞。要强制开关就显式传`labels=True`或`False`，`label_id=False`可单独去掉编号。
 
 三维曲面默认不写格点分值。九个格点都压数字会盖住曲面形态，数值由左栏分表承担；拼版与答辩单页需要图内直接读数时`labels`缺省已开，单图要开就传`labels=True`，`label_fmt`给格式化串。
+
+热力图轴下的`X1`到`X9`对照行与三维图底部维度行不再依赖灰色小字后处理。两行都按画布宽度自动折行并居中，缺省字号接近基准字号、颜色取主文字色；`plot_scores`用`footnote_size`、`footnote_color`直接指定，`plot_surface3d`用`footer_size`、`footer_color`指定。新参数都放在签名末尾并有缺省值，旧调用、旧后处理按`X1`开头定位唯一文本对象的写法仍可用。
 
 两处口径：缺值格画灰底斜线，因为缺值在双向色阶上落成白色，与刚好0.5分不开；九维时阈值线落在8.1、6.3、4.5，各文档维度数不一致时不画，阈值对不上同一刻度。精确率或F1的分母为零时柱高是NaN，位置上留短横而不是空白。
 

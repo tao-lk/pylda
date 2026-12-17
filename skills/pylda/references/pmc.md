@@ -290,10 +290,10 @@ by_dim = pmc.agreement_table(pooled, schema, by='dim_id')
 
 | 函数 | 画什么 | 关键参数 | 读法 |
 |---|---|---|---|
-| `plot_scores(scores)` | 文档乘维度热力图 | `order`、`annotate`、`names` | 行按指数降序，列按理论顺序不排。`names=True` 在轴下给编号与维度名对照 |
+| `plot_scores(scores)` | 文档乘维度热力图 | `order`、`annotate`、`names`、`footnote_size`、`footnote_color` | 行按指数降序，列按理论顺序不排。`names=True` 在轴下给编号与维度名对照，默认按轴宽折行居中，深色主文字，可用 `footnote_size`、`footnote_color` 直接调，不必外部后处理 |
 | `plot_pmc(graded)` | 指数条形 | `ref`、`xlim`、`annotate` | 条从 0 起，三条分级线按维度数换算，维度数不一致时自动关线 |
 | `plot_surface(scores, doc='S1')` | 单文档 3×3 二维曲面 | `cmap`、`cbar`、`annotate` | 行自上而下 X1 到 X3，列以 X1、X4、X7 起头。0.5 为中性色 |
-| `plot_surface3d(scores, doc='S1')` | 单文档三维曲面 | `table`、`subtitle`、`panel`、`labels`、`label_id`、`mesh`、`floor`、`levels`、`view`、`faceted`、`elev`、`azim`、`factor`、`contour`、`footer` | 格点打点保留可核对位置，双三次插值只影响呈现。`zlim` 固定 0 到 1 才能跨文档比。默认左栏带九维分表、标题下行带指数与等级、右缘色条竖排，九个格点始终挂维度编号，`faceted=True` 时返回 `(figure, axes列表)` |
+| `plot_surface3d(scores, doc='S1')` | 单文档三维曲面 | `table`、`subtitle`、`panel`、`labels`、`label_id`、`mesh`、`floor`、`levels`、`view`、`faceted`、`elev`、`azim`、`factor`、`contour`、`footer`、`footer_size`、`footer_color` | 格点打点保留可核对位置，双三次插值只影响呈现。`zlim` 固定 0 到 1 才能跨文档比。默认左栏带九维分表、标题下行带指数与等级、右缘色条竖排，九个格点始终挂维度编号，`faceted=True` 时返回 `(figure, axes列表)`；底部维度行默认深色主文字，窄画布折行，`footer_size` 与 `footer_color` 可直接调 |
 | `plot_radar(scores, doc='S1')` | 九维雷达 | `values`、`labels`、`fill`、`labelpad` | 径向固定 0 到 1，不按最大值缩放，否则单份永远满格 |
 | `plot_compare(cmp['table'])` | 精确率召回率 F1 分组条形 | `annotate` | 三项一起画，单看任一项都能被操纵 |
 
@@ -322,6 +322,7 @@ pmc.plot_radar(scores, doc='S1', values=True)
 - 视角用 `view='iso'`、`'front'`、`'top'` 三档预设，显式传 `elev`、`azim` 时以显式值为准
 - 多份政策比较用 `faceted=True`：两列排布，各格标题带指数与等级，面板字母在左上，九维名只在末格下方写一次，色条共享一条
 - 三维曲面嵌进子图时 `footer='auto'` 不列九维名，避免多张子图把同一行字叠印；`table=False` 关掉分表，避免小格塞不下
+- 热力图对照行与三维底部维度行都按画布宽度折行居中，默认字号接近基准字号、颜色取主文字色；外部按 `X1 ` 前缀查找唯一文本对象的旧后处理仍可运行
 - 雷达图维度名是四字时 `labelpad` 要放大，`subplots_adjust` 留边，否则字被右边界切
 - 中英双语报告出两套图，不在图内混排
 

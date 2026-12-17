@@ -704,7 +704,8 @@ pmc.plot_compare(cmp['table'])                # 机器对参照的精确率召�
 口径要点：
 
 - `surface` 与 `plot_surface3d` 必须恰好九维。维度不是九个时先用 `compare_dimensions` 看形状，不要硬塞
-- `plot_surface3d` 默认形态自带九维分表、指数等级副标题与面板编号，九个格点始终挂维度编号；`labels` 缺省跟随拼版，单图不写分值、拼版写明；`table=False` 关分表嵌子图，`faceted=True` 出多文档拼版并返回轴列表
+- `plot_surface3d` 默认形态自带九维分表、指数等级副标题与面板编号，九个格点始终挂维度编号；`labels` 缺省跟随拼版，单图不写分值、拼版写明；`table=False` 关分表嵌子图，`faceted=True` 出多文档拼版并返回轴列表；底部维度行可用 `footer_size`、`footer_color` 直接控制，窄画布自动折行居中
+- `plot_scores` 轴下 `X1` 到 `X9` 对照行默认接近基准字号、取主文字色并按轴宽折行居中，不需要外部按 `X1 ` 查找文本后处理；字号与颜色用 `footnote_size`、`footnote_color` 指定，旧调用仍兼容
 - 九维顺序按列填充，`order` 跨批次必须显式给，缺省用得分表里的出现次序只适合同一批数据
 - `grade` 一律先换成比值再比阈值，因为九维得 4.5 与十二维得 6 都是“一半维度提到”，按绝对分分级会把维度多的政策系统性抬高
 - `surface_gap`、`polarity`、`concavity` 分别回答判别力度、方向、中心是否塌陷，`surface_summary` 把三项与指数并成一张表
