@@ -859,7 +859,7 @@ def plot_surface3d(scores, doc=None, order=None, ax=None, cmap=None,
 
 
 def plot_radar(scores, doc=None, order=None, ax=None, title=None,
-               figsize=(4.6, 4.4), fill=0.12, gridlines=4, labelpad=8,
+               figsize=(4.6, 4.4), fill=0.12, gridlines=4, labelpad=14,
                lang=None, style=None, fontsize=None, dpi=None,
                values=False, labels=True, value_fmt='%.2f'):
     """单份文档的一级得分雷达图。
@@ -994,7 +994,7 @@ def _radar_series_styles(count, conf):
 
 
 def plot_radar_compare(scores, docs=None, order=None, ax=None, title=None,
-                       figsize=(7.2, 4.8), fill=0.0, gridlines=4, labelpad=8,
+                       figsize=(7.2, 4.8), fill=0.0, gridlines=4, labelpad=14,
                        lang=None, style=None, fontsize=None, dpi=None,
                        values=False, labels=True, value_fmt='%.2f',
                        legend=True, markers=True):
