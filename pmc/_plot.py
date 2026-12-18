@@ -649,7 +649,8 @@ def plot_surface3d(scores, doc=None, order=None, ax=None, cmap=None,
                    dpi=None, label_offset=0.06, footer='auto',
                    table=True, labels=None, label_id=True, label_fmt='%.2f',
                    mesh=True, floor=True, levels=5, view='iso', subtitle=True,
-                   panel=None, faceted=False, footer_size=None, footer_color=None):
+                   panel=None, faceted=False, footer_size=None, footer_color=None,
+                   total_order=None):
     """单个文档的PMC三维曲面，自带分表与结论。
 
     九个一级变量按列填入3×3网格，行方向为 X1 至 X3 的次序，列方向为 X1、
@@ -717,6 +718,11 @@ def plot_surface3d(scores, doc=None, order=None, ax=None, cmap=None,
         底部维度对照行字号，单位点。缺省按基准字号的一点不到派生。
     footer_color : str, optional
         底部维度对照行颜色。缺省取当前配色的主文字色。
+    total_order : list of str, optional
+        计算总分与等级用的完整维度顺序。曲面只画九维，十维体系可把
+        九个可视化维度传给 order，把全部十个维度传给 total_order，
+        隐藏的维度仍计入副标题与分表里的 PMC 指数。缺省沿用 order，
+        与旧版本行为一致。
 
     Returns
     -------
@@ -737,7 +743,17 @@ def plot_surface3d(scores, doc=None, order=None, ax=None, cmap=None,
         raise ValueError('得分表为空')
     dims = res['order']
     names = _names_of(scores)
-    marks = _index_map(scores, order=order) if (subtitle or table or faceted) else {}
+    if total_order is not None:
+        total_dims = list(total_order)
+        total_set = {str(d) for d in total_dims}
+        missing_vis = [str(d) for d in dims if str(d) not in total_set]
+        if missing_vis:
+            raise ValueError('total_order 缺少正在可视化的维度 %s'
+                             % '、'.join(missing_vis))
+    else:
+        total_dims = order
+    marks = _index_map(scores, order=total_dims) if (
+        subtitle or table or faceted) else {}
     preset = _VIEWS.get(view, _VIEWS['iso'])
     elev_v = preset[0] if elev is None else float(elev)
     azim_v = preset[1] if azim is None else float(azim)
@@ -785,7 +801,8 @@ def plot_surface3d(scores, doc=None, order=None, ax=None, cmap=None,
         ax_height = max(0.55, 0.89 - ax_bottom)
         if table:
             ax = fig.add_axes([0.30, ax_bottom, 0.56, ax_height], projection='3d')
-            banner = [0.025, 0.54, 0.26, 0.30]
+            # 分表下移一点，给上方标题与副标题留出完整行高
+            banner = [0.025, 0.50, 0.26, 0.30]
         else:
             ax = fig.add_axes([0.05, ax_bottom, 0.80, ax_height], projection='3d')
     else:
@@ -824,7 +841,7 @@ def plot_surface3d(scores, doc=None, order=None, ax=None, cmap=None,
                  color=conf['muted'], fontproperties=_font(sz['small']))
     if table:
         # 副标题已经写了指数与等级，表底再写一遍是重复，只在没有副标题时补
-        _dim_table(fig, banner or [pos.x0 + 0.012, pos.y1 - 0.30 * pos.height,
+        _dim_table(fig, banner or [pos.x0 + 0.012, pos.y1 - 0.34 * pos.height,
                                   0.26 * pos.width, 0.26 * pos.height],
                    grid, dims, conf, sz, lang, None if subtitle else mark,
                    label_fmt)
@@ -956,6 +973,175 @@ def plot_radar(scores, doc=None, order=None, ax=None, title=None,
     head = title if title is not None else '%s %s' % (
         _style.t('pmc.radar', lang), docs[target])
     # 极坐标的顶部维度标签从圆外伸出，标题 pad 给少了会被它压住
+    ax.set_title(head, fontproperties=_font(sz['title'], 'bold'),
+                 color=conf['ink'], pad=42, zorder=12)
+    return fig, ax
+
+
+_RADAR_DASHES = ('-', '--', '-.', ':')
+_RADAR_MARKERS = ('o', 's', '^', 'D', 'v', 'P', 'X')
+
+
+def _radar_series_styles(count, conf):
+    """多条政策曲线的颜色、线型和标记，按顺序自动错开。"""
+    palette = conf.get('categorical') or (conf['radar'],)
+    out = []
+    for i in range(count):
+        out.append((palette[i % len(palette)],
+                    _RADAR_DASHES[i % len(_RADAR_DASHES)],
+                    _RADAR_MARKERS[i % len(_RADAR_MARKERS)]))
+    return out
+
+
+def plot_radar_compare(scores, docs=None, order=None, ax=None, title=None,
+                       figsize=(7.2, 4.8), fill=0.0, gridlines=4, labelpad=8,
+                       lang=None, style=None, fontsize=None, dpi=None,
+                       values=False, labels=True, value_fmt='%.2f',
+                       legend=True, markers=True):
+    """多份政策叠加在同一张雷达图上比较维度差异。
+
+    每份政策自动分配颜色、线型与顶点标记，颜色取主题分类色板，线型按
+    实线、虚线、点划线、点线循环，标记也循环，政策较多时凭组合仍可分。
+    径向轴固定0到1，不按单个政策最大值缩放，跨政策比较才成立。
+
+    Parameters
+    ----------
+    scores : DataFrame
+        得分表，含 doc_id、dim_id、score 列。
+    docs : list of str, optional
+        要比较的政策编号。缺省取得分表里全部政策；传单个字符串时只画
+        这一份。未知编号直接报错，不静默跳过。
+    order : list of str, optional
+        维度顺序，决定扇区次序。
+    ax : matplotlib Axes, optional
+        给定则画在该极坐标轴上。
+    title : str, optional
+        缺省为当前语言的“PMC雷达图对比”。
+    figsize : tuple
+        自建画布尺寸，多政策时右侧预留图例栏。
+    fill : float
+        每条曲线填充透明度，缺省0不填充，避免多条半透明面叠在一起。
+    gridlines : int
+        径向网格环数。
+    labelpad : float
+        维度名与圆周的间距，单位点。
+    values : bool
+        是否在每个顶点标分值。多政策时数值容易互相压住，缺省关闭。
+    labels : bool
+        是否画维度名。
+    value_fmt : str
+        顶点分值格式串。
+    legend : bool
+        是否画政策图例，缺省开启。
+    markers : bool
+        是否在顶点画标记，缺省开启。
+
+    Returns
+    -------
+    (figure, axes)
+    """
+    import pandas as pd
+
+    conf = _style.colors(style)
+    sz = _sizes(fontsize)
+    table = pd.DataFrame(scores)
+    dims = list(order) if order else list(dict.fromkeys(table['dim_id'].tolist()))
+    wide = table.pivot_table(index='doc_id', columns='dim_id', values='score',
+                             aggfunc='first').reindex(columns=dims)
+    all_docs = wide.index.tolist()
+    if not dims or not all_docs:
+        raise ValueError('得分表为空')
+    if docs is None:
+        selected = all_docs
+    else:
+        req = [docs] if isinstance(docs, str) else list(docs)
+        if not req:
+            raise ValueError('没有可比较的政策')
+        by_doc = {str(d): d for d in all_docs}
+        missing = [str(d) for d in req if str(d) not in by_doc]
+        if missing:
+            raise ValueError('得分表缺少政策 %s' % '、'.join(missing))
+        selected = [by_doc[str(d)] for d in req]
+    names = _names_of(table)
+
+    own_fig = ax is None
+    if own_fig:
+        fig = _plt().figure(figsize=figsize)
+        fig.set_dpi(_style.cfg()['dpi'])
+        ax = fig.add_subplot(111, polar=True)
+        if legend:
+            fig.subplots_adjust(left=0.13, right=0.57, top=0.86, bottom=0.10)
+        else:
+            fig.subplots_adjust(left=0.17, right=0.83, top=0.84, bottom=0.12)
+    else:
+        fig = ax.figure
+    if dpi:
+        fig.set_dpi(dpi)
+
+    n = len(dims)
+    ang = np.linspace(0, 2 * np.pi, n, endpoint=False)
+    closed = np.concatenate([ang, ang[:1]])
+
+    ax.set_axisbelow(True)
+    ax.set_theta_offset(np.pi / 2)
+    ax.set_theta_direction(-1)
+    ax.set_ylim(0.0, 1.0)
+    ax.set_yticks(np.linspace(0, 1, gridlines + 1)[1:])
+    ax.grid(color=conf['faint'], linewidth=0.7)
+    ax.spines['polar'].set_color(conf['spine'])
+    ax.spines['polar'].set_linewidth(0.8)
+    ax.set_xticks(ang)
+
+    styles = _radar_series_styles(len(selected), conf)
+    for doc_id, (color, ls, marker) in zip(selected, styles):
+        vals = wide.loc[doc_id].to_numpy(dtype='float64')
+        y = np.nan_to_num(vals, nan=0.0)
+        yc = np.concatenate([y, y[:1]])
+        if fill:
+            ax.fill(closed, yc, color=color, alpha=fill, zorder=2)
+        ax.plot(closed, yc, color=color, linestyle=ls,
+                linewidth=conf['line_w'], marker=marker if markers else None,
+                markersize=4.5, markerfacecolor=color,
+                markeredgecolor='white', markeredgewidth=0.7,
+                markevery=list(range(n)), label=str(doc_id),
+                zorder=3, clip_on=False)
+        if values:
+            for a, v in zip(ang, y):
+                ax.text(a, min(v + 0.07, 1.0), value_fmt % v, ha='center',
+                        va='center', fontproperties=_font(sz['small']),
+                        color=color, zorder=15)
+
+    ax.set_yticklabels(['%.1f' % v for v in np.linspace(0, 1, gridlines + 1)[1:]])
+    ax.set_rlabel_position(18)
+    for lab in ax.get_yticklabels():
+        lab.set_fontproperties(_font(sz['small'] - 1.2))
+        lab.set_color(conf['muted'])
+        lab.set_zorder(10)
+    labels_ = (['%s %s' % (d, names.get(d, '')) if names.get(d) else d for d in dims]
+               if labels else [''] * n)
+    ax.set_xticklabels(labels_)
+    ax.tick_params(axis='x', pad=labelpad)
+    for lab in ax.get_xticklabels():
+        lab.set_fontproperties(_font(sz['tick']))
+        lab.set_color(conf['ink'])
+        lab.set_zorder(10)
+
+    if legend:
+        handles, texts = ax.get_legend_handles_labels()
+        if own_fig:
+            leg = fig.legend(handles, texts, loc='center left',
+                             bbox_to_anchor=(0.69, 0.5), frameon=False,
+                             prop=_font(sz['small']), labelspacing=0.6,
+                             handlelength=2.6, borderaxespad=0.0)
+        else:
+            leg = ax.legend(handles, texts, loc='center left',
+                            bbox_to_anchor=(1.12, 0.5), frameon=False,
+                            prop=_font(sz['small']), labelspacing=0.6,
+                            handlelength=2.6, borderaxespad=0.0)
+        for text in leg.get_texts():
+            text.set_color(conf['ink'])
+
+    head = title if title is not None else _style.t('pmc.radar_compare', lang)
     ax.set_title(head, fontproperties=_font(sz['title'], 'bold'),
                  color=conf['ink'], pad=42, zorder=12)
     return fig, ax

@@ -690,7 +690,7 @@ graded = pmc.grade(index, scale='0-1')
 grid = pmc.surface(scores, order=schema.attrs['var_order_dims'] if 'var_order_dims' in schema.attrs else None)
 ```
 
-出图六张，各管一件事：
+出图七张，各管一件事：
 
 ```python
 pmc.plot_scores(scores)                       # 文档乘维度热力图，一次看全样本
@@ -698,13 +698,15 @@ pmc.plot_pmc(graded)                          # 指数条形，条按分级着�
 pmc.plot_surface(scores, doc='S1')            # 单份文档的 3×3 二维曲面
 pmc.plot_surface3d(scores, doc='S1')          # 同一份文档的三维曲面，左栏带九维分表
 pmc.plot_radar(scores, doc='S1', values=True) # 九维雷达，看形状
+pmc.plot_radar_compare(scores, docs=['S1', 'S2'])  # 多份政策叠在一张雷达图上对比维度
 pmc.plot_compare(cmp['table'])                # 机器对参照的精确率召回率F1
 ```
 
 口径要点：
 
-- `surface` 与 `plot_surface3d` 必须恰好九维。维度不是九个时先用 `compare_dimensions` 看形状，不要硬塞
+- `surface` 与 `plot_surface3d` 必须恰好九维。维度不是九个时先用 `compare_dimensions` 看形状，不要硬塞；十维体系可把九个可视化维度传给 `order`、全部十个维度传给 `total_order`，隐藏的第十维不进入曲面与分表，但仍计入副标题与分表里的指数等级
 - `plot_surface3d` 默认形态自带九维分表、指数等级副标题与面板编号，九个格点始终挂维度编号；`labels` 缺省跟随拼版，单图不写分值、拼版写明；`table=False` 关分表嵌子图，`faceted=True` 出多文档拼版并返回轴列表；底部维度行可用 `footer_size`、`footer_color` 直接控制，窄画布自动折行居中
+- 多份政策比较维度差异用 `plot_radar_compare`，一份政策一条曲线，自动分配分类颜色、实线虚线点划线点线与顶点标记，右侧图例列出政策；`docs` 缺省取全部，传未知编号报错，`fill` 缺省关闭避免叠色遮线
 - `plot_scores` 轴下 `X1` 到 `X9` 对照行默认接近基准字号、取主文字色并按轴宽折行居中，不需要外部按 `X1 ` 查找文本后处理；字号与颜色用 `footnote_size`、`footnote_color` 指定，旧调用仍兼容
 - 九维顺序按列填充，`order` 跨批次必须显式给，缺省用得分表里的出现次序只适合同一批数据
 - `grade` 一律先换成比值再比阈值，因为九维得 4.5 与十二维得 6 都是“一半维度提到”，按绝对分分级会把维度多的政策系统性抬高

@@ -64,7 +64,7 @@
 - `assess`把主题分布与情感标签交叉成R、P、F三项指标，做加权排序、权重扰动、融合前提诊断、重要性绩效象限与K值扫描；情感层另有主题构成、卡方差异、极化度、时间演化与六张配套图，连续情感分的区间统一与分布拟合也在这里
 - `construct`用种子词典把主题映射到理论构念，输出文档级与案例级得分、覆盖率与映射质量诊断
 - `qca`提供模糊集三锚点校准、必要性检验、真值表与复杂解、中间解、简约解三种布尔最小化，行为与R语言QCA包对齐
-- `pmc`做政策文本的PMC指数模型：变量表校验、词典法、人工表、LLM编码三法同表，一级得分、指数、分级、3×3方阵与曲面、信度与复核队列；三种编码法可单用也可合并，出图六张
+- `pmc`做政策文本的PMC指数模型：变量表校验、词典法、人工表、LLM编码三法同表，一级得分、指数、分级、3×3方阵与曲面、信度与复核队列；三种编码法可单用也可合并，出图七张
 
 ## 包结构
 
@@ -914,7 +914,7 @@ queue = pmc.review_queue(long, schema=schema)  # 需要人读原文的格子
 | 指数 | `score_table`、`pmc_index`、`grade`、`compare_dimensions` |
 | 曲面 | `surface`、`surface_gap`、`polarity`、`concavity`、`surface_summary` |
 | 信度 | `alpha`、`compare`、`agreement_table` |
-| 出图 | `plot_surface`、`plot_surface3d`、`plot_radar`、`plot_scores`、`plot_pmc`、`plot_compare` |
+| 出图 | `plot_surface`、`plot_surface3d`、`plot_radar`、`plot_radar_compare`、`plot_scores`、`plot_pmc`、`plot_compare` |
 
 ### 数值口径
 
@@ -939,18 +939,19 @@ queue = pmc.review_queue(long, schema=schema)  # 需要人读原文的格子
 
 ### 出图与参数
 
-六张图都返回`(figure, axes)`，传入`ax`即画在该轴，不落盘，不改全局。六张都接受`lang`、`style`、`fontsize`、`figsize`、`dpi`，缺省读主题层。唯一例外是`plot_surface3d`在`faceted=True`时返回`(figure, axes列表)`。
+七张图都返回`(figure, axes)`，传入`ax`即画在该轴，不落盘，不改全局。七张都接受`lang`、`style`、`fontsize`、`figsize`、`dpi`，缺省读主题层。唯一例外是`plot_surface3d`在`faceted=True`时返回`(figure, axes列表)`。
 
 | 图 | 读法 | 关键参数 |
 |---|---|---|
 | `plot_surface` | 单份政策的九宫格方阵，格内上方小字标维度编号与名称、居中大字标分值，按底色取黑白字 | `doc`选文档、`order`九维顺序、`cmap`默认取当前配色的双向色阶、`annotate`、`cbar` |
-| `plot_surface3d` | 同一方阵抬成三维曲面，九个格点按原值打点并挂维度编号，格间双三次插值，底面投等高线，峰谷对应长板与短板；左栏留出九维分表，标题下行写指数与等级，右缘竖排色条，末行给出维度名，单图即可读数 | `doc`、`order`、`table`左栏分表、`subtitle`指数等级副标题、`panel`面板编号、`labels`格点分值、`label_id`格点编号、`label_fmt`标值格式、`mesh`曲面网格线、`floor`地板投影、`levels`地板等高线级数、`view`视角预设`iso`/`front`/`top`、`faceted`多文档拼版、`elev`仰角、`azim`方位角、`factor`插值倍率、`contour`、`markers`、`zlim`固定0到1、`footer`、`footer_size`底部维度行字号、`footer_color`底部维度行颜色 |
+| `plot_surface3d` | 同一方阵抬成三维曲面，九个格点按原值打点并挂维度编号，格间双三次插值，底面投等高线，峰谷对应长板与短板；左栏留出九维分表，标题下行写指数与等级，右缘竖排色条，末行给出维度名，单图即可读数 | `doc`、`order`、`total_order`总分维度表、`table`左栏分表、`subtitle`指数等级副标题、`panel`面板编号、`labels`格点分值、`label_id`格点编号、`label_fmt`标值格式、`mesh`曲面网格线、`floor`地板投影、`levels`地板等高线级数、`view`视角预设`iso`/`front`/`top`、`faceted`多文档拼版、`elev`仰角、`azim`方位角、`factor`插值倍率、`contour`、`markers`、`zlim`固定0到1、`footer`、`footer_size`底部维度行字号、`footer_color`底部维度行颜色 |
 | `plot_radar` | 一级得分雷达，径向固定0到1不按最大值缩放，维数不限，四维到十二维都能看形状 | `doc`、`order`扇区次序、`fill`填充透明度、`gridlines`环数、`labelpad`、`values`顶点标值、`labels`、`value_fmt` |
+| `plot_radar_compare` | 多份政策叠加在同一张雷达图对比维度差异，自动分配分类颜色、实线虚线点划线点线与顶点标记，右侧图例列出政策 | `docs`选择政策、`order`扇区次序、`fill`多条填充默认关闭、`legend`、`markers`、`values`顶点标值、`value_fmt` |
 | `plot_scores` | 文档乘维度热力图，行按指数降序，刻度只留`X1`到`X9`，维度名与编号的对照居中折行放在轴下 | `order`列顺序、`cmap`、`annotate`、`names`关掉对照行、`figsize`、`footnote_size`对照行字号、`footnote_color`对照行颜色 |
 | `plot_pmc` | 指数条形图，条按分级着色，三档阈值按维度数换算到指数刻度并注明分界值 | `ref`改参考线、`annotate`、`xlim`、`figsize` |
 | `plot_compare` | 精确率、召回率、F1三根条并排，短板立刻显现，横轴方法名带κ | `ax`、`title`、`figsize` |
 
-二维与三维回答的问题不同：二维方阵便于逐格读数与放进两栏排版的论文，三维曲面便于一次看清九个维度的相对高低与整体形态，跨文档比较时`zlim`钉住0到1才可比。曲面要求九个一级变量、按列填充，雷达不要求，八维或十维体系直接看雷达。
+二维与三维回答的问题不同：二维方阵便于逐格读数与放进两栏排版的论文，三维曲面便于一次看清九个维度的相对高低与整体形态，跨文档比较时`zlim`钉住0到1才可比。曲面要求九个一级变量、按列填充，雷达不要求，八维或十维体系可直接看雷达，多份政策可用`plot_radar_compare`叠在一张图上比较。十维体系若仍想画三维曲面，可把九个维度传给`order`、把全部十个维度传给`total_order`，隐藏的第十维不进入曲面与分表，但仍计入副标题和分表里的PMC指数与等级。
 
 三维曲面的默认形态按期刊单栏设计：`figsize`取5.6乘4.8英寸，画布左侧三成留给分表，曲面本体占右七成，六号字以下不出现，色条与地板等高线同时承担读数与形态两个任务。多份政策比较用`faceted=True`，两列排布，各格标题带指数与等级，左上角标面板字母，九维名只在最后一格下方写一次，色条共享一条以免同色不同义。
 
@@ -1110,7 +1111,7 @@ python -m pytest test -q -p no:cacheprovider -k "not multiprocessing"
 - 补充视图的框选与缩放只影响当前页签，切换页签不会复位
 - 情感分布拟合只支持连续分布，离散分布显式拒绝；样本少于20条时结论只作参考
 - 五个分析包的图都是静态matplotlib，交互与三维只在`geo`里提供
-- `pmc`的曲面要求九个一级变量、按列填充，八维或十维体系先用`plot_radar`看形状，或按零方差规则删并后再进曲面；曲面是描述性呈现，凹陷面积与体积都不作统计量
+- `pmc`的曲面要求九个一级变量、按列填充，八维或十维体系先用`plot_radar`或`plot_radar_compare`看形状，或按零方差规则删并后再进曲面；十维体系可把九个可视化维度传给`order`、全部维度传给`total_order`，让隐藏维度仍计入指数；曲面是描述性呈现，凹陷面积与体积都不作统计量
 - `pmc`的词典法只做字面匹配，不做同义扩展与句法分析；LLM编码的结果未过证据回原文校验就不可用于报告
 - `pmc`不自带模型调用，`llm_encode`需要调用者传入`backend`，包不保管凭据
 - 静态图主题层的`dark`方案连画布底色一并换掉，`qca`与`geo`保留各自的轴样式，只换前景与配色；`transparent`键暂未接入出图路径

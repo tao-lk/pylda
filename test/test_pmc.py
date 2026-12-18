@@ -783,6 +783,36 @@ def test_plot_surface3d_footer_style_params():
         plt.close(f)
 
 
+def test_plot_radar_compare_styles_and_selection():
+    """多政策雷达自动区分颜色线型标记，可按 docs 选子集并生成图例。"""
+    import matplotlib.pyplot as plt
+
+    plt.close('all')
+    schema = pmc.variable_table(_small_schema(dims=9))
+    mat = pd.DataFrame(1, index=['d1', 'd2', 'd3'], columns=schema['var_id'])
+    for dim in schema['dim_id'].unique()[5:]:
+        mat.loc['d2', schema.loc[schema['dim_id'] == dim, 'var_id']] = 0
+    mat.loc['d3', :] = 0
+    scores = pmc.score_table(mat, schema)
+    fig, ax = pmc.plot_radar_compare(scores, docs=['d1', 'd2', 'd3'])
+    lines = ax.get_lines()
+    assert len(lines) == 3
+    assert len({line.get_color() for line in lines}) == 3
+    assert len({line.get_linestyle() for line in lines}) == 3
+    assert len({line.get_marker() for line in lines}) == 3
+    assert [t.get_text() for t in fig.legends[0].get_texts()] == ['d1', 'd2', 'd3']
+
+    fig2, _ = pmc.plot_radar_compare(scores, docs=['d3', 'd1'], lang='en',
+                                     legend=False)
+    assert len(fig2.axes[0].get_lines()) == 2
+    assert fig2.axes[0].get_title() == 'PMC radar comparison'
+    assert not fig2.legends
+    with pytest.raises(ValueError):
+        pmc.plot_radar_compare(scores, docs=['missing'])
+    plt.close(fig)
+    plt.close(fig2)
+
+
 def test_plot_radar_draws_text_above_data():
     """雷达图文字统一在数据层之上，避免填充与折线盖住刻度或顶点标值。"""
     import matplotlib.pyplot as plt
@@ -828,6 +858,29 @@ def test_pmc_plots_switch_fixed_labels_to_english():
     assert all('excellent' in h for h in heads)
     for f in (fig, fig2, fig3, fig4):
         plt.close(f)
+
+
+def test_plot_surface3d_total_order_counts_hidden_dim():
+    """三维曲面只画九维，total_order 可把第十维计入总分且不显示。"""
+    import matplotlib.pyplot as plt
+
+    plt.close('all')
+    schema = pmc.variable_table(_small_schema(dims=10))
+    mat = pd.DataFrame(1, index=['d1'], columns=schema['var_id'])
+    scores = pmc.score_table(mat, schema)
+    dims = list(dict.fromkeys(scores['dim_id']))
+    fig, _ = pmc.plot_surface3d(scores, doc='d1', order=dims[:9])
+    assert any('9.00' in t.get_text() for t in fig.texts)
+    fig2, _ = pmc.plot_surface3d(scores, doc='d1', order=dims[:9],
+                                 total_order=dims)
+    assert any('10.00' in t.get_text() for t in fig2.texts)
+    assert not any('X10' in t.get_text() for t in fig2.texts)
+    assert not any('X10' in t.get_text() for t in fig2.axes[0].texts)
+    with pytest.raises(ValueError):
+        pmc.plot_surface3d(scores, doc='d1', order=dims[:9],
+                           total_order=dims[1:])
+    plt.close(fig)
+    plt.close(fig2)
 
 
 def test_plot_compare_survives_undefined_metrics():

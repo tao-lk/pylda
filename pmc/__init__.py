@@ -98,6 +98,7 @@ _EXPORTS = {
     'plot_surface': '_plot',
     'plot_surface3d': '_plot',
     'plot_radar': '_plot',
+    'plot_radar_compare': '_plot',
     'plot_scores': '_plot',
     'plot_pmc': '_plot',
     'plot_compare': '_plot',
