@@ -35,7 +35,12 @@
 
 ## 评价与情感
 
-- `log_perplexity` 返回每词对数似然下界，本身为负值，不是困惑度。要困惑度用 `pylda.perplexity(model, corpus)` 或 `assess.perplexity(model, corpus)`，值为 `exp(-log_perplexity)`，子集评估传 `total_docs`；`k_scan` 的 `perplexity` 列走同一函数
+- `log_perplexity` 返回每词对数似然下界，含随 K×V 增长的 β 先验与变分熵项，本身不是困惑度，也不能横向比较不同 K。`pylda.perplexity(model, corpus)` 或 `assess.perplexity(model, corpus)` 只是 `exp(-log_perplexity)`，子集评估传 `total_docs`；比较不同 K 用 `assess.predictive_perplexity(model, holdout_corpus)` 或 `pylda.predictive_perplexity`，`k_scan` 的 `perplexity` 列默认用 20% 保留集走这一函数
+- `predictive_perplexity` 只评估，不划分数据，也不更新模型。用训练语料算出来的是训练困惑度，不能当泛化指标；必须用独立保留集，最终结论在未参与选择的测试集上报告
+- 保留集必须用训练词典编码且不能更新词典。OOV 按统一规则处理并报告覆盖率；函数只接收整数词编号，识破不了用错词典的编号错位，越界、负数、浮点编号和负权重都直接报错
+- 预测困惑度只在同一保留集、同一词典、同一分词与停用词处理、同一 OOV 规则下可比。换词典或换预处理后的绝对值不可比。它只衡量词预测能力，不替代主题一致性与可解释性
+- `predictive_perplexity` 会按行归一化 β，允许零概率但不加平滑；正权重词在所有主题上概率都为零时返回 `inf`。空文档与零权重词项跳过，重复词编号先合并权重，全空或全零权重语料抛 `ValueError`
+- 推断 θ 时 `iterations`、`gamma_threshold` 与收敛程度会影响结果；被比较模型应使用一致的推断设置。`EnsembleLda` 必须先调用 `generate_gensim_representation`。pylda 模型的 `random_state` 会在评估前后恢复，外部随机源需自行固定种子
 - `weight_perturb` 的 `scheme='loo'` 删掉一个指标后，权重顺序约束失效，此时只查非负不查大小。别把 loo 的 τ 与 grid 的 τ 放一张表比
 - `normalization_sensitivity` 里 min-max、z-score、除以最大值、除以和都是逐指标仿射变换，同一方法用于全部指标时排序恒等，τ 为 1 是恒等式，不是稳健证据
 - 软权重下 `sentiment_profile` 的 `polar` 列是 NaN，不是 0。要读极化度就转硬分配

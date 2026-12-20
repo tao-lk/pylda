@@ -1,6 +1,6 @@
 ---
 name: pylda
-version: 0.2.32
+version: 0.2.33
 display_name: 主题建模与分析
 display_name_en: Topic Modeling and Analysis
 description: LDA主题建模与主题分析全流程。做LDA建模、主题词表、文档主题分布、主题相似度、层次聚类、文档分布、主题演变、词云、共现网络、主题评价与排序、指标融合诊断、主题情感结构与演化、构念映射、模糊集组态分析、政策文本PMC指数与曲面、文本地理空间统计，或统一调整出图语言、字体、字号、配色与尺寸时用pylda。已装gensim的项目改import即可复用。凡是用户提到pylda、pylda-topic、主题模型出图、LDAvis、主题图谱、QCA组态、fsQCA、主题情感、构念效度、PMC指数、政策文本编码、空间自相关与热点分析，都先读本文件
@@ -419,18 +419,45 @@ ut = geo.unit_table(theta, unit_ids, sentiment=polarity, topic_names=names)
 from pylda import assess
 
 scan = assess.k_scan(corpus, dct, texts=texts, ks=range(3, 11),
-                     passes=20, coherence='c_v', random_state=42)
+                     passes=20, coherence='c_v', random_state=42,
+                     holdout_ratio=0.2)
 print(scan[['K', 'coherence', 'perplexity']])
 k = assess.pick_k(scan, rule='coherence')
 assess.plot_kscan(scan, pick=k)
-print(assess.perplexity(model, corpus))
+print(assess.predictive_perplexity(model, holdout_corpus))
 ```
 
-- 困惑度用 `pylda.perplexity(model, corpus)` 或 `assess.perplexity(model, corpus)` 直出，值为 `exp(-log_perplexity)`，双精度换算。`log_perplexity` 返回每词对数似然下界，本身为负值，不是困惑度，不要直接当困惑度或只取相反数。子集评估传 `total_docs`。`k_scan` 的 `perplexity` 列、`PerplexityMetric` 回调与训练日志中的困惑度走同一换算
+- 困惑度有两套口径。`assess.perplexity(model, corpus)` 或 `pylda.perplexity(model, corpus)` 是 `exp(-log_perplexity)`，`log_perplexity` 返回每词对数似然下界，含随 K×V 增长的 β 先验与变分熵项，只适合描述单个模型，不要横向比较不同 K；子集评估传 `total_docs`。`assess.predictive_perplexity(model, corpus)` 或 `pylda.predictive_perplexity(model, corpus)` 是保留集预测困惑度 `exp(-Σ n_dw log Σ θ_dk β_kw / 总词次)`，`k_scan` 的 `perplexity` 列走这个函数，`coherence` 在训练集上算；`holdout_ratio=0` 时在训练语料上算，只作诊断
 - K 网格上每格重训一个模型，`passes` 是每格轮数。K 取 3 到 10、passes 取 20 合计十几秒，语料上千篇先压低 passes 试跑
-- `pick_k` 只是机械规则。一致性峰值常落在语义重复的大 K，elbow 落在困惑度掉幅收窄的那一格，两者不同很正常。最终 K 要结合主题词可读性定
-- elbow 规则先按 K 排序再取最佳已见包络，再做距离判定。扫描未收敛时困惑度会回升，那一格是更差的模型，不能当拐点；出现回升或曲线水平时函数给 `RuntimeWarning`，水平情形直接退回一致性峰值
-- 报告 K 时要同时给一致性、困惑度与主题词样例，只给一个数没法复核
+- `pick_k` 只是机械规则。一致性峰值常落在语义重复的大 K，elbow 是收益递减假设下的启发式，两者不同很正常。最终 K 要结合主题词可读性定
+- elbow 规则先按 K 排序再取最佳已见包络抹平局部回升，再做距离判定。预测困惑度不保证单调，局部回升可能来自抽样波动或欠收敛，不能一律判成未收敛；全程不降或整体上升时拐点不可辨认，函数给 `RuntimeWarning` 并退回一致性峰值
+- 报告 K 时要同时给一致性、保留集预测困惑度与主题词样例，只给一个数没法复核
+
+#### 预测困惑度口径与边界
+
+`assess.predictive_perplexity(model, corpus)` 与根包同名函数计算固定训练模型的保留集预测困惑度：
+
+\[
+\mathrm{PPL}=\exp\left[-\frac{\sum_d\sum_w n_{dw}\log\sum_k\theta_{dk}\beta_{kw}}{\sum_d\sum_w n_{dw}}\right]
+\]
+
+其中 `β = model.get_topics()` 按行归一化，`θ` 由 `model.inference` 在评估文档上推断并归一化，不含 `log_perplexity` 中的 β 先验熵项与 θ 变分 KL 项。
+
+- **新旧口径不要混用**：`perplexity`、`k_scan` 旧文的 ELBO 变分困惑度、`PerplexityMetric` 与训练日志里的困惑度都含 β 复杂度项，只适合监控同一模型收敛；比较不同 K、不同训练轮数或不同超参时用 `predictive_perplexity`。`perplexity` 的返回值保持兼容，不改变上游 gensim 口径。
+- **数据划分**：函数只评估，不拆分数据，不更新模型，也不重新训练 β。选 K 时把训练集与验证集分开，最终报告在未参与选择的测试集上再评估一次；不要把测试集反复用于调参。`k_scan` 默认按 `random_state` 划分 20% 保留集，`holdout_ratio=0` 时不划分，只在训练语料上算，数值偏乐观。
+- **词典与 OOV**：保留集必须用训练词典编码，且不能更新词典。OOV 词在编码前按统一规则丢弃或映射，并报告保留集词覆盖率；不同模型必须使用同一 OOV 规则。函数只接收整数词编号，无法识别用错词典造成的编号错位，越界编号直接抛 `ValueError`。
+- **可比性**：预测困惑度只有在同一保留集词袋、同一词典、同一分词、同一大小写与停用词处理、同一文档权重与同一 OOV 策略下才可跨 K 比较。换词典、换语料、换预处理或换词频口径后，绝对值不可比。
+- **模型与表示**：支持 `LdaModel`、`LdaMulticore` 与已生成经典表示的 `EnsembleLda`。模型需实现 `get_topics`，并实现 `inference` 或 `get_document_topics`。`EnsembleLda` 未调用 `generate_gensim_representation`、主题数 K 与 β 行数不一致、γ 形状不对时直接抛错，不静默修补。
+- **主题分布推断**：优先调用 `model.inference` 批量得到 γ 并归一化为 θ；没有 `inference` 时退回 `get_document_topics` 并显式传 `minimum_probability=0.0`，补齐未返回主题后归一化。`iterations`、`gamma_threshold` 与推断收敛程度会影响 θ，被比较模型应使用一致的推断设置并确保充分收敛。
+- **数值与精度**：β 与 θ 统一提升到 float64，词似然用对数空间的 logsumexp 累加，避免概率下溢。模型训练为 float32 时，底数精度仍只有 float32，小于训练精度的差异不能当稳定结论。
+- **β 归一化与零概率**：`get_topics()` 必须返回有限的非负 K×V 矩阵且每行和为正，函数会再按行归一化。允许行内出现零，不加平滑；正权重词在全部主题上的 β 都为零时返回 `inf`，不伪造一个下限。β 含 NaN、无穷、负值、全零行或退化维度时抛 `ValueError`。
+- **空文档与零权重**：空文档跳过，不进入 θ 推断也不进入词数分母；零权重词项跳过，重复词编号先合并权重。语料为空、所有文档为空或全部词权重为零时抛 `ValueError`，避免 0 除与 NaN 静默传播。
+- **非法词袋**：词编号必须是整数，支持 `int` 与 `np.integer`，拒绝 bool、浮点、负编号和越界编号；权重必须是有限非负实数，负权重、NaN、Inf 抛 `ValueError`。词袋项不是二元组时也抛 `ValueError`。
+- **随机状态**：pylda 模型的 `inference` 会用 `random_state` 生成 γ 初值。函数在开始前保存 `RandomState` 状态并在结束或异常时恢复，不推进调用方随机序列，同样输入重复调用应得到同样结果；外部自定义模型若用别的随机源，要自行固定种子。
+- **单主题与多主题**：K=1 时 θ 恒为 1，结果退化为词的预测概率倒数；K 较大时仍按主题求和再取对数，不先对主题概率做截断。`minimum_probability` 默认截断不会进入主路径，避免把小数主题概率丢掉后重新归一造成的偏差。
+- **只看预测能力**：预测困惑度只衡量词预测概率，不衡量主题可解释性、主题区分度或业务含义。选 K 要同时看一致性、主题词可读性与人工判断，不能只取困惑度最低的一格。
+- **随机训练波动**：固定种子重训时，同一 K 的模型仍可能在保留集上有波动。报告不同 K 或不同配置时给出多次重训在固定保留集上的均值与波动，不要用单次差值下结论。
+- **口径变更**：新增函数与参数不改变 `perplexity`、`log_perplexity` 及 `PerplexityMetric` 的既有返回值；但 `k_scan` 的 `perplexity` 列默认改为保留集预测困惑度，不再是 `exp(-log_perplexity)`，`holdout_ratio=0` 时虽不划分数据，该列仍按预测口径计算。需要旧的变分下界困惑度时直接对模型调用 `assess.perplexity(model, corpus)`。
 
 ### 8.2 三指标排序
 

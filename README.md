@@ -10,7 +10,7 @@
 
 除包名外，模块路径、类名、方法签名、参数默认值、属性与数值行为均与gensim一致，既有代码仅需将`gensim`替换为`pylda`，其余部分无需改动。可视化独立为`pylda.vis`，`import pylda.vis`不再加载pyLDAvis。
 
-包版本由`pylda.__version__`给出，与上游4.4.0解耦，按本包节奏递增，当前为0.2.32。`utils.gensim_version`为同值别名，名称沿用上游，不作改动。
+包版本由`pylda.__version__`给出，与上游4.4.0解耦，按本包节奏递增，当前为0.2.33。`utils.gensim_version`为同值别名，名称沿用上游，不作改动。
 
 ![主题气泡图](https://raw.githubusercontent.com/tao-lk/pylda/main/images/bubble.png)
 
@@ -664,11 +664,11 @@ assess.plot_perturb(stable)
 
 ### 选K的两条规则
 
-`pick_k`给两个机械规则。`coherence`取一致性最大的K。`elbow`取困惑度曲线的拐点，做法是先按K排序，取最佳已见包络抹掉回升，再把横轴与相对降幅各自归一到0到1，取降幅减横轴最大的一格。
+`pick_k`给两个机械规则。`coherence`取一致性最大的K。`elbow`取困惑度曲线的拐点，做法是先按K排序，取最佳已见包络抹掉局部回升，再把横轴与相对降幅各自归一到0到1，取降幅减横轴最大的一格。
 
-排序与包络两步不是修饰。困惑度在K网格上本应单调下降，回升说明那一格没有收敛，是更差的模型；旧的实现直接量原始序列到弦的垂直距离，回升造成的垂直偏最大，拐点规则因此选中困惑度最高那一格，把一致性峰值让过去。曲线全程几乎不降时拐点不可辨认，函数退回一致性峰值。两种情形都给`RuntimeWarning`，报告里要写清用的是哪条规则。
+`k_scan`默认按`random_state`划出20%保留集，`holdout_ratio=0.2`。每格只用训练集训模型，`perplexity`列是在保留集上算的预测困惑度`exp(-Σ n_dw log Σ θ_dk β_kw / 总词次)`，`coherence`在训练集上计算。预测困惑度不含主题词先验项，但仍不保证随K单调下降：局部回升可能来自训练随机性、保留集抽样波动或欠收敛，不能一律解释成未收敛。
 
-`tol`控制判定阈值，缺省0.01，指全程相对降幅不足百分之一即视为水平。
+`elbow`只是收益递减形态下的机械启发式。局部回升按已见最优包络抹平；困惑度全程几乎不降或整体上升时拐点不可辨认，函数退回一致性峰值。三种情形都给`RuntimeWarning`，报告里要写清用的是哪条规则。`tol`控制判定阈值，缺省0.01，指全程相对降幅不足百分之一即视为水平。`holdout_ratio=0`可关闭划分，但此时困惑度在训练语料上计算，只适合诊断单个模型。
 
 情感标签还能喂进连续分数，此时先算每主题构成，再叠检验与演化：
 
@@ -687,7 +687,7 @@ assess.plot_sentiment_trend(trend)
 
 | 环节 | 函数 |
 |---|---|
-| K寻优 | `perplexity`、`k_scan`、`pick_k` |
+| K寻优 | `perplexity`、`predictive_perplexity`、`k_scan`、`pick_k` |
 | 主题与情感交叉 | `sentiment_cross`、`polarity_from_score`、`polarity_profile` |
 | 情感结构 | `polarization`、`sentiment_profile`、`sentiment_test`、`sentiment_trend` |
 | 象限 | `quadrant`、`ipa` |
@@ -700,7 +700,8 @@ assess.plot_sentiment_trend(trend)
 
 ### 数值口径
 
-- 困惑度用`assess.perplexity(model, corpus)`或`pylda.perplexity(model, corpus)`直出，值为`exp(-log_perplexity)`，全程双精度。`log_perplexity`返回每词对数似然下界，本身是负值，不是困惑度；子集评估传`total_docs`。`k_scan`的`perplexity`列走同一函数。换语料或换词典后绝对值不可比
+- 困惑度有两套口径。`assess.perplexity(model, corpus)`或`pylda.perplexity(model, corpus)`是`exp(-log_perplexity)`，`log_perplexity`返回每词对数似然下界，含主题词β先验与变分熵项，随K×V增长，只适合描述单个模型，不要用来横向比较不同K；子集评估传`total_docs`。`assess.predictive_perplexity(model, corpus)`或`pylda.predictive_perplexity(model, corpus)`是保留集预测困惑度，`k_scan`的`perplexity`列用它计算，训练与评估语料分离。两者全程双精度，换语料或换词典后绝对值不可比
+- `predictive_perplexity`只评估固定模型，不拆分数据也不更新模型。保留集必须用训练词典编码且不能更新词典，OOV按统一规则处理并报告覆盖率；不同K只有使用同一保留集、同一词典和同一预处理才可比。函数按批流式处理，空文档与零权重词项跳过，重复词编号合并权重；β按行归一化且不加平滑，正权重词在全部主题上概率为零时返回`inf`。语料为空、全部词权重为零、词编号越界或非整数、权重为负或非有限值、β含非法值或主题数不一致时抛错。θ优先由`model.inference`批量推断，模型没有该方法时退回`get_document_topics`并补齐主题；`iterations`与`gamma_threshold`会影响结果，比较时应保持一致。`EnsembleLda`需先调用`generate_gensim_representation`。pylda模型的`random_state`在评估前后恢复；预测困惑度只衡量词预测能力，选K仍需结合一致性与主题可读性
 - `R`为负面数比正面数，正负失衡的尖锐度。`P`为负面占比，`F`为主题文档占比。`R`是本库组合出来的指标，依据是负面偏差与服务失败研究，不是现成量表
 - `weighted_score`的min-max只在参与排序的主题之间做，加进新主题后旧分数不可直接沿用
 - `weight_perturb`在满足`w1 > w2 > w3`的权重网格上等距抽n组，网格确定性，同一输入必得同一组权重。Spearman只说明排序对权重不敏感，不说明指标有效
@@ -1017,6 +1018,7 @@ queue = pmc.review_queue(long, schema=schema)  # 需要人读原文的格子
 12. 新增`pylda.geo`、`pylda.assess`、`pylda.construct`、`pylda.qca`、`pylda.pmc`五个分析包，全部延迟导入，不影响`import pylda`的耗时
 13. 新增`pylda._style`主题层，五个分析包的出图统一从它取语言、字体、字号、配色与分辨率；根包转出`set_theme`、`get_theme`、`reset_theme`、`theme`、`colors`与`STYLES`、`TEXTS`，均为新增入口，不改变任何既有函数的行为
 14. 新增`pylda.perplexity`与`assess.perplexity`，把`log_perplexity`的每词对数似然下界换算为`exp(-bound)`。`LdaModel.log_perplexity`的日志与`PerplexityMetric`同步改用这一换算，`log_perplexity`返回值保持上游口径不变
+15. 新增`pylda.predictive_perplexity`与`assess.predictive_perplexity`，由θ与β计算保留集预测困惑度，不含β先验项。`k_scan`改为默认划分20%保留集训练、在保留集上算预测困惑度，一致性在训练集上算；`pick_k`的拐点规则在困惑度整体上升时告警并退回一致性峰值。`perplexity`行为与口径不变
 
 ## 性能优化与实测
 

@@ -19,6 +19,7 @@
 _EXPORTS = {
     # K 寻优
     'perplexity': '_perplexity',
+    'predictive_perplexity': '_perplexity',
     'k_scan': '_kscan',
     'pick_k': '_kscan',
     # 主题与情感交叉

@@ -128,37 +128,248 @@ def test_perplexity_converts_log_bound():
     assert math.isinf(assess.perplexity(_Dummy(-1000.0), corpus))
 
 
-def test_k_scan_uses_perplexity_conversion(monkeypatch):
+def test_predictive_perplexity_matches_manual_formula():
     import math
-    import pylda.assess._kscan as ks
+    import pylda
 
     class _Model:
-        def __init__(self, *args, **kwargs):
-            pass
+        def get_topics(self):
+            return np.array([[0.8, 0.2], [0.1, 0.9]])
 
-        def log_perplexity(self, corpus, total_docs=None):
-            return -6.9
+        def get_document_topics(self, bow, minimum_probability=0.0):
+            return [(0, 0.25), (1, 0.75)]
 
-        def __getattr__(self, name):
-            raise AttributeError(name)
+    corpus = [[(0, 3), (1, 1)]]
+    p0 = 0.25 * 0.8 + 0.75 * 0.1
+    p1 = 0.25 * 0.2 + 0.75 * 0.9
+    expected = math.exp(-(3 * math.log(p0) + math.log(p1)) / 4.0)
+    assert assess.predictive_perplexity(_Model(), corpus) == pytest.approx(expected)
+    assert pylda.predictive_perplexity is assess.predictive_perplexity
+    with pytest.raises(ValueError):
+        assess.predictive_perplexity(_Model(), [[]])
 
+
+class _PredictiveModel:
+    def __init__(self, beta, gamma=None):
+        self.beta = np.asarray(beta, dtype=float)
+        self.gamma = None if gamma is None else np.asarray(gamma, dtype=float)
+        self.calls = []
+
+    def get_topics(self):
+        return self.beta
+
+    def inference(self, docs):
+        self.calls.append([list(doc) for doc in docs])
+        if self.gamma is not None:
+            return self.gamma.copy(), None
+        return np.ones((len(docs), self.beta.shape[0]), dtype=float), None
+
+
+def test_predictive_perplexity_formula_and_aggregation():
+    import math
+
+    model = _PredictiveModel([[0.9, 0.1], [0.2, 0.8]], gamma=[[1.0, 3.0]])
+    corpus = [
+        [(0, 2.0), (1, 1.0), (0, 0.5)],
+        [],
+        [(0, 0.0)],
+    ]
+    got = assess.predictive_perplexity(model, corpus, batch_size=1)
+    p0 = 0.25 * 0.9 + 0.75 * 0.2
+    p1 = 0.25 * 0.1 + 0.75 * 0.8
+    expected = math.exp(-(2.5 * math.log(p0) + 1.0 * math.log(p1)) / 3.5)
+    assert isinstance(got, float)
+    assert got == pytest.approx(expected, rel=1e-14)
+    assert model.calls == [[[(0, 2.5), (1, 1.0)]]]
+
+
+def test_predictive_perplexity_fallback_and_generator():
+    import math
+
+    class _TopicsOnly:
+        def __init__(self):
+            self.seen = []
+
+        def get_topics(self):
+            return np.array([[0.8, 0.1, 0.1],
+                             [0.1, 0.8, 0.1],
+                             [0.1, 0.1, 0.8]])
+
+        def get_document_topics(self, doc, minimum_probability=None):
+            self.seen.append(minimum_probability)
+            return [(1, 0.6), (2, 0.4)]
+
+    model = _TopicsOnly()
+    corpus = (doc for doc in [[(0, 1.0), (1, 1.0)]])
+    got = assess.predictive_perplexity(model, corpus)
+    p0 = 0.6 * 0.1 + 0.4 * 0.1
+    p1 = 0.6 * 0.8 + 0.4 * 0.1
+    expected = math.exp(-(math.log(p0) + math.log(p1)) / 2.0)
+    assert got == pytest.approx(expected, rel=1e-14)
+    assert model.seen == [0.0]
+
+
+def test_predictive_perplexity_beta_normalization_and_zero_mass():
+    model = _PredictiveModel([[2.0, 0.0], [0.0, 2.0]], gamma=[[1.0, 1.0]])
+    assert assess.predictive_perplexity(model, [[(1, 1.0)]]) == pytest.approx(2.0)
+
+    model_inf = _PredictiveModel([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+                                 gamma=[[1.0, 1.0]])
+    assert np.isinf(assess.predictive_perplexity(model_inf, [[(2, 1.0)]]))
+
+    model_one = _PredictiveModel([[0.5, 0.5]], gamma=[[3.0]])
+    assert assess.predictive_perplexity(model_one, [[(0, 1.0), (1, 1.0)]]) == pytest.approx(2.0)
+
+
+def test_predictive_perplexity_rejects_bad_inputs():
+    model = _PredictiveModel([[0.5, 0.5], [0.5, 0.5]], gamma=[[1.0, 1.0]])
+    with pytest.raises(ValueError):
+        assess.predictive_perplexity(model, [])
+    with pytest.raises(ValueError):
+        assess.predictive_perplexity(model, [[], [(0, 0.0)]])
+    with pytest.raises(ValueError):
+        assess.predictive_perplexity(model, [[(2, 1.0)]])
+    with pytest.raises(ValueError):
+        assess.predictive_perplexity(model, [[(-1, 1.0)]])
+    with pytest.raises(TypeError):
+        assess.predictive_perplexity(model, [[(0.5, 1.0)]])
+    with pytest.raises(TypeError):
+        assess.predictive_perplexity(model, [[(True, 1.0)]])
+    with pytest.raises(ValueError):
+        assess.predictive_perplexity(model, [[(0, -1.0)]])
+    with pytest.raises(ValueError):
+        assess.predictive_perplexity(model, [[(0, np.nan)]])
+    with pytest.raises(ValueError):
+        assess.predictive_perplexity(model, [[(0, 1.0)]], batch_size=0)
+    with pytest.raises(ValueError):
+        assess.predictive_perplexity(model, [[(0, 1.0)]], batch_size=1.5)
+
+    bad_betas = [
+        [0.5, 0.5],
+        [],
+        [[np.nan, 1.0]],
+        [[-0.1, 1.1]],
+        [[0.0, 0.0]],
+    ]
+    for beta in bad_betas:
+        with pytest.raises(ValueError):
+            assess.predictive_perplexity(_PredictiveModel(beta), [[(0, 1.0)]])
+
+    class _NoTopics:
+        pass
+
+    with pytest.raises(TypeError):
+        assess.predictive_perplexity(_NoTopics(), [[(0, 1.0)]])
+
+    bad_gammas = [
+        [[1.0]],
+        [[-1.0, 2.0]],
+        [[0.0, 0.0]],
+        [[np.inf, 1.0]],
+    ]
+    for gamma in bad_gammas:
+        with pytest.raises(ValueError):
+            assess.predictive_perplexity(_PredictiveModel([[0.5, 0.5], [0.5, 0.5]], gamma=gamma),
+                                         [[(0, 1.0)]])
+
+
+def test_predictive_perplexity_preserves_random_state():
+    class _RngModel:
+        def __init__(self):
+            self.random_state = np.random.RandomState(7)
+            self.beta = np.array([[0.8, 0.2], [0.3, 0.7]])
+
+        def get_topics(self):
+            return self.beta
+
+        def inference(self, docs):
+            return self.random_state.gamma(2.0, 1.0, (len(docs), 2)), None
+
+    model = _RngModel()
+    corpus = [[(0, 2.0), (1, 1.0)], [(1, 3.0)]]
+    before = model.random_state.get_state()
+    first = assess.predictive_perplexity(model, corpus)
+    after_first = model.random_state.get_state()
+    second = assess.predictive_perplexity(model, corpus)
+    after_second = model.random_state.get_state()
+    assert first == second
+    for state in (after_first, after_second):
+        assert state[0] == before[0]
+        assert np.array_equal(state[1], before[1])
+        assert state[2:] == before[2:]
+
+
+def test_predictive_perplexity_lda_model_integration():
+    from pylda import corpora, models
+
+    texts = [
+        ['a', 'b', 'c'], ['b', 'c', 'd'], ['a', 'd'], ['c', 'd', 'e'],
+        ['a', 'b', 'e'], ['b', 'd', 'e'], ['a', 'c'], ['b', 'e'],
+        ['a', 'c', 'd'], ['b', 'c', 'e'],
+    ]
+    dct = corpora.Dictionary(texts)
+    corpus = [dct.doc2bow(text) for text in texts]
+    model = models.LdaModel(corpus=corpus[:8], id2word=dct, num_topics=2,
+                            passes=2, iterations=20, random_state=42,
+                            minimum_probability=0.0)
+    before = model.random_state.get_state()
+    ppl = assess.predictive_perplexity(model, corpus[8:])
+    after = model.random_state.get_state()
+    assert np.isfinite(ppl) and ppl > 1.0
+    assert np.array_equal(before[1], after[1])
+    assert ppl == assess.predictive_perplexity(model, corpus[8:])
+
+
+def test_k_scan_uses_holdout_predictive_perplexity(monkeypatch):
     from pylda import models
+    import pylda.assess._kscan as ks
+
+    seen = {'train_ids': [], 'n_topics': []}
+
+    class _Model:
+        def __init__(self, corpus=None, id2word=None, num_topics=0, **kwargs):
+            seen['train_ids'].append(sorted(w for doc in corpus for w, _ in doc))
+            seen['n_topics'].append(num_topics)
+            self.k = num_topics
+
+        def get_topics(self):
+            return np.full((self.k, 5), 0.2)
+
+        def get_document_topics(self, bow, minimum_probability=0.0):
+            return [(t, 1.0 / self.k) for t in range(self.k)]
+
     monkeypatch.setattr(models, 'LdaModel', _Model)
     monkeypatch.setattr(models, 'CoherenceModel', lambda *a, **k: type(
         'C', (), {'get_coherence': lambda self: 0.5})())
-    seen = {}
-    orig = ks.perplexity
 
-    def spy(model, corpus, total_docs=None):
-        seen.setdefault('hit', 0)
-        seen['hit'] += 1
-        return orig(model, corpus, total_docs=total_docs)
+    docs = [[(i, 1.0)] for i in range(5)]
+    perm = np.random.RandomState(42).permutation(5)
+    test_idx = sorted(int(i) for i in perm[:2])
+    train_idx = sorted(int(i) for i in perm[2:])
+    table = ks.k_scan(docs, object(), ks=(2, 3), passes=1, coherence='u_mass',
+                      holdout_ratio=0.4, random_state=42)
+    # 两格都只用训练集的 3 篇文档，保留集 2 篇不参与训练
+    assert seen['train_ids'] == [train_idx, train_idx]
+    assert set(test_idx).isdisjoint(train_idx)
+    # 每个主题词概率 0.2，任何 θ 下预测概率都是 0.2，困惑度应为 5
+    assert table['perplexity'].tolist() == pytest.approx([5.0, 5.0])
+    assert table.attrs['perplexity_metric'] == 'predictive'
+    assert table.attrs['holdout_ratio'] == pytest.approx(0.4)
+    assert table.attrs['n_train'] == 3 and table.attrs['n_test'] == 2
 
-    monkeypatch.setattr(ks, 'perplexity', spy)
-    table = ks.k_scan([[(0, 1.0)]], object(), ks=(2, 3), passes=1,
-                      coherence='u_mass')
-    assert seen.get('hit') == 2
-    assert table['perplexity'].tolist() == pytest.approx([math.exp(6.9)] * 2)
+
+def test_k_scan_validates_holdout_and_texts():
+    from pylda import corpora
+
+    texts = [['a', 'b'], ['b', 'c'], ['a', 'c']]
+    dct = corpora.Dictionary(texts)
+    corpus = [dct.doc2bow(t) for t in texts]
+    with pytest.raises(ValueError):
+        assess.k_scan(corpus, dct, ks=(2,), holdout_ratio=1.0)
+    with pytest.raises(ValueError):
+        assess.k_scan(corpus[:1], dct, ks=(2,))
+    with pytest.raises(ValueError):
+        assess.k_scan(corpus, dct, texts=texts[:2], ks=(2,), passes=1)
 
 
 def test_k_scan_runs_on_tiny_corpus():
@@ -168,10 +379,12 @@ def test_k_scan_runs_on_tiny_corpus():
              ['a', 'b', 'e'], ['b', 'd', 'e']]
     dct = corpora.Dictionary(texts)
     corpus = [dct.doc2bow(t) for t in texts]
-    table = assess.k_scan(corpus, dct, ks=(2, 3), passes=3, coherence='u_mass')
+    table = assess.k_scan(corpus, dct, texts=texts, ks=(2, 3), passes=3,
+                          coherence='u_mass')
     assert len(table) == 2
     assert (table['perplexity'] > 0).all()
     assert table['coherence'].notna().all()
+    assert table.attrs['n_train'] == 5 and table.attrs['n_test'] == 1
 
 
 def test_polarization_bounds():
@@ -530,4 +743,12 @@ def test_pick_k_falls_back_when_no_elbow_exists():
     table = _scan_table([3, 4, 5, 6], [120.0, 120.0, 120.0, 120.0],
                         [0.30, 0.40, 0.35, 0.32])
     with pytest.warns(RuntimeWarning, match='没有可辨认的内部拐点'):
+        assert assess.pick_k(table, 'elbow') == 4
+
+
+def test_pick_k_elbow_falls_back_on_overall_rising_curve():
+    """困惑度随 K 整体上升时收益递减假设不成立，直接退回一致性峰值。"""
+    table = _scan_table([3, 4, 5, 6], [200.0, 230.0, 260.0, 300.0],
+                        [0.30, 0.40, 0.35, 0.32])
+    with pytest.warns(RuntimeWarning, match='整体上升'):
         assert assess.pick_k(table, 'elbow') == 4
