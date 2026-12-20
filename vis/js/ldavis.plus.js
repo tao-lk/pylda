@@ -34,6 +34,7 @@
       png: '导出 PNG',
       csv: '导出 CSV',
       reset: '复位视图',
+      resetBtn: '复位',
       zin: '放大',
       zout: '缩小',
       lang: 'EN',
@@ -80,6 +81,7 @@
       png: 'Export PNG',
       csv: 'Export CSV',
       reset: 'Reset view',
+      resetBtn: 'Reset',
       zin: 'Zoom in',
       zout: 'Zoom out',
       lang: '中文',
@@ -333,7 +335,7 @@
       '  <div class="ldv-bar">',
       '    <button data-act="zin" title="' + t.zin + '">＋</button>',
       '    <button data-act="zout" title="' + t.zout + '">－</button>',
-      '    <button data-act="reset" title="' + t.reset + '">复位</button>',
+      '    <button data-act="reset" title="' + t.reset + '">' + t.resetBtn + '</button>',
       '    <button data-act="box" title="' + t.boxTip + '">' + t.box + '</button>',
       '    <span class="ldv-gap"></span>',
       '    <button data-act="png">' + t.png + '</button>',
@@ -1573,7 +1575,7 @@
         }
       }, this);
     }
-    var pickLabels = [t.styleLabel, t.themeLabel, t.shapeLabel];
+    var pickLabels = [t.styleLabel, t.themeLabel, t.shapeLabel, t.netLabel];
     this.root.querySelectorAll('.ldv-pick').forEach(function (lab, n) {
       lab.firstChild.textContent = pickLabels[n] || pickLabels[0];
     });
@@ -1582,8 +1584,19 @@
       shapeSel.innerHTML = this.shapeOptions();
       shapeSel.value = this.shapeName;
     }
+    var resetBtn = this.root.querySelector('[data-act="reset"]');
+    if (resetBtn) {
+      resetBtn.title = t.reset;
+      resetBtn.textContent = t.resetBtn;
+    }
     var boxBtn = this.root.querySelector('[data-act="box"]');
-    if (boxBtn) { boxBtn.title = t.boxTip; }
+    if (boxBtn) {
+      boxBtn.title = t.boxTip;
+      boxBtn.textContent = t.box;
+      boxBtn.setAttribute('aria-pressed', this.boxMode ? 'true' : 'false');
+    }
+    var lamNote = this.root.querySelector('#ldv-lamnote');
+    if (lamNote) { lamNote.textContent = t.lamNote; }
     // 页签文字也随语言换，重建一遍按钮，选中态按当前 tab 复位
     var tabs = this.root.querySelector('.ldv-tabs');
     if (tabs && this.views) {
