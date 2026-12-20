@@ -1,6 +1,6 @@
 ---
 name: pylda
-version: 0.2.33
+version: 0.2.34
 display_name: 主题建模与分析
 display_name_en: Topic Modeling and Analysis
 description: LDA主题建模与主题分析全流程。做LDA建模、主题词表、文档主题分布、主题相似度、层次聚类、文档分布、主题演变、词云、共现网络、主题评价与排序、指标融合诊断、主题情感结构与演化、构念映射、模糊集组态分析、政策文本PMC指数与曲面、文本地理空间统计，或统一调整出图语言、字体、字号、配色与尺寸时用pylda。已装gensim的项目改import即可复用。凡是用户提到pylda、pylda-topic、主题模型出图、LDAvis、主题图谱、QCA组态、fsQCA、主题情感、构念效度、PMC指数、政策文本编码、空间自相关与热点分析，都先读本文件
@@ -422,16 +422,24 @@ scan = assess.k_scan(corpus, dct, texts=texts, ks=range(3, 11),
                      passes=20, coherence='c_v', random_state=42,
                      holdout_ratio=0.2)
 print(scan[['K', 'coherence', 'perplexity']])
-k = assess.pick_k(scan, rule='coherence')
+k = assess.pick_k(scan, rule='tradeoff')
 assess.plot_kscan(scan, pick=k)
 print(assess.predictive_perplexity(model, holdout_corpus))
 ```
 
 - 困惑度有两套口径。`assess.perplexity(model, corpus)` 或 `pylda.perplexity(model, corpus)` 是 `exp(-log_perplexity)`，`log_perplexity` 返回每词对数似然下界，含随 K×V 增长的 β 先验与变分熵项，只适合描述单个模型，不要横向比较不同 K；子集评估传 `total_docs`。`assess.predictive_perplexity(model, corpus)` 或 `pylda.predictive_perplexity(model, corpus)` 是保留集预测困惑度 `exp(-Σ n_dw log Σ θ_dk β_kw / 总词次)`，`k_scan` 的 `perplexity` 列走这个函数，`coherence` 在训练集上算；`holdout_ratio=0` 时在训练语料上算，只作诊断
 - K 网格上每格重训一个模型，`passes` 是每格轮数。K 取 3 到 10、passes 取 20 合计十几秒，语料上千篇先压低 passes 试跑
-- `pick_k` 只是机械规则。一致性峰值常落在语义重复的大 K，elbow 是收益递减假设下的启发式，两者不同很正常。最终 K 要结合主题词可读性定
-- elbow 规则先按 K 排序再取最佳已见包络抹平局部回升，再做距离判定。预测困惑度不保证单调，局部回升可能来自抽样波动或欠收敛，不能一律判成未收敛；全程不降或整体上升时拐点不可辨认，函数给 `RuntimeWarning` 并退回一致性峰值
-- 报告 K 时要同时给一致性、保留集预测困惑度与主题词样例，只给一个数没法复核
+- `pick_k`默认`rule='tradeoff'`，以一致性为主并纳入预测困惑度。记一致性最大值为\(C_{\max}\)、最小值为\(C_{\min}\)、困惑度最低值为\(P_{\min}\)，对候选K定义
+\[
+\ell_{C,K}=\frac{C_{\max}-C_K}{\max\left\{|C_{\max}|,\ C_{\max}-C_{\min},\ 10^{-12}\right\}},\qquad
+\ell_{P,K}=\frac{P_K-P_{\min}}{P_{\min}},\qquad
+L_K=\ell_{C,K}+w\ell_{P,K}
+\]
+取\(L_K\)最小的K，同损取较小K。`perplexity_weight`即\(w\)，缺省0.25，表示1%的相对一致性损失需要4%的相对困惑度改善抵消，一致性权重是困惑度的四倍。规则没有硬阈值；\(w=0\)退化为一致性最大，\(w\)越大越偏向困惑度最低；次优K一致性低1%而困惑度低20%时，0.01小于0.25×0.25，选次优K。两项损失相对各自最优值计算，Pareto被支配的K不会胜出。调偏好只调w，不要另设截断阈值
+- `rule='coherence'`仍取一致性最大，`rule='elbow'`仍按收益递减拐点取K，两条旧规则行为不变。一致性峰值常落在语义重复的大K，elbow是形态假设下的启发式，三条规则给出不同K很正常。最终K要结合主题词可读性定
+- elbow规则先按K排序再取最佳已见包络抹平局部回升，再做距离判定。预测困惑度不保证单调，局部回升可能来自抽样波动或欠收敛，不能一律判成未收敛；全程不降或整体上升时拐点不可辨认，函数给`RuntimeWarning`并退回一致性峰值
+- 报告K时要同时给一致性、保留集预测困惑度与主题词样例，只给一个数没法复核
+- `pick_k`的`tradeoff`会忽略一致性或困惑度非有限的行，困惑度还必须为正；没有共同有效行时抛`ValueError`。`perplexity_weight`须为非负有限数
 
 #### 预测困惑度口径与边界
 

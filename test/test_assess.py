@@ -752,3 +752,50 @@ def test_pick_k_elbow_falls_back_on_overall_rising_curve():
                         [0.30, 0.40, 0.35, 0.32])
     with pytest.warns(RuntimeWarning, match='整体上升'):
         assert assess.pick_k(table, 'elbow') == 4
+
+
+def test_pick_k_tradeoff_prefers_big_perplexity_gain_for_small_coherence_loss():
+    """次优K一致性低百分之一而困惑度低百分之二十时应选次优。"""
+    table = _scan_table([3, 5], [120.0, 96.0], [0.400, 0.396])
+    assert assess.pick_k(table) == 5
+    assert assess.pick_k(table, 'tradeoff') == 5
+    assert assess.pick_k(table, 'coherence') == 3
+
+
+def test_pick_k_tradeoff_keeps_coherence_primary_when_gain_is_small():
+    """困惑度只低百分之一时，抵不过百分之一的一致性损失。"""
+    table = _scan_table([3, 5], [100.0, 99.0], [0.400, 0.396])
+    assert assess.pick_k(table, 'tradeoff') == 3
+
+
+def test_pick_k_tradeoff_weight_controls_exchange_rate():
+    table = _scan_table([3, 5], [120.0, 96.0], [0.400, 0.396])
+    assert assess.pick_k(table, 'tradeoff', perplexity_weight=0.0) == 3
+    assert assess.pick_k(table, 'tradeoff', perplexity_weight=10.0) == 5
+
+
+def test_pick_k_tradeoff_handles_negative_coherence():
+    """u_mass为负值时按相对最优值计算损失，不取对数也不截断。"""
+    table = _scan_table([2, 4], [200.0, 150.0], [-1.20, -1.24])
+    assert assess.pick_k(table, 'tradeoff') == 4
+
+
+def test_pick_k_tradeoff_filters_invalid_rows_and_ties_to_smaller_k():
+    table = _scan_table([2, 3, 4, 5], [np.inf, 100.0, np.nan, 80.0],
+                        [0.50, 0.40, 0.45, 0.30])
+    assert assess.pick_k(table, 'tradeoff') == 3
+    tied = _scan_table([5, 3], [100.0, 100.0], [0.40, 0.40])
+    assert assess.pick_k(tied, 'tradeoff') == 3
+
+
+def test_pick_k_tradeoff_validates_weight_and_valid_rows():
+    table = _scan_table([3, 4], [100.0, 90.0], [0.4, 0.35])
+    with pytest.raises(ValueError):
+        assess.pick_k(table, 'tradeoff', perplexity_weight=-0.1)
+    with pytest.raises(ValueError):
+        assess.pick_k(table, 'tradeoff', perplexity_weight=np.nan)
+    bad = _scan_table([3, 4], [np.inf, -1.0], [np.nan, 0.4])
+    with pytest.raises(ValueError, match='共同有效取值'):
+        assess.pick_k(bad, 'tradeoff')
+    with pytest.raises(ValueError):
+        assess.pick_k(table, 'unknown')

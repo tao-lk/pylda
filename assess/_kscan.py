@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 """主题数寻优。
 
-一致性随 K 变化不单调；困惑度用保留集预测值，同样不保证单调下降，
-局部回升可能来自训练随机性、保留集抽样波动或模型欠收敛。这个模块只
-负责把两条曲线算出来并排成一张表，选哪个 K 仍由研究者结合主题可解释
-性决定，pick_k 给的是机械规则，不是结论。
+一致性随K变化不单调；困惑度用保留集预测值，同样不保证单调下降，
+局部回升可能来自训练随机性、保留集抽样波动或模型欠收敛。这个模块把
+两条曲线算出来并排成一张表，再给出可复算的机械选K规则。规则只是
+决策辅助，最终K仍要结合主题词可解释性判断。
 """
 
 import warnings
@@ -154,37 +154,73 @@ def _knee(values, tol=0.01):
     return i
 
 
-def pick_k(table, rule='coherence', tol=0.01):
-    """按机械规则给出一个候选 K。
+def pick_k(table, rule='tradeoff', tol=0.01, perplexity_weight=0.25):
+    """按机械规则给出一个候选K。
 
-    rule 取 coherence 时取一致性最大，取 elbow 时取困惑度曲线的拐点。
-    两条规则经常给出不同的 K，这正是需要人工判断的地方。elbow 规则只
-    适合收益递减的曲线：困惑度在 K 网格上出现局部回升时按已见最优包络
-    抹平；全程几乎不降或整体上升时拐点不可辨认，退回一致性峰值并告警。
+    rule取coherence时取一致性最大，取elbow时取困惑度曲线拐点，取tradeoff时
+    按相对遗憾加权折中一致性峰值与困惑度最低点，缺省为tradeoff。
+
+    tradeoff规则把两个指标都写成相对各自最优值的无量纲损失。记一致性
+    最大值为C_max、最小值为C_min、困惑度最小值为P_min，则
+
+        l_C(K) = (C_max - C_K) / max(|C_max|, C_max - C_min, 1e-12)
+        l_P(K) = (P_K - P_min) / P_min
+        L(K) = l_C(K) + w * l_P(K)
+
+    取L最小的K，L相同时取K较小者。w为perplexity_weight，缺省0.25，表示
+    相对一致性损失按四倍于相对困惑度改善计价，一致性为主、困惑度为辅。
+    例如次优K一致性低百分之一而困惑度低百分之二十时，它的L为0.01，
+    最优一致性K的L为0.25w=0.0625，次优K胜出。该规则没有硬阈值，w=0
+    退化为一致性最大，w越大越偏向困惑度最低；两项亏损非负，Pareto被
+    支配的K不可能胜出。
+
+    coherence与elbow规则保持旧版行为。elbow只适合收益递减形态，困惑度
+    出现局部回升时按已见最优包络抹平；全程几乎不降或整体上升时拐点
+    不可辨认，退回一致性峰值并告警。
 
     Parameters
     ----------
     table : DataFrame
-        k_scan 的输出，列含 K、perplexity、coherence。行序无关，内部按 K
-        排序后再算，K 网格不连续也不影响。
-    rule : {'coherence', 'elbow'}
+        k_scan的输出，列含K、perplexity、coherence。行序无关，内部按K排序
+        后再算，K网格不连续也不影响。
+    rule : {'tradeoff', 'coherence', 'elbow'}
     tol : float
-        困惑度全程相对降幅低于该值时认为曲线已经水平，拐点不可辨认。
+        仅elbow使用，困惑度全程相对降幅低于该值时认为曲线已经水平。
+    perplexity_weight : float, default 0.25
+        仅tradeoff使用，非负有限数。
 
     Returns
     -------
     int
-        选中的 K。拐点不可辨认时退回一致性峰值，并给出告警。
+        选中的K。elbow拐点不可辨认时退回一致性峰值并给出告警。
     """
-    if rule not in ('coherence', 'elbow'):
-        raise ValueError("rule 只接受 'coherence' 或 'elbow'，收到 %r" % (rule,))
+    if rule not in ('tradeoff', 'coherence', 'elbow'):
+        raise ValueError("rule只接受'tradeoff'、'coherence'或'elbow'，收到%r" % (rule,))
     if table.empty:
-        raise ValueError('K 表为空')
+        raise ValueError('K表为空')
     sub = table.copy()
     sub['K'] = sub['K'].astype(int)
     sub = sub.sort_values('K', kind='mergesort')
     if rule == 'coherence':
         return int(sub.loc[sub['coherence'].astype(float).idxmax(), 'K'])
+    if rule == 'tradeoff':
+        weight = float(perplexity_weight)
+        if not np.isfinite(weight) or weight < 0.0:
+            raise ValueError('perplexity_weight需为非负有限数，收到%r' % (perplexity_weight,))
+        c = sub['coherence'].astype(float).to_numpy()
+        p = sub['perplexity'].astype(float).to_numpy()
+        ok = np.isfinite(c) & np.isfinite(p) & (p > 0.0)
+        if not np.any(ok):
+            raise ValueError('一致性与困惑度没有共同有效取值，无法折中选K')
+        valid = sub.loc[ok]
+        cv = c[ok]
+        pv = p[ok]
+        c_max = float(np.max(cv))
+        c_min = float(np.min(cv))
+        p_min = float(np.min(pv))
+        scale = max(abs(c_max), c_max - c_min, 1e-12)
+        loss = (c_max - cv) / scale + weight * (pv - p_min) / p_min
+        return int(valid['K'].iloc[int(np.argmin(loss))])
 
     p = sub['perplexity'].astype(float)
     sub = sub[np.isfinite(p.to_numpy())]
@@ -192,18 +228,18 @@ def pick_k(table, rule='coherence', tol=0.01):
         raise ValueError('困惑度有效取值少于三个，无法判断拐点')
     raw = sub['perplexity'].to_numpy(dtype=float)
     if raw[-1] > raw[0] + tol * abs(raw[0]):
-        warnings.warn('困惑度随 K 整体上升，收益递减假设不成立，'
+        warnings.warn('困惑度随K整体上升，收益递减假设不成立，'
                       '拐点规则退回一致性峰值；检查评估语料是否独立与模型是否收敛',
                       RuntimeWarning, stacklevel=2)
         return pick_k(table, 'coherence', tol=tol)
     if np.any(raw[1:] > raw[:-1] + tol * abs(raw[0])):
-        warnings.warn('困惑度随 K 出现回升，拐点按已见最优包络计算；'
+        warnings.warn('困惑度随K出现回升，拐点按已见最优包络计算；'
                       '回升格可能未收敛或来自保留集抽样波动',
                       RuntimeWarning, stacklevel=2)
     i = _knee(raw, tol=tol)
     if i is None:
-        warnings.warn('困惑度曲线在 K 网格上没有可辨认的内部拐点，'
-                      '拐点规则退回一致性峰值；补大 passes 或加密 K 网格后再看',
+        warnings.warn('困惑度曲线在K网格上没有可辨认的内部拐点，'
+                      '拐点规则退回一致性峰值；补大passes或加密K网格后再看',
                       RuntimeWarning, stacklevel=2)
         return pick_k(table, 'coherence', tol=tol)
     return int(sub['K'].iloc[i])

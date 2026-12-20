@@ -10,7 +10,7 @@
 
 除包名外，模块路径、类名、方法签名、参数默认值、属性与数值行为均与gensim一致，既有代码仅需将`gensim`替换为`pylda`，其余部分无需改动。可视化独立为`pylda.vis`，`import pylda.vis`不再加载pyLDAvis。
 
-包版本由`pylda.__version__`给出，与上游4.4.0解耦，按本包节奏递增，当前为0.2.33。`utils.gensim_version`为同值别名，名称沿用上游，不作改动。
+包版本由`pylda.__version__`给出，与上游4.4.0解耦，按本包节奏递增，当前为0.2.34。`utils.gensim_version`为同值别名，名称沿用上游，不作改动。
 
 ![主题气泡图](https://raw.githubusercontent.com/tao-lk/pylda/main/images/bubble.png)
 
@@ -662,13 +662,15 @@ assess.plot_perturb(stable)
 
 `theta`是文档主题分布，`polarity`是每文档的情感极性，1为正向、-1为负向、0为中性。情感来源不设限，词典分、预训练概率、星级换算均可，先用`polarity_from_score`把0到1的概率转成极性。
 
-### 选K的两条规则
+### 选K的三条规则
 
-`pick_k`给两个机械规则。`coherence`取一致性最大的K。`elbow`取困惑度曲线的拐点，做法是先按K排序，取最佳已见包络抹掉局部回升，再把横轴与相对降幅各自归一到0到1，取降幅减横轴最大的一格。
+`pick_k`给三条机械规则，缺省`rule='tradeoff'`。`coherence`取一致性最大；`elbow`取困惑度曲线拐点，做法是先按K排序，取最佳已见包络抹掉局部回升，再把横轴与相对降幅各自归一到0到1，取降幅减横轴最大的一格；`tradeoff`把一致性峰值与困惑度最低点按无量纲相对损失折中。
+
+记一致性最大值为Cmax、最小值为Cmin、困惑度最低值为Pmin。候选K的相对一致性损失为`lC = ΔC / SC`，其中`ΔC = Cmax − CK`，`SC`取`|Cmax|`与`Cmax − Cmin`中的较大者且不小于`1e-12`；相对困惑度损失为`lP = ΔP / Pmin`，`ΔP = PK − Pmin`。折中损失为`L = lC + w × lP`，取L最小的K，同损取较小K。`perplexity_weight`即w，缺省0.25，表示1%的相对一致性损失要由4%的相对困惑度改善抵消，一致性权重是困惑度的四倍。规则没有硬阈值，`w=0`退化为一致性最大，`w`越大越偏向困惑度最低。例如次优K一致性相对低1%而困惑度相对低20%，它的L为0.01，一致性最优K的L为`0.25 × 0.25 = 0.0625`，因此选次优K。两项亏损都非负，Pareto被支配的K不会胜出。`coherence`与`elbow`保持旧版行为，旧项目显式传规则即可原样运行。
 
 `k_scan`默认按`random_state`划出20%保留集，`holdout_ratio=0.2`。每格只用训练集训模型，`perplexity`列是在保留集上算的预测困惑度`exp(-Σ n_dw log Σ θ_dk β_kw / 总词次)`，`coherence`在训练集上计算。预测困惑度不含主题词先验项，但仍不保证随K单调下降：局部回升可能来自训练随机性、保留集抽样波动或欠收敛，不能一律解释成未收敛。
 
-`elbow`只是收益递减形态下的机械启发式。局部回升按已见最优包络抹平；困惑度全程几乎不降或整体上升时拐点不可辨认，函数退回一致性峰值。三种情形都给`RuntimeWarning`，报告里要写清用的是哪条规则。`tol`控制判定阈值，缺省0.01，指全程相对降幅不足百分之一即视为水平。`holdout_ratio=0`可关闭划分，但此时困惑度在训练语料上计算，只适合诊断单个模型。
+`elbow`只是收益递减形态下的机械启发式。局部回升按已见最优包络抹平；困惑度全程几乎不降或整体上升时拐点不可辨认，函数退回一致性峰值。三种情形都给`RuntimeWarning`，报告里要写清用的是哪条规则。`tol`控制判定阈值，缺省0.01，指全程相对降幅不足1%即视为水平。`holdout_ratio=0`可关闭划分，但此时困惑度在训练语料上计算，只适合诊断单个模型。
 
 情感标签还能喂进连续分数，此时先算每主题构成，再叠检验与演化：
 
@@ -1019,6 +1021,7 @@ queue = pmc.review_queue(long, schema=schema)  # 需要人读原文的格子
 13. 新增`pylda._style`主题层，五个分析包的出图统一从它取语言、字体、字号、配色与分辨率；根包转出`set_theme`、`get_theme`、`reset_theme`、`theme`、`colors`与`STYLES`、`TEXTS`，均为新增入口，不改变任何既有函数的行为
 14. 新增`pylda.perplexity`与`assess.perplexity`，把`log_perplexity`的每词对数似然下界换算为`exp(-bound)`。`LdaModel.log_perplexity`的日志与`PerplexityMetric`同步改用这一换算，`log_perplexity`返回值保持上游口径不变
 15. 新增`pylda.predictive_perplexity`与`assess.predictive_perplexity`，由θ与β计算保留集预测困惑度，不含β先验项。`k_scan`改为默认划分20%保留集训练、在保留集上算预测困惑度，一致性在训练集上算；`pick_k`的拐点规则在困惑度整体上升时告警并退回一致性峰值。`perplexity`行为与口径不变
+16. `pick_k`新增缺省规则`tradeoff`，以相对一致性损失与相对困惑度损失的加权和选K，缺省`perplexity_weight=0.25`，一致性权重为困惑度的四倍，没有硬阈值。`coherence`与`elbow`两条旧规则保留原行为
 
 ## 性能优化与实测
 
