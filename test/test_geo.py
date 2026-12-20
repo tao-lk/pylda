@@ -475,5 +475,132 @@ class TestPlotHelpers(unittest.TestCase):
             _annotate_mode('wherever')
 
 
+class TestPlotLayout(unittest.TestCase):
+
+    def setUp(self):
+        self.units = geo.grid_units((0.0, 0.0, 4.0, 3.0), 1.0, prefix='ly')
+        ids = np.array(list(self.units['unit_id']), dtype=object)
+        vals = np.linspace(0.08, 0.92, len(ids))
+        self.table = geo.unit_table(np.column_stack([vals, 1 - vals]), ids)
+        self.table['topic_0'] = vals
+        self.table['z'] = np.array([3.1, 2.7, 2.2, 1.8, 1.0, 0.0, -0.5, -1.5,
+                                    -2.2, -2.7, -3.1, 0.4])
+
+    def tearDown(self):
+        plt.close('all')
+
+    def test_map_title_keeps_top_margin(self):
+        fig, ax = geo.plot_choropleth(
+            self.table, self.units, 'topic_0', title='区域分布对比', dpi=100)
+        fig.canvas.draw()
+        r = fig.canvas.get_renderer()
+        title = ax.title.get_window_extent(r)
+        fig_h = fig.get_figheight() * 100.0
+        self.assertGreaterEqual(fig_h - title.y1, 18.0)
+
+    def test_small_figsize_still_reserves_title_margin(self):
+        fig, ax = geo.plot_outline(
+            self.units, title='第一行标题\n第二行标题',
+            figsize=(3.0, 1.0), dpi=100)
+        fig.canvas.draw()
+        r = fig.canvas.get_renderer()
+        title = ax.title.get_window_extent(r)
+        fig_h = fig.get_figheight() * 100.0
+        self.assertGreaterEqual(fig_h - title.y1, 18.0)
+
+    def test_hotspot_legend_inside_canvas(self):
+        fig, ax = geo.plot_hotspot(
+            self.table, self.units, z_col='z', annotate=True,
+            title='冷热点', dpi=100)
+        fig.canvas.draw()
+        r = fig.canvas.get_renderer()
+        legend = ax.get_legend()
+        self.assertIsNotNone(legend)
+        lb = legend.get_window_extent(r)
+        self.assertGreaterEqual(lb.x0, 0.0)
+        self.assertLessEqual(lb.x1, fig.get_figwidth() * 100.0 + 1.0)
+
+    def test_annotation_stays_in_axes_and_clear_of_colorbar(self):
+        fig, ax = geo.plot_choropleth(
+            self.table, self.units, 'topic_0', annotate=True,
+            title='带标注', dpi=100)
+        fig.canvas.draw()
+        r = fig.canvas.get_renderer()
+        ab = ax.get_window_extent(r)
+        self.assertGreaterEqual(len(fig.axes), 2)
+        cax = fig.axes[1].get_window_extent(r)
+        for t in ax.texts:
+            if not t.get_text():
+                continue
+            b = t.get_window_extent(r)
+            self.assertGreaterEqual(b.x0, ab.x0 - 1.0)
+            self.assertLessEqual(b.x1, ab.x1 + 1.0)
+            self.assertLess(b.x1, cax.x0)
+
+    def test_panels_suptitle_and_panel_titles_separated(self):
+        fig, axes = geo.plot_panels(
+            {'A': self.table, 'B': self.table}, self.units, 'topic_0',
+            ncols=2, suptitle='多期区域对比', titles=['第一期', '第二期'],
+            dpi=100)
+        fig.canvas.draw()
+        r = fig.canvas.get_renderer()
+        sup = fig.texts[0].get_window_extent(r)
+        pt = axes[0].title.get_window_extent(r)
+        fig_h = fig.get_figheight() * 100.0
+        self.assertGreaterEqual(fig_h - sup.y1, 18.0)
+        self.assertGreater(sup.y0, pt.y1 + 2.0)
+
+    def test_matrix_shrinks_and_rotates_crowded_labels(self):
+        rng = np.random.RandomState(3)
+        fig_small, ax_small = geo.plot_matrix(
+            rng.rand(2, 3), row_labels=['甲', '乙'],
+            col_labels=['列0', '列1', '列2'], annotate=True, title='矩阵')
+        small_font = ax_small.texts[0].get_fontproperties().get_size_in_points()
+        fig_big, ax_big = geo.plot_matrix(
+            rng.rand(2, 20), row_labels=['甲', '乙'],
+            col_labels=['列%d' % i for i in range(20)],
+            annotate=True, title='矩阵')
+        big_font = ax_big.texts[0].get_fontproperties().get_size_in_points()
+        self.assertLess(big_font, small_font)
+        rotations = [lab.get_rotation() for lab in ax_big.get_xticklabels()]
+        self.assertTrue(any(abs(v) > 5 for v in rotations))
+        plt.close(fig_small)
+        plt.close(fig_big)
+
+    def test_stack_text_contrast_adapts_to_band(self):
+        import pandas as pd
+        frame = pd.DataFrame([[5.0, 3.0], [4.0, 2.0]], columns=['蓝带', '橙带'])
+        fig, ax = geo.plot_stack(frame, title='堆叠')
+        cols = [t.get_color() for t in ax.texts[:4]]
+        self.assertEqual(cols[0], '#ffffff')
+        self.assertEqual(cols[2], '#1a1a1a')
+        self.assertNotEqual(cols[0], cols[2])
+
+    def test_sankey_long_labels_stay_inside_axes(self):
+        flows = [('非常长的来源名称一', '非常长的去向名称甲', 3.0),
+                 ('b', 'y', 2.0), ('c', '非常长的去向名称乙', 1.0)]
+        fig, ax = geo.plot_sankey(flows, title='产业流向', dpi=100)
+        fig.canvas.draw()
+        r = fig.canvas.get_renderer()
+        ab = ax.get_window_extent(r)
+        for t in ax.texts:
+            b = t.get_window_extent(r)
+            self.assertGreaterEqual(b.x0, ab.x0 - 1.0)
+            self.assertLessEqual(b.x1, ab.x1 + 1.0)
+
+    def test_series_many_names_use_bottom_legend_inside_canvas(self):
+        data = dict(('行业类别名称%d' % i, [i + 1, i + 2, i + 3])
+                    for i in range(10))
+        fig, ax = geo.plot_series(data, title='多序列趋势', dpi=100)
+        fig.canvas.draw()
+        r = fig.canvas.get_renderer()
+        legend = ax.get_legend()
+        self.assertIsNotNone(legend)
+        lb = legend.get_window_extent(r)
+        self.assertGreaterEqual(lb.y0, 0.0)
+        self.assertLessEqual(lb.x1, fig.get_figwidth() * 100.0 + 1.0)
+        self.assertLessEqual(lb.y0, ax.get_window_extent(r).y0)
+
+
 if __name__ == '__main__':
     unittest.main()

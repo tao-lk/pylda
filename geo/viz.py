@@ -9,6 +9,8 @@
 行政区带飞地或湖泊时不会被整块填死。
 """
 
+import math
+
 import numpy as np
 
 from .._draw import luminance as _luminance
@@ -105,6 +107,368 @@ def _fp(lang, size, weight='normal'):
     from .. import _style
 
     return _style.font(size, weight, lang=lang)
+
+
+def _th_values(theme=None, style=None, fontsize=None):
+    """只算有效配置，不碰画布，供出图前估算版式尺寸。"""
+    frame = get_theme(theme)
+    if style is not None:
+        from .. import _style
+
+        conf = _style.colors(style)
+        frame = dict(frame)
+        frame['ink'] = conf['ink']
+        frame['muted'] = conf['muted']
+    if fontsize is not None:
+        frame = dict(frame)
+        frame['font_scale'] = float(fontsize) / 8.0
+    return frame
+
+
+def _global_scale():
+    from .. import _style
+
+    return float(_style.cfg().get('scale') or 1.0)
+
+
+def _eff_scale(th):
+    """函数内字号倍率与全局倍率的乘积，磅值换算英寸时按它算。"""
+    return float(th.get('font_scale', 1.0)) * _global_scale()
+
+
+def _char_units(ch):
+    return 1.0 if ord(ch) > 0x2E7F else 0.56
+
+
+def _text_units(text):
+    return sum(_char_units(ch) for ch in str(text))
+
+
+def _line_count(text):
+    return max(1, str(text).count('\n') + 1)
+
+
+def _text_width_in(text, points):
+    lines = str(text).split('\n')
+    return max(_text_units(line) for line in lines) * float(points) / 72.0
+
+
+def _title_height_in(text, points):
+    if not text:
+        return 0.0
+    return _line_count(text) * float(points) * 1.35 / 72.0
+
+
+def _wrap_text(text, max_units):
+    """按估算字宽折行，英文优先在空格处断开，中文逐字断开。"""
+    if text is None:
+        return ''
+    max_units = max(float(max_units), 2.0)
+    lines = []
+    for para in str(text).split('\n'):
+        cur = ''
+        units = 0.0
+        for ch in para:
+            w = _char_units(ch)
+            if units + w > max_units and cur:
+                cut = cur.rfind(' ')
+                tail = cur[cut + 1:] if cut > 0 else ''
+                latin_tail = tail and all(ord(c) < 256 for c in tail)
+                if cut > 0 and latin_tail and len(cur) - cut >= 3:
+                    lines.append(cur[:cut].rstrip())
+                    cur = tail
+                else:
+                    lines.append(cur.rstrip())
+                    cur = ''
+                units = _text_units(cur)
+            cur += ch
+            units += w
+        lines.append(cur.rstrip())
+    return '\n'.join(lines)
+
+
+def _cbar_metrics(label, th):
+    """色标右侧栏的尺寸，单位英寸，标签与刻度都在栏内。"""
+    eff = _eff_scale(th)
+    base = 8.0 * eff
+    bar_w = max(0.10, base * 0.013)
+    gap = 0.13
+    tick_pad = 0.045
+    tick_w = max(0.32, 5.0 * 0.56 * base / 72.0)
+    max_label_in = 1.25
+    wrapped = _wrap_text(label or '', max_label_in * 72.0 / base)
+    label_w = min(_text_width_in(wrapped, base), max_label_in) if label else 0.0
+    inner = max(bar_w + tick_pad + tick_w, label_w)
+    rail = gap + inner + 0.04
+    label_h = _line_count(wrapped) * base * 1.35 / 72.0 if label else 0.0
+    return {'bar_w': bar_w, 'gap': gap, 'tick_w': tick_w,
+            'label_w': label_w, 'rail_total': rail, 'wrapped': wrapped,
+            'label_h': label_h}
+
+
+def _legend_metrics(names, points, wrap_in=1.8, ncol=1):
+    """图例预估宽高，单位英寸，按折行后的文本算。"""
+    ncol = max(1, int(ncol or 1))
+    max_units = max(2.0, wrap_in * 72.0 / float(points))
+    wrapped = [_wrap_text(str(n), max_units) for n in names]
+    text_w = min(max((_text_width_in(w, points) for w in wrapped), default=0.0),
+                 wrap_in)
+    line_h = float(points) * 1.35 / 72.0
+    max_lines = max((_line_count(w) for w in wrapped), default=1)
+    rows = int(math.ceil(len(names) / float(ncol))) if names else 0
+    handle_w = 1.2 * float(points) / 72.0
+    handle_pad = 0.5 * float(points) / 72.0
+    item_w = handle_w + handle_pad + text_w + 0.08
+    col_gap = 0.22
+    width = ncol * item_w + (ncol - 1) * col_gap
+    height = rows * max_lines * line_h + max(rows - 1, 0) * 0.045
+    return {'wrapped': wrapped, 'width': width, 'height': height,
+            'rows': rows, 'ncol': ncol, 'line_h': line_h}
+
+
+def _legend_plan(names, points, wrap_in=1.8, max_right_width=2.45,
+                 max_right_items=7, total_w=5.4):
+    """类别少放右侧，类别多或很长时转到底部多列，并给出预留尺寸。"""
+    if not names:
+        return {'side': 'none', 'wrapped': [], 'width': 0.0, 'height': 0.0,
+                'ncol': 1, 'wrap_in': wrap_in}
+    right = _legend_metrics(names, points, wrap_in=wrap_in)
+    if len(names) <= max_right_items and right['width'] <= max_right_width:
+        plan = dict(right)
+        plan['side'] = 'right'
+        plan['wrap_in'] = wrap_in
+        return plan
+    n = len(names)
+    ncol = min(5, max(2, int(math.ceil(n / 2.0))))
+    ncol = min(ncol, max(1, n))
+    item_w = total_w / float(ncol)
+    wrap = max(0.65, item_w - 0.50)
+    plan = _legend_metrics(names, points, wrap_in=wrap, ncol=ncol)
+    plan['side'] = 'bottom'
+    plan['wrap_in'] = wrap
+    plan['height'] = plan['height'] + 0.10
+    return plan
+
+
+def _overlap(a, b, pad=1.0):
+    return not (a.x1 + pad <= b.x0 or b.x1 + pad <= a.x0
+                or a.y1 + pad <= b.y0 or b.y1 + pad <= a.y0)
+
+
+def _place_texts(ax, fig, items, offsets=None):
+    """在单元内落字，优先中心，压到邻居或越出轴框时按固定方向错位。"""
+    if not items:
+        return []
+    if offsets is None:
+        offsets = [(0, 0), (0, 8), (0, -8), (8, 0), (-8, 0),
+                   (8, 8), (-8, 8), (8, -8), (-8, -8), (0, 16), (0, -16)]
+    try:
+        fig.canvas.draw()
+        renderer = fig.canvas.get_renderer()
+        axes_bb = ax.get_window_extent(renderer)
+    except Exception:
+        renderer = None
+        axes_bb = None
+    placed = []
+    out = []
+    for x, y, text, fp, color, zorder, extra in items:
+        if renderer is None:
+            out.append(ax.text(x, y, text, ha='center', va='center',
+                               fontproperties=fp, color=color, zorder=zorder,
+                               **extra))
+            continue
+        chosen = None
+        for dx, dy in offsets:
+            t = ax.annotate(text, (x, y), xytext=(dx, dy),
+                            textcoords='offset points', ha='center', va='center',
+                            fontproperties=fp, color=color, zorder=zorder,
+                            **extra)
+            bb = t.get_window_extent(renderer)
+            inside = (bb.x0 >= axes_bb.x0 + 1 and bb.x1 <= axes_bb.x1 - 1
+                      and bb.y0 >= axes_bb.y0 + 1 and bb.y1 <= axes_bb.y1 - 1)
+            if inside and not any(_overlap(bb, p, 1.5) for p in placed):
+                chosen = (t, bb)
+                break
+            t.remove()
+        if chosen is None:
+            t = ax.text(x, y, text, ha='center', va='center',
+                        fontproperties=fp, color=color, zorder=zorder, **extra)
+            bb = t.get_window_extent(renderer)
+            chosen = (t, bb)
+        placed.append(chosen[1])
+        out.append(chosen[0])
+    return out
+
+
+def _set_title(ax, title, th, lang, title_pt=13.0, gap_in=0.15):
+    if not title:
+        return
+    ax.set_title(title, color=th['ink'],
+                 fontproperties=_fp(lang, title_pt * th['font_scale'], 'bold'),
+                 pad=gap_in * 72.0)
+
+
+def _make_xy_figure(title, theme=None, style=None, fontsize=None, lang=None,
+                    figsize=None, left_in=0.70, bottom_in=0.45,
+                    right_reserve_in=0.0, top_extra_in=0.0,
+                    base_w=5.4, base_h=3.4, title_pt=13.0,
+                    outer_top=0.24, outer_right=0.14):
+    """给折线、堆叠、矩阵、桑基用的自建画布，标题上方留安全边。"""
+    plt = _plt()
+    th = _th_values(theme, style, fontsize)
+    eff = _eff_scale(th)
+    title_h = _title_height_in(title, title_pt * eff)
+    gap = 0.16 if title else 0.0
+    top_band = outer_top + top_extra_in + title_h + gap
+    if figsize is None:
+        fig_w = left_in + base_w + right_reserve_in + outer_right
+        fig_h = bottom_in + base_h + top_band
+    else:
+        fig_w, fig_h = [float(v) for v in figsize]
+        min_h = bottom_in + 0.30 + top_band
+        if fig_h < min_h:
+            fig_h = min_h
+    axes_w = max(0.5, fig_w - left_in - right_reserve_in - outer_right)
+    axes_h = max(0.4, fig_h - bottom_in - top_band)
+    fig = plt.figure(figsize=(fig_w, fig_h))
+    ax = fig.add_axes([left_in / fig_w, bottom_in / fig_h,
+                       axes_w / fig_w, axes_h / fig_h])
+    th = _th(fig, ax, theme, style, fontsize, lang)
+    _set_title(ax, title, th, lang, title_pt=title_pt, gap_in=gap)
+    geom = {'fig_w': fig_w, 'fig_h': fig_h,
+            'axes_left': left_in, 'axes_bottom': bottom_in,
+            'axes_w': axes_w, 'axes_h': axes_h,
+            'outer_top': outer_top, 'outer_right': outer_right,
+            'top_band': top_band, 'title_h': title_h, 'title_gap': gap}
+    return fig, ax, th, geom
+
+
+def _make_map_figure(bounds, aspect='equal', title=None, theme=None, style=None,
+                     fontsize=None, lang=None, figsize=None, use_colorbar=False,
+                     cbar_label=None, legend_block_in=0.0,
+                     max_w=5.4, max_h=5.2):
+    """地图专用画布，按数据长宽比定画幅，右侧留出色标或图例的独立栏。"""
+    plt = _plt()
+    minx, miny, maxx, maxy = bounds
+    data_aspect = max(maxx - minx, 1e-9) / max(maxy - miny, 1e-9)
+    th = _th_values(theme, style, fontsize)
+    eff = _eff_scale(th)
+    title_pt = 13.0
+    title_h = _title_height_in(title, title_pt * eff)
+    gap = 0.16 if title else 0.0
+    outer_top = 0.24
+    outer_right = 0.14
+    left_in = 0.14
+    bottom_in = 0.14
+    cinfo = _cbar_metrics(cbar_label or '', th) if use_colorbar else None
+    right_reserve = (cinfo['rail_total'] if use_colorbar
+                     else float(legend_block_in or 0.0))
+    top_band = outer_top + title_h + gap
+    if cinfo is not None and cinfo.get('wrapped'):
+        cbar_block = 0.13 + float(cinfo.get('label_h', 0.0))
+        top_band = outer_top + max(title_h + gap, cbar_block)
+    if figsize is None:
+        if aspect == 'equal':
+            map_w = float(max_w)
+            map_h = map_w / data_aspect
+            if map_h > max_h:
+                map_h = float(max_h)
+                map_w = map_h * data_aspect
+        else:
+            map_w = float(max_w)
+            map_h = min(float(max_h), 3.8)
+        fig_w = left_in + map_w + right_reserve + outer_right
+        fig_h = bottom_in + map_h + top_band
+        map_left = left_in
+        map_bottom = bottom_in
+    else:
+        fig_w, fig_h = [float(v) for v in figsize]
+        min_h = bottom_in + 0.50 + top_band
+        if fig_h < min_h:
+            fig_h = min_h
+        avail_w = max(0.6, fig_w - left_in - right_reserve - outer_right)
+        avail_h = max(0.5, fig_h - bottom_in - top_band)
+        if aspect == 'equal':
+            scale = min(avail_w / data_aspect, avail_h)
+            map_w = data_aspect * scale
+            map_h = scale
+        else:
+            map_w = avail_w
+            map_h = avail_h
+        map_left = left_in + (avail_w - map_w) / 2.0
+        map_bottom = fig_h - top_band - map_h
+        if map_bottom < bottom_in:
+            map_bottom = bottom_in
+    fig = plt.figure(figsize=(fig_w, fig_h))
+    ax = fig.add_axes([map_left / fig_w, map_bottom / fig_h,
+                       map_w / fig_w, map_h / fig_h])
+    th = _th(fig, ax, theme, style, fontsize, lang)
+    _set_title(ax, title, th, lang, title_pt=title_pt, gap_in=gap)
+    geom = {'fig_w': fig_w, 'fig_h': fig_h,
+            'map_left': map_left, 'map_bottom': map_bottom,
+            'map_w': map_w, 'map_h': map_h,
+            'cbar': cinfo, 'top_band': top_band,
+            'outer_top': outer_top, 'outer_right': outer_right}
+    return fig, ax, th, geom
+
+
+def _attach_colorbar(fig, ax, sm, th, lang, label, cinfo=None, geom=None, rect=None):
+    """统一色标：与主体等高的细条，标签折行放在条顶，刻度不越出画布。"""
+    eff = _eff_scale(th)
+    base = 8.0 * eff
+    cinfo = cinfo or _cbar_metrics(label or '', th)
+    wrapped = cinfo['wrapped']
+    if rect is not None:
+        cax = fig.add_axes(rect)
+        cb = fig.colorbar(sm, cax=cax)
+    elif geom is not None and geom.get('cbar') is not None:
+        W = geom['fig_w']
+        H = geom['fig_h']
+        c_geo = geom['cbar']
+        x = geom['map_left'] + geom['map_w'] + c_geo['gap']
+        y = geom['map_bottom']
+        cax = fig.add_axes([x / W, y / H, c_geo['bar_w'] / W,
+                            geom['map_h'] / H])
+        cb = fig.colorbar(sm, cax=cax)
+    else:
+        cb = fig.colorbar(sm, ax=ax, shrink=0.82, pad=0.035)
+        cax = cb.ax
+    cb.ax.tick_params(colors=th['ink'], labelsize=8 * th['font_scale'],
+                      length=2.5, width=0.5, pad=2)
+    cb.outline.set_linewidth(0.5)
+    cb.outline.set_edgecolor(th['muted'])
+    if label:
+        cax.set_title(wrapped, loc='left', pad=9, color=th['ink'],
+                      fontproperties=_fp(lang, 8 * th['font_scale']))
+    return cb
+
+
+def _blend_face(color, alpha, background):
+    from matplotlib.colors import to_rgba
+
+    fg = to_rgba(color)
+    bg = to_rgba(background)
+    a = float(alpha) * fg[3]
+    return tuple(fg[k] * a + bg[k] * (1.0 - a) for k in range(3))
+
+
+def _contrast_ink(face, light='#ffffff', dark='#1a1a1a'):
+    """在亮字与暗字之间选对比度更高的一种。"""
+    from matplotlib.colors import to_rgb
+
+    def rel_lum(rgb):
+        vals = []
+        for c in rgb[:3]:
+            c = float(c)
+            vals.append(c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4)
+        return 0.2126 * vals[0] + 0.7152 * vals[1] + 0.0722 * vals[2]
+
+    lf = rel_lum(to_rgb(face))
+    lw = rel_lum(to_rgb(light))
+    ld = rel_lum(to_rgb(dark))
+    cw = (max(lf, lw) + 0.05) / (min(lf, lw) + 0.05)
+    cd = (max(lf, ld) + 0.05) / (min(lf, ld) + 0.05)
+    return dark if cd >= cw else light
 
 
 def use_chinese_font(family=None):
@@ -289,15 +653,20 @@ def plot_outline(units, ax=None, facecolor='#f1f2f4', edgecolor='#9aa3ad',
     patches = _patches()
 
     uframe = _unit_frame(units, id_field)
+    bounds = _unit_bounds(uframe)
+    geom = None
     if ax is None:
-        fig, ax = plt.subplots(figsize=figsize)
+        fig, ax, th, geom = _make_map_figure(
+            bounds, 'equal', title=title, theme=theme, style=style,
+            fontsize=fontsize, lang=lang, figsize=figsize)
     else:
         fig = ax.figure
-    th = _th(fig, ax, theme, style, fontsize, lang)
+        th = _th(fig, ax, theme, style, fontsize, lang)
+        _set_title(ax, title, th, lang, gap_in=0.16)
 
     for _, row in uframe.iterrows():
-        geom = row['geometry']
-        for poly in _polygons_of(geom):
+        geom_row = row['geometry']
+        for poly in _polygons_of(geom_row):
             path = _rings_to_path(_polygon_rings(poly))
             if path is None:
                 continue
@@ -305,10 +674,7 @@ def plot_outline(units, ax=None, facecolor='#f1f2f4', edgecolor='#9aa3ad',
                                            edgecolor=edgecolor,
                                            linewidth=linewidth, zorder=1))
 
-    _setup_map_axes(ax, _unit_bounds(uframe), 'equal')
-    if title:
-        ax.set_title(title, color=th['ink'],
-                     fontproperties=_fp(lang, 13 * th['font_scale'], 'bold'))
+    _setup_map_axes(ax, bounds, 'equal')
     if dpi:
         fig.set_dpi(dpi)
     return fig, ax
@@ -362,20 +728,40 @@ def plot_choropleth(table, units, value_col, ax=None, cmap='viridis',
     norm = colors_m.Normalize(vmin=lo, vmax=hi)
     cmap_obj = plt.get_cmap(cmap)
 
+    bounds = _unit_bounds(uframe)
+    out_geoms = []
+    if outline is not None:
+        pandas = require('pandas')
+        from .units import _normalize_units
+
+        _, out_geoms = _normalize_units(outline)
+        ob = _unit_bounds(pandas.DataFrame({
+            'unit_id': list(range(len(out_geoms))), 'geometry': out_geoms}))
+        bounds = (min(bounds[0], ob[0]), min(bounds[1], ob[1]),
+                  max(bounds[2], ob[2]), max(bounds[3], ob[3]))
+
+    label_text = label or value_col
+    layout = None
     if ax is None:
-        fig, ax = plt.subplots(figsize=figsize)
+        fig, ax, th, layout = _make_map_figure(
+            bounds, aspect, title=title, theme=theme, style=style,
+            fontsize=fontsize, lang=lang, figsize=figsize,
+            use_colorbar=colorbar, cbar_label=label_text)
     else:
         fig = ax.figure
-    th = _th(fig, ax, theme, style, fontsize, lang)
+        th = _th(fig, ax, theme, style, fontsize, lang)
+        _set_title(ax, title, th, lang, gap_in=0.16)
 
+    mode = _annotate_mode(annotate)
+    items = []
     for _, row in uframe.iterrows():
-        geom = row['geometry']
+        unit_geom = row['geometry']
         value = vmap.get(row['unit_id'])
         if value is None or not np.isfinite(value):
             face = missing_color
         else:
             face = cmap_obj(norm(value))
-        for poly in _polygons_of(geom):
+        for poly in _polygons_of(unit_geom):
             path = _rings_to_path(_polygon_rings(poly))
             if path is None:
                 continue
@@ -383,16 +769,16 @@ def plot_choropleth(table, units, value_col, ax=None, cmap='viridis',
                                            edgecolor=edgecolor,
                                            linewidth=linewidth, alpha=alpha))
         # 文字压在色块上，字色跟面走，深色块用白字，浅色块用黑字
-        mode = _annotate_mode(annotate)
-        if mode != 'none' and geom.area >= annotate_min_area:
+        if mode != 'none' and unit_geom.area >= annotate_min_area:
             parts = []
             if mode in ('value', 'both') and value is not None and np.isfinite(value):
                 parts.append(annotate_fmt.format(value))
             if mode in ('name', 'both'):
                 parts.append(str(row['unit_id']))
             if parts:
-                point = geom.centroid
-                ink = text_ink(face)
+                point = unit_geom.representative_point()
+                shown_face = _blend_face(face, alpha, th['face'])
+                ink = _contrast_ink(shown_face)
                 extra = {}
                 if annotate_stroke:
                     # 描边只能配深色字，白字加白边会糊成一团；
@@ -401,45 +787,30 @@ def plot_choropleth(table, units, value_col, ax=None, cmap='viridis',
                     ink = '#1a1a1a'
                     extra['path_effects'] = [
                         peff.withStroke(linewidth=2.4, foreground='white')]
-                ax.text(point.x, point.y, '\n'.join(parts),
-                        ha='center', va='center',
-                        fontproperties=_fp(lang, annotate_fontsize * th['font_scale']),
-                        color=ink, zorder=6, **extra)
+                items.append((point.x, point.y, '\n'.join(parts),
+                              _fp(lang, annotate_fontsize * th['font_scale']),
+                              ink, 6, extra))
 
     # 底图只描边，叠在单元之上，格网越出行政区时能看出边界在哪
-    bounds = _unit_bounds(uframe)
-    if outline is not None:
-        pandas = require('pandas')
-        from .units import _normalize_units
-
-        _, out_geoms = _normalize_units(outline)
-        for geom in out_geoms:
-            for poly in _polygons_of(geom):
-                path = _rings_to_path(_polygon_rings(poly))
-                if path is None:
-                    continue
-                ax.add_patch(patches.PathPatch(path, facecolor='none',
-                                               edgecolor=outline_color,
-                                               linewidth=outline_width,
-                                               zorder=5))
-        # 视野取格网与底图的并集，否则底图被裁掉一半
-        ob = _unit_bounds(pandas.DataFrame({'unit_id': list(range(len(out_geoms))),
-                                            'geometry': out_geoms}))
-        bounds = (min(bounds[0], ob[0]), min(bounds[1], ob[1]),
-                  max(bounds[2], ob[2]), max(bounds[3], ob[3]))
+    for outline_geom in out_geoms:
+        for poly in _polygons_of(outline_geom):
+            path = _rings_to_path(_polygon_rings(poly))
+            if path is None:
+                continue
+            ax.add_patch(patches.PathPatch(path, facecolor='none',
+                                           edgecolor=outline_color,
+                                           linewidth=outline_width,
+                                           zorder=5))
 
     _setup_map_axes(ax, bounds, aspect)
-    if title:
-        ax.set_title(title, color=th['ink'],
-                     fontproperties=_fp(lang, 13 * th['font_scale'], 'bold'))
+    _place_texts(ax, fig, items)
 
     if colorbar:
         sm = plt.cm.ScalarMappable(norm=norm, cmap=cmap_obj)
         sm.set_array([])
-        cb = fig.colorbar(sm, ax=ax, shrink=0.68)
-        cb.ax.tick_params(colors=th['ink'], labelsize=8 * th['font_scale'])
-        cb.ax.set_title(label or value_col, color=th['ink'], pad=6,
-                        fontproperties=_fp(lang, 8 * th['font_scale']))
+        _attach_colorbar(fig, ax, sm, th, lang, label_text,
+                         cinfo=layout['cbar'] if layout else None,
+                         geom=layout)
     if dpi:
         fig.set_dpi(dpi)
     return fig, ax
@@ -490,30 +861,32 @@ def plot_kde(grid, ax=None, cmap='magma', levels=12, title=None,
     else:
         z = np.ma.masked_less_equal(z, 0.0)
 
+    from .. import _style
+
+    label_text = cbar_label or _style.t('geo.density_unit', lang)
+    bounds = (float(np.min(x)), float(np.min(y)),
+              float(np.max(x)), float(np.max(y)))
+    layout = None
     if ax is None:
-        fig, ax = plt.subplots(figsize=figsize)
+        fig, ax, th, layout = _make_map_figure(
+            bounds, 'equal', title=title, theme=theme, style=style,
+            fontsize=fontsize, lang=lang, figsize=figsize,
+            use_colorbar=colorbar, cbar_label=label_text)
     else:
         fig = ax.figure
-    th = _th(fig, ax, theme, style, fontsize, lang)
+        th = _th(fig, ax, theme, style, fontsize, lang)
+        _set_title(ax, title, th, lang, gap_in=0.16)
 
     mesh = ax.contourf(xx, yy, z, levels=levels, cmap=cmap)
     if linewidths and linewidths > 0:
         ax.contour(xx, yy, z, levels=levels, colors='white',
                    linewidths=linewidths, alpha=0.5)
 
-    ax.set_aspect('equal', adjustable='box')
-    ax.set_axis_off()
-    if title:
-        ax.set_title(title, color=th['ink'],
-                     fontproperties=_fp(lang, 13 * th['font_scale'], 'bold'))
+    _setup_map_axes(ax, bounds, 'equal')
     if colorbar:
-        from .. import _style
-
-        cb = fig.colorbar(mesh, ax=ax, shrink=0.68)
-        cb.ax.tick_params(colors=th['ink'], labelsize=8 * th['font_scale'])
-        cb.ax.set_title(cbar_label or _style.t('geo.density_unit', lang),
-                        color=th['ink'], pad=6,
-                        fontproperties=_fp(lang, 8 * th['font_scale']))
+        _attach_colorbar(fig, ax, mesh, th, lang, label_text,
+                         cinfo=layout['cbar'] if layout else None,
+                         geom=layout)
     if dpi:
         fig.set_dpi(dpi)
     return fig, ax
@@ -590,17 +963,42 @@ def plot_hotspot(table, units, z_col='z', ax=None, alpha=0.05,
     label_map = dict(zip(ids, labels.tolist()))
 
     color_map = dict(HOTSPOT_COLORS)
+    no_data_fill = '#ececec'
+    bounds = _unit_bounds(uframe)
+    th_values = _th_values(theme, style, fontsize)
+    legend_names = []
+    legend_plan = None
+    legend_block = 0.0
+    if legend:
+        from .. import _style
+
+        legend_names = [_style.t(_HOTSPOT_KEY.get(n, n), lang)
+                        for n, _ in HOTSPOT_COLORS]
+        legend_names.append(_style.t('geo.no_data', lang))
+        ncol_val = max(1, int(ncol or 1))
+        legend_plan = _legend_metrics(
+            legend_names, 8.0 * _eff_scale(th_values),
+            wrap_in=1.5 if ncol_val > 1 else 1.8, ncol=ncol_val)
+        if legend_outside:
+            legend_block = 0.14 + legend_plan['width'] + 0.08
+
+    layout = None
     if ax is None:
-        fig, ax = plt.subplots(figsize=figsize)
+        fig, ax, th, layout = _make_map_figure(
+            bounds, aspect, title=title, theme=theme, style=style,
+            fontsize=fontsize, lang=lang, figsize=figsize,
+            legend_block_in=legend_block)
     else:
         fig = ax.figure
-    th = _th(fig, ax, theme, style, fontsize, lang)
+        th = _th(fig, ax, theme, style, fontsize, lang)
+        _set_title(ax, title, th, lang, gap_in=0.16)
 
+    items = []
     for _, row in uframe.iterrows():
-        geom = row['geometry']
+        unit_geom = row['geometry']
         label = label_map.get(row['unit_id'])
-        face = color_map.get(label, '#ffffff')
-        for poly in _polygons_of(geom):
+        face = color_map.get(label, no_data_fill)
+        for poly in _polygons_of(unit_geom):
             path = _rings_to_path(_polygon_rings(poly))
             if path is None:
                 continue
@@ -611,34 +1009,39 @@ def plot_hotspot(table, units, z_col='z', ax=None, alpha=0.05,
             value = vmap[row['unit_id']]
             # 中心城区面积小，标注会互相压住，按面积门槛略过
             if (value is not None and np.isfinite(value)
-                    and float(geom.area) >= float(annotate_min_area)):
-                point = geom.centroid
-                ax.text(point.x, point.y, '%+.2f' % float(value),
-                        ha='center', va='center',
-                        fontproperties=_fp(lang, annotate_fontsize * th['font_scale']),
-                        color=text_ink(face), zorder=6)
+                    and float(unit_geom.area) >= float(annotate_min_area)):
+                point = unit_geom.representative_point()
+                items.append((point.x, point.y, '%+.2f' % float(value),
+                              _fp(lang, annotate_fontsize * th['font_scale']),
+                              _contrast_ink(face), 6, {}))
 
-    _setup_map_axes(ax, _unit_bounds(uframe), aspect)
-    if title:
-        ax.set_title(title, color=th['ink'],
-                     fontproperties=_fp(lang, 13 * th['font_scale'], 'bold'))
+    _setup_map_axes(ax, bounds, aspect)
+    _place_texts(ax, fig, items)
 
     if legend:
         from .. import _style
 
-        handles = [mpatches.Patch(facecolor=c, edgecolor=edgecolor,
-                                  label=_style.t(_HOTSPOT_KEY.get(n, n), lang))
-                   for n, c in HOTSPOT_COLORS]
-        handles.append(mpatches.Patch(facecolor='#e8e8e8', edgecolor='#bbbbbb',
-                                      label=_style.t('geo.no_data', lang)))
+        colors = [c for _, c in HOTSPOT_COLORS] + [no_data_fill]
+        edges = [edgecolor] * len(HOTSPOT_COLORS) + [edgecolor]
+        handles = [mpatches.Patch(facecolor=c, edgecolor=e)
+                   for c, e in zip(colors, edges)]
         if legend_outside:
-            ax.legend(handles=handles, loc='upper left',
-                      bbox_to_anchor=(1.01, 1.0), frameon=False,
-                      prop=_fp(lang, 8 * th['font_scale']), ncol=ncol,
-                      borderaxespad=0.0)
+            wrapped = legend_plan['wrapped']
+            if layout is not None:
+                anchor_x = 1.0 + 0.14 / max(layout['map_w'], 0.5)
+            else:
+                anchor_x = 1.01
+            ax.legend(handles, wrapped, loc='upper left',
+                      bbox_to_anchor=(anchor_x, 1.0), frameon=False,
+                      prop=_fp(lang, 8 * th['font_scale']),
+                      ncol=max(1, int(legend_plan.get('ncol', ncol or 1))),
+                      borderaxespad=0.0,
+                      handlelength=1.2, handletextpad=0.5, labelspacing=0.45)
         else:
-            ax.legend(handles=handles, loc='lower left', frameon=False,
-                      prop=_fp(lang, 8 * th['font_scale']), ncol=ncol or 2)
+            ax.legend(handles, legend_names, loc='lower left', frameon=False,
+                      prop=_fp(lang, 8 * th['font_scale']),
+                      ncol=ncol or 2, handlelength=1.2, handletextpad=0.5,
+                      labelspacing=0.45)
     if dpi:
         fig.set_dpi(dpi)
     return fig, ax
@@ -646,12 +1049,13 @@ def plot_hotspot(table, units, z_col='z', ax=None, alpha=0.05,
 
 def plot_labels(units, ax=None, id_field=None, fontsize=8, color='#1a1a1a',
                 theme=None, stroke=True, fmt=None, values=None, lang=None,
-                style=None, dpi=None):
+                style=None, dpi=None, avoid_overlap=True, min_area=0.0):
     """在单元代表点上写名字，可选带数值。
 
     填色会盖住底图上的地名，文字必须单独叠一层；白描边让名字压在
     深色块上也读得清。底图与格网同时出现时用这个，不必在调用方
-    再写一遍逐行 text。
+    再写一遍逐行 text。标签压住邻居或越出轴框时会按固定偏移让位，
+    面积小于 min_area 的碎单元默认仍写，传阈值即可跳过。
     """
     plt = _plt()
 
@@ -669,11 +1073,14 @@ def plot_labels(units, ax=None, id_field=None, fontsize=8, color='#1a1a1a',
         else:
             vmap = dict(zip(uframe['unit_id'], values))
 
+    items = []
     for _, row in uframe.iterrows():
-        geom = row['geometry']
-        if geom is None:
+        unit_geom = row['geometry']
+        if unit_geom is None:
             continue
-        point = geom.representative_point()
+        if float(unit_geom.area) < float(min_area):
+            continue
+        point = unit_geom.representative_point()
         parts = []
         if fmt is not None:
             v = vmap.get(row['unit_id'])
@@ -685,9 +1092,14 @@ def plot_labels(units, ax=None, id_field=None, fontsize=8, color='#1a1a1a',
             peff = require('matplotlib.patheffects', extra='geo')
             extra['path_effects'] = [
                 peff.withStroke(linewidth=2.4, foreground='white')]
-        ax.text(point.x, point.y, '\n'.join(parts), ha='center', va='center',
-                fontproperties=_fp(lang, fontsize * th['font_scale']), color=color,
-                zorder=7, **extra)
+        items.append((point.x, point.y, '\n'.join(parts),
+                      _fp(lang, fontsize * th['font_scale']), color, 7, extra))
+    if avoid_overlap:
+        _place_texts(ax, fig, items)
+    else:
+        for x, y, text, fp, ink, zorder, extra in items:
+            ax.text(x, y, text, ha='center', va='center',
+                    fontproperties=fp, color=ink, zorder=zorder, **extra)
     if dpi:
         fig.set_dpi(dpi)
     return fig, ax
@@ -722,11 +1134,50 @@ def plot_matrix(values, row_labels=None, col_labels=None, ax=None,
     norm = colors_m.Normalize(vmin=lo, vmax=hi)
     cmap_obj = plt.get_cmap(cmap)
 
+    th_values = _th_values(theme, style, fontsize)
+    eff = _eff_scale(th_values)
+    label_pt = 9.0 * eff
+
+    col_texts = ([str(c) for c in col_labels]
+                 if col_labels is not None and labels else [])
+    row_texts = ([str(r) for r in row_labels]
+                 if row_labels is not None and labels else [])
+    row_w = max((_text_width_in(r, label_pt) for r in row_texts), default=0.0)
+    left_in = (0.18 + row_w + 0.14) if row_texts else 0.20
+    base_w = min(6.0, max(3.4, nx * 0.95))
+    base_h = min(5.2, max(2.0, ny * 0.62))
+
+    col_w = max((_text_width_in(c, label_pt) for c in col_texts), default=0.0)
+    col_lines = max((_line_count(c) for c in col_texts), default=1)
+    col_line_h = label_pt * 1.35 / 72.0
+    rotate = 0
+    if col_texts and nx > 1 and col_w > (base_w / float(nx)) * 0.78:
+        rotate = 25
+        bottom_in = 0.18 + col_w * math.sin(math.radians(rotate)) + col_line_h + 0.09
+    else:
+        bottom_in = 0.18 + col_lines * col_line_h + 0.12
+
+    formatted = None
+    max_chars = 1
+    if annotate:
+        formatted = [[annotate_fmt.format(vals[i, j])
+                      if np.isfinite(vals[i, j]) else ''
+                      for j in range(nx)] for i in range(ny)]
+        max_chars = max(len(s) for row in formatted for s in row if s) or 1
+
+    cinfo = _cbar_metrics(cbar_label or '', th_values) if colorbar else None
+    right_reserve = cinfo['rail_total'] if colorbar else 0.0
+    layout = None
     if ax is None:
-        fig, ax = plt.subplots(figsize=figsize)
+        fig, ax, th, layout = _make_xy_figure(
+            title, theme=theme, style=style, fontsize=fontsize, lang=lang,
+            figsize=figsize, left_in=left_in, bottom_in=bottom_in,
+            right_reserve_in=right_reserve, base_w=base_w, base_h=base_h,
+            title_pt=13.0)
     else:
         fig = ax.figure
-    th = _th(fig, ax, theme, style, fontsize, lang)
+        th = _th(fig, ax, theme, style, fontsize, lang)
+        _set_title(ax, title, th, lang, gap_in=0.16)
 
     # pcolormesh 能直接给格子描边，比 imshow 再画白线省事
     mesh = ax.pcolormesh(np.arange(nx + 1), np.arange(ny + 1),
@@ -737,16 +1188,17 @@ def plot_matrix(values, row_labels=None, col_labels=None, ax=None,
     ax.set_xlim(0, nx)
     ax.set_ylim(ny, 0)
 
-    if col_labels is not None and labels:
+    if col_texts:
         ax.set_xticks(np.arange(nx) + 0.5)
-        ax.set_xticklabels([str(c) for c in col_labels],
-                           fontproperties=_fp(lang, 9 * th['font_scale']))
+        ax.set_xticklabels(col_texts, fontproperties=_fp(lang, 9 * th['font_scale']),
+                           rotation=rotate,
+                           ha='right' if rotate else 'center',
+                           rotation_mode='anchor' if rotate else 'default')
     else:
         ax.set_xticks([])
-    if row_labels is not None and labels:
+    if row_texts:
         ax.set_yticks(np.arange(ny) + 0.5)
-        ax.set_yticklabels([str(r) for r in row_labels],
-                           fontproperties=_fp(lang, 9 * th['font_scale']))
+        ax.set_yticklabels(row_texts, fontproperties=_fp(lang, 9 * th['font_scale']))
     else:
         ax.set_yticks([])
     ax.tick_params(length=0, colors=th['ink'])
@@ -755,26 +1207,29 @@ def plot_matrix(values, row_labels=None, col_labels=None, ax=None,
         ax.spines[side].set_visible(False)
 
     if annotate:
+        raw_font = annotate_fontsize * th['font_scale']
+        if layout is not None:
+            global_s = _global_scale()
+            base_actual = raw_font * global_s
+            cell_w = layout['axes_w'] / float(nx)
+            cell_h = layout['axes_h'] / float(ny)
+            fit_w = cell_w * 0.84 * 72.0 / max(0.56 * max_chars, 1.0)
+            fit_h = cell_h * 0.60 * 72.0 / 1.35
+            actual = max(4.0 * global_s, min(base_actual, fit_w, fit_h))
+            raw_font = actual / global_s
+        fp_num = _fp(lang, raw_font)
         for i in range(ny):
             for j in range(nx):
                 v = vals[i, j]
                 if not np.isfinite(v):
                     continue
-                ax.text(j + 0.5, i + 0.5, annotate_fmt.format(v),
-                        ha='center', va='center',
-                        fontproperties=_fp(lang, annotate_fontsize * th['font_scale']),
-                        color=text_ink(cmap_obj(norm(v))))
+                ax.text(j + 0.5, i + 0.5, formatted[i][j],
+                        ha='center', va='center', fontproperties=fp_num,
+                        color=_contrast_ink(cmap_obj(norm(v))))
 
     if colorbar:
-        cb = fig.colorbar(mesh, ax=ax, shrink=0.8)
-        cb.ax.tick_params(colors=th['ink'], labelsize=8 * th['font_scale'])
-        if cbar_label:
-            # 窄图的竖排 label 会被 tight bbox 裁掉半截，改成横排压在色标顶端
-            cb.ax.set_title(cbar_label, color=th['ink'], pad=6,
-                            fontproperties=_fp(lang, 8 * th['font_scale']))
-    if title:
-        ax.set_title(title, color=th['ink'],
-                     fontproperties=_fp(lang, 13 * th['font_scale'], 'bold'))
+        _attach_colorbar(fig, ax, mesh, th, lang, cbar_label,
+                         cinfo=cinfo, geom=layout)
     if dpi:
         fig.set_dpi(dpi)
     return fig, ax
@@ -810,25 +1265,59 @@ def plot_stack(shares, ax=None, colors=None, cmap='tab10', x=None,
         x = np.arange(vals.shape[0])
     x = np.asarray(x, dtype='float64')
 
+    from .. import _style
+
+    ylabel_text = ylabel if ylabel is not None else _style.t('geo.share', lang)
+    xtick_texts = [str(t) for t in xticklabels] if xticklabels is not None else []
+    th_values = _th_values(theme, style, fontsize)
+    eff = _eff_scale(th_values)
+    plan = (_legend_plan(names, 8.0 * eff) if (legend_outside and names)
+            else {'side': 'none', 'wrapped': names, 'width': 0.0, 'height': 0.0,
+                  'ncol': 1, 'line_h': 8.0 * eff * 1.35 / 72.0})
+
+    xtick_lines = max((_line_count(t) for t in xtick_texts), default=1)
+    xtick_band = xtick_lines * 9.0 * eff * 1.35 / 72.0 + 0.13
+    ylabel_w = _text_width_in(ylabel_text, 9.0 * eff) if ylabel_text else 0.0
+    ytick_w = _text_width_in('100%', 8.0 * eff)
+    left_in = 0.16 + ytick_w + 0.10 + ylabel_w + 0.10
+    outer_bottom = 0.14
+    right_reserve = 0.0
+    if legend_outside and plan['side'] == 'right':
+        right_reserve = 0.14 + plan['width'] + 0.06
+        bottom_in = outer_bottom + xtick_band
+    elif legend_outside and plan['side'] == 'bottom':
+        bottom_in = outer_bottom + xtick_band + plan['height'] + 0.04
+    else:
+        bottom_in = outer_bottom + xtick_band
+
+    layout = None
     if ax is None:
-        fig, ax = plt.subplots(figsize=figsize)
+        fig, ax, th, layout = _make_xy_figure(
+            title, theme=theme, style=style, fontsize=fontsize, lang=lang,
+            figsize=figsize, left_in=left_in, bottom_in=bottom_in,
+            right_reserve_in=right_reserve, base_w=5.4, base_h=3.4,
+            title_pt=13.0)
     else:
         fig = ax.figure
-    th = _th(fig, ax, theme, style, fontsize, lang)
+        th = _th(fig, ax, theme, style, fontsize, lang)
+        _set_title(ax, title, th, lang, gap_in=0.16)
 
     if colors is None:
         cmap_obj = plt.get_cmap(cmap)
         colors = [cmap_obj(i % cmap_obj.N) for i in range(vals.shape[1])]
 
-    ax.stackplot(x, [vals[:, j] for j in range(vals.shape[1])],
-                 labels=names, colors=colors, alpha=alpha)
+    polys = ax.stackplot(x, [vals[:, j] for j in range(vals.shape[1])],
+                         labels=names, colors=colors, alpha=alpha)
 
     if annotate:
         cum = np.cumsum(vals, axis=1)
         last = vals.shape[0] - 1
-        # 首末文字要落在色带内，贴边会让白字压到白底上看不见
+        # 首末文字要落在色带内，贴边会让文字压到白底上看不见
         pad = 0.03 * (x[-1] - x[0]) if x.size > 1 else 0.0
+        face_bg = ax.get_facecolor()
         for j in range(vals.shape[1]):
+            shown = _blend_face(colors[j], alpha, face_bg)
+            ink = _contrast_ink(shown)
             for i in range(vals.shape[0]):
                 v = vals[i, j]
                 if v < annotate_min:
@@ -840,7 +1329,7 @@ def plot_stack(shares, ax=None, colors=None, cmap='tab10', x=None,
                         ha=ha, va='center',
                         fontproperties=_fp(lang, annotate_fontsize * th['font_scale'],
                                            'semibold'),
-                        color='white', zorder=5)
+                        color=ink, zorder=5)
 
     ax.set_ylim(0.0, 1.0)
     ax.set_yticks([0.0, 0.25, 0.5, 0.75, 1.0])
@@ -851,15 +1340,11 @@ def plot_stack(shares, ax=None, colors=None, cmap='tab10', x=None,
         ax.set_yticklabels([])
     if xticklabels is not None:
         ax.set_xticks(list(x))
-        ax.set_xticklabels([str(t) for t in xticklabels],
+        ax.set_xticklabels(xtick_texts,
                            fontproperties=_fp(lang, 9 * th['font_scale']))
     ax.tick_params(length=0, colors=th['ink'])
-    if ylabel is None:
-        from .. import _style
-
-        ylabel = _style.t('geo.share', lang)
-    if ylabel:
-        ax.set_ylabel(ylabel, color=th['ink'],
+    if ylabel_text:
+        ax.set_ylabel(ylabel_text, color=th['ink'],
                       fontproperties=_fp(lang, 9 * th['font_scale']))
     for side in ('top', 'right', 'left', 'bottom'):
         ax.spines[side].set_visible(False)
@@ -868,15 +1353,31 @@ def plot_stack(shares, ax=None, colors=None, cmap='tab10', x=None,
         ax.set_xlim(x[0] - 0.22, x[-1] + 0.22)
 
     if legend_outside:
-        ax.legend(loc='upper left', bbox_to_anchor=(1.01, 1.0), frameon=False,
-                  prop=_fp(lang, 8 * th['font_scale']), ncol=1,
-                  borderaxespad=0.0, handlelength=1.2, handletextpad=0.5)
+        if plan['side'] == 'bottom':
+            if layout is not None:
+                anchor_y = -(xtick_band / layout['axes_h']) - 0.015
+            else:
+                anchor_y = -0.18
+            ax.legend(polys, plan['wrapped'], loc='upper center',
+                      bbox_to_anchor=(0.5, anchor_y), frameon=False,
+                      prop=_fp(lang, 8 * th['font_scale']),
+                      ncol=plan['ncol'], borderaxespad=0.0,
+                      handlelength=1.2, handletextpad=0.5,
+                      columnspacing=1.1, labelspacing=0.4)
+        else:
+            if layout is not None:
+                anchor_x = 1.0 + 0.14 / max(layout['axes_w'], 0.5)
+            else:
+                anchor_x = 1.01
+            ax.legend(polys, plan['wrapped'], loc='upper left',
+                      bbox_to_anchor=(anchor_x, 1.0), frameon=False,
+                      prop=_fp(lang, 8 * th['font_scale']), ncol=1,
+                      borderaxespad=0.0, handlelength=1.2, handletextpad=0.5,
+                      labelspacing=0.45)
     else:
-        ax.legend(frameon=False, prop=_fp(lang, 8 * th['font_scale']),
+        ax.legend(polys, names, frameon=False,
+                  prop=_fp(lang, 8 * th['font_scale']),
                   handlelength=1.2, handletextpad=0.5)
-    if title:
-        ax.set_title(title, color=th['ink'],
-                     fontproperties=_fp(lang, 13 * th['font_scale'], 'bold'))
     if dpi:
         fig.set_dpi(dpi)
     return fig, ax
@@ -917,21 +1418,89 @@ def plot_panels(tables, units, value_col, ncols=2, cmap='viridis',
     hi = float(np.nanmax(all_vals)) if vmax is None else float(vmax)
 
     n = len(frames)
-    ncols = max(int(ncols), 1)
+    ncols = min(max(int(ncols), 1), max(n, 1))
     nrows = int(np.ceil(n / float(ncols)))
+    ttls = [str(titles[i]) if titles is not None else str(keys[i])
+            for i in range(n)]
+
+    th_values = _th_values(theme, style, fontsize)
+    eff = _eff_scale(th_values)
+    panel_title_pt = 11.5
+    panel_title_fs = panel_title_pt * eff
+    panel_title_h = max((_title_height_in(t, panel_title_fs) for t in ttls),
+                        default=0.0)
+    panel_gap = 0.11 if any(ttls) else 0.0
+    sup_fs = 15.0 * eff
+    sup_h = _title_height_in(suptitle, sup_fs) if suptitle else 0.0
+    sup_gap = 0.12 if suptitle else 0.0
+    outer_top = 0.24
+    outer_bottom = 0.14
+    outer_left = 0.14
+    outer_right = 0.14
+    gap_x = 0.16
+    row_gap = 0.12
+
+    ub = _unit_bounds(units)
+    data_aspect = max(ub[2] - ub[0], 1e-9) / max(ub[3] - ub[1], 1e-9)
+    cinfo = (_cbar_metrics(cbar_label or value_col, th_values)
+             if colorbar else None)
+    right_reserve = cinfo['rail_total'] if colorbar else 0.0
+
     if figsize is None:
-        figsize = (4.2 * ncols, 3.6 * nrows)
-    fig, axes = plt.subplots(nrows, ncols, figsize=figsize, squeeze=False,
-                             gridspec_kw={'wspace': 0.04, 'hspace': 0.10})
-    axes = axes.ravel()
+        target_total = 6.2
+        panel_w = min(5.4, max(1.6, (target_total - gap_x * (ncols - 1))
+                                / float(ncols)))
+        if aspect == 'equal':
+            panel_h = panel_w / data_aspect
+        else:
+            panel_h = min(3.4, panel_w * 0.72)
+        fig_w = (outer_left + ncols * panel_w + (ncols - 1) * gap_x
+                 + right_reserve + outer_right)
+        fig_h = (outer_bottom + outer_top + sup_h + sup_gap
+                 + nrows * (panel_title_h + panel_gap)
+                 + nrows * panel_h + (nrows - 1) * row_gap)
+        grid_left = outer_left
+    else:
+        fig_w, fig_h = [float(v) for v in figsize]
+        avail_w = max(0.8, fig_w - outer_left - outer_right - right_reserve
+                      - gap_x * (ncols - 1))
+        avail_h = max(0.8, fig_h - outer_bottom - outer_top - sup_h - sup_gap
+                      - nrows * (panel_title_h + panel_gap)
+                      - (nrows - 1) * row_gap)
+        cell_w = avail_w / float(ncols)
+        cell_h = avail_h / float(nrows)
+        if aspect == 'equal':
+            scale = min(cell_w / data_aspect, cell_h)
+            panel_w = data_aspect * scale
+            panel_h = scale
+        else:
+            panel_w = cell_w
+            panel_h = cell_h
+        total_grid_w = ncols * panel_w + (ncols - 1) * gap_x
+        free_w = fig_w - outer_left - outer_right - right_reserve - total_grid_w
+        grid_left = outer_left + max(0.0, free_w) / 2.0
+
+    fig = plt.figure(figsize=(fig_w, fig_h))
+    row_stride = panel_title_h + panel_gap + panel_h + row_gap
+    axes_list = []
+    rects = []
+    for i in range(n):
+        r = i // ncols
+        c = i % ncols
+        row_top = fig_h - outer_top - sup_h - sup_gap - r * row_stride
+        axes_top = row_top - panel_title_h - panel_gap
+        x0 = grid_left + c * (panel_w + gap_x)
+        y0 = axes_top - panel_h
+        rect = [x0 / fig_w, y0 / fig_h, panel_w / fig_w, panel_h / fig_h]
+        rects.append((x0, y0, axes_top))
+        axes_list.append(fig.add_axes(rect))
 
     for i, frame in enumerate(frames):
-        ax = axes[i]
-        ttl = titles[i] if titles is not None else str(keys[i])
+        ax = axes_list[i]
         plot_choropleth(frame, units, value_col, ax=ax, cmap=cmap,
                         vmin=lo, vmax=hi, edgecolor=edgecolor,
                         linewidth=linewidth, missing_color=missing_color,
-                        id_field=id_field, title=ttl, colorbar=False,
+                        id_field=id_field, title=ttls[i], colorbar=False,
                         theme=theme, annotate=annotate,
                         annotate_fontsize=annotate_fontsize,
                         annotate_fmt=annotate_fmt,
@@ -940,34 +1509,36 @@ def plot_panels(tables, units, value_col, ncols=2, cmap='viridis',
                         fontsize=fontsize)
 
     # 各格重新按同一视野锚定，避免某一期缺单元时被拉远拉近
-    ub = _unit_bounds(units)
     for i in range(n):
-        _setup_map_axes(axes[i], ub, aspect)
+        _setup_map_axes(axes_list[i], ub, aspect)
 
-    for j in range(n, axes.size):
-        axes[j].set_axis_off()
-
-    th = _th(fig, axes[0], theme, style, fontsize, lang)
+    th = _th(fig, axes_list[0], theme, style, fontsize, lang)
     for i in range(n):
-        if axes[i].get_title():
-            axes[i].title.set_fontproperties(
-                _fp(lang, 13 * th['font_scale'], 'bold'))
+        if ttls[i]:
+            axes_list[i].set_title(
+                ttls[i], color=th['ink'],
+                fontproperties=_fp(lang, panel_title_pt * th['font_scale'], 'bold'),
+                pad=panel_gap * 72.0)
     if colorbar:
         colors_m = _colors()
         sm = plt.cm.ScalarMappable(norm=colors_m.Normalize(vmin=lo, vmax=hi),
                                    cmap=plt.get_cmap(cmap))
         sm.set_array([])
-        cb = fig.colorbar(sm, ax=axes.tolist(), shrink=0.75)
-        cb.ax.tick_params(colors=th['ink'], labelsize=8 * th['font_scale'])
-        cb.ax.set_title(cbar_label or value_col, color=th['ink'], pad=8,
-                        fontproperties=_fp(lang, 9 * th['font_scale']))
+        top_y = max(axes_top for _, _, axes_top in rects)
+        bottom_y = min(y0 for _, y0, _ in rects)
+        bar_x = max(x0 + panel_w for x0, _, _ in rects) + cinfo['gap']
+        cax_rect = [bar_x / fig_w, bottom_y / fig_h,
+                    cinfo['bar_w'] / fig_w, (top_y - bottom_y) / fig_h]
+        _attach_colorbar(fig, None, sm, th, lang, cbar_label or value_col,
+                         cinfo=cinfo, rect=cax_rect)
     if suptitle:
-        fig.suptitle(suptitle, color=th['ink'],
+        fig.suptitle(suptitle, x=0.5, y=1.0 - outer_top / fig_h,
+                     ha='center', va='top', color=th['ink'],
                      fontproperties=_fp(lang, 15 * th['font_scale'], 'bold'))
     fig.patch.set_facecolor(th['face'])
     if dpi:
         fig.set_dpi(dpi)
-    return fig, axes
+    return fig, np.array(axes_list, dtype=object)
 
 
 def plot_series(data, ax=None, x=None, cmap='tab10', marker=None,
@@ -994,47 +1565,98 @@ def plot_series(data, ax=None, x=None, cmap='tab10', marker=None,
     if x is None:
         x = np.arange(len(series[0]))
 
-    if ax is None:
-        own_fig = True
-        fig, ax = plt.subplots(figsize=figsize)
+    names = [str(k) for k in keys]
+    th_values = _th_values(theme, style, fontsize)
+    eff = _eff_scale(th_values)
+    plan = (_legend_plan(names, 8.0 * eff)
+            if (legend and legend_outside and names)
+            else {'side': 'none', 'wrapped': names, 'width': 0.0,
+                  'height': 0.0, 'ncol': 1})
+    xtick_texts = [str(t) for t in xticklabels] if xticklabels is not None else []
+    xtick_lines = max((_line_count(t) for t in xtick_texts), default=1)
+    xtick_band = xtick_lines * 8.0 * eff * 1.35 / 72.0 + 0.15
+    ylabel_w = _text_width_in(ylabel, 9.0 * eff) if ylabel else 0.0
+    ytick_w = _text_width_in('-0.00', 8.0 * eff)
+    left_in = 0.16 + ytick_w + 0.10 + ylabel_w + 0.09
+    outer_bottom = 0.14
+    right_reserve = 0.0
+    if legend and legend_outside and plan['side'] == 'right':
+        right_reserve = 0.14 + plan['width'] + 0.06
+        bottom_in = outer_bottom + xtick_band
+    elif legend and legend_outside and plan['side'] == 'bottom':
+        bottom_in = outer_bottom + xtick_band + plan['height'] + 0.04
     else:
-        own_fig = False
+        bottom_in = outer_bottom + xtick_band
+
+    own_fig = ax is None
+    layout = None
+    if own_fig:
+        fig, ax, th, layout = _make_xy_figure(
+            title, theme=theme, style=style, fontsize=fontsize, lang=lang,
+            figsize=figsize, left_in=left_in, bottom_in=bottom_in,
+            right_reserve_in=right_reserve, base_w=5.4, base_h=3.3,
+            title_pt=13.0)
+    else:
         fig = ax.figure
+        th = _th(fig, ax, theme, style, fontsize, lang)
+        _set_title(ax, title, th, lang, gap_in=0.16)
 
     cmap_obj = plt.get_cmap(cmap)
     seq = list(colors) if colors is not None else None
+    line_objs = []
     for i, values in enumerate(series):
         color = seq[i % len(seq)] if seq else cmap_obj(i % cmap_obj.N)
-        ax.plot(x, values, color=color,
-                label=str(keys[i]), marker=marker, linewidth=linewidth)
+        line_objs.append(ax.plot(x, values, color=color,
+                                 label=names[i], marker=marker,
+                                 linewidth=linewidth))
 
     if xticklabels is not None:
         ax.set_xticks(list(x))
-        ax.set_xticklabels(list(xticklabels))
+        ax.set_xticklabels(xtick_texts,
+                           fontproperties=_fp(lang, 8 * th['font_scale']))
+    else:
+        for lab in ax.get_xticklabels():
+            lab.set_fontproperties(_fp(lang, 8 * th['font_scale']))
 
     ax.spines['top'].set_visible(False)
     ax.spines['right'].set_visible(False)
-    th = _th(fig, ax, theme, style, fontsize, lang)
     for side in ('left', 'bottom'):
         ax.spines[side].set_color(th['muted'])
         ax.spines[side].set_linewidth(0.8)
     ax.tick_params(colors=th['ink'], labelsize=8 * th['font_scale'])
-    if title:
-        ax.set_title(title, color=th['ink'],
-                     fontproperties=_fp(lang, 13 * th['font_scale'], 'bold'))
+    for lab in ax.get_yticklabels():
+        lab.set_fontproperties(_fp(lang, 8 * th['font_scale']))
     if ylabel:
         ax.set_ylabel(ylabel, color=th['ink'],
                       fontproperties=_fp(lang, 9 * th['font_scale']))
     if legend:
+        handles = [lines[0] for lines in line_objs if lines]
         if legend_outside:
-            ax.legend(loc='upper left', bbox_to_anchor=(1.01, 1.0),
-                      frameon=False, prop=_fp(lang, 8 * th['font_scale']),
-                      borderaxespad=0.0, handlelength=1.6, handletextpad=0.5)
+            if plan['side'] == 'bottom':
+                if layout is not None:
+                    anchor_y = -(xtick_band / layout['axes_h']) - 0.015
+                else:
+                    anchor_y = -0.18
+                ax.legend(handles, plan['wrapped'], loc='upper center',
+                          bbox_to_anchor=(0.5, anchor_y), frameon=False,
+                          prop=_fp(lang, 8 * th['font_scale']),
+                          ncol=plan['ncol'], borderaxespad=0.0,
+                          handlelength=1.6, handletextpad=0.5,
+                          columnspacing=1.1, labelspacing=0.4)
+            else:
+                if layout is not None:
+                    anchor_x = 1.0 + 0.14 / max(layout['axes_w'], 0.5)
+                else:
+                    anchor_x = 1.01
+                ax.legend(handles, plan['wrapped'], loc='upper left',
+                          bbox_to_anchor=(anchor_x, 1.0), frameon=False,
+                          prop=_fp(lang, 8 * th['font_scale']),
+                          borderaxespad=0.0, handlelength=1.6,
+                          handletextpad=0.5, labelspacing=0.45)
         else:
-            ax.legend(frameon=False, prop=_fp(lang, 8 * th['font_scale']),
+            ax.legend(handles, names, frameon=False,
+                      prop=_fp(lang, 8 * th['font_scale']),
                       handlelength=1.6, handletextpad=0.5)
-    if own_fig:
-        fig.tight_layout()
     if dpi:
         fig.set_dpi(dpi)
     return fig, ax
@@ -1104,19 +1726,49 @@ def plot_sankey(flows, ax=None, cmap='tab20', node_width=0.06, gap=0.015,
     left_pos = _stack_nodes(left_order, gap)
     right_pos = _stack_nodes(right_order, gap)
 
+    left_texts = [str(k) for k, _ in left_order]
+    right_texts = [str(k) for k, _ in right_order]
+    global_s = _global_scale()
+    label_pt = float(fontsize) * global_s
+    lw = (max((_text_width_in(t, label_pt) for t in left_texts), default=0.0)
+          if label else 0.0)
+    rw = (max((_text_width_in(t, label_pt) for t in right_texts), default=0.0)
+          if label else 0.0)
+    left_in = 0.14 + lw
+    right_reserve = 0.14 + rw
+    bottom_in = 0.16
+    default_size = (figsize is None or
+                    (len(figsize) == 2 and abs(float(figsize[0]) - 9.0) < 1e-9
+                     and abs(float(figsize[1]) - 6.0) < 1e-9))
+    layout = None
     if ax is None:
-        fig, ax = plt.subplots(figsize=figsize)
+        if default_size:
+            plot_w = 5.4
+            fig_w = left_in + plot_w + right_reserve + 0.14
+            figsize_use = (fig_w, 6.0)
+        else:
+            figsize_use = (float(figsize[0]), float(figsize[1]))
+        fig, ax, th, layout = _make_xy_figure(
+            title, theme=theme, style=style, fontsize=fontsize, lang=lang,
+            figsize=figsize_use, left_in=left_in, bottom_in=bottom_in,
+            right_reserve_in=right_reserve, base_w=5.4, base_h=5.2,
+            title_pt=13.0)
     else:
         fig = ax.figure
-    th = _th(fig, ax, theme, style, fontsize, lang)
+        th = _th(fig, ax, theme, style, fontsize, lang)
+        _set_title(ax, title, th, lang, gap_in=0.16)
 
     cmap_obj = plt.get_cmap(cmap)
     if node_color is None:
         node_color = {}
-        for i, (key, _) in enumerate(left_order):
-            node_color[key] = cmap_obj(i % cmap_obj.N)
     else:
         node_color = dict(node_color)
+    for key, _ in left_order:
+        if key not in node_color:
+            node_color[key] = cmap_obj(len(node_color) % cmap_obj.N)
+    for key, _ in right_order:
+        if key not in node_color:
+            node_color[key] = cmap_obj(len(node_color) % cmap_obj.N)
 
     left_cursor = {k: v[0] + v[1] for k, v in left_pos.items()}
     right_cursor = {k: v[0] + v[1] for k, v in right_pos.items()}
@@ -1163,18 +1815,26 @@ def plot_sankey(flows, ax=None, cmap='tab20', node_width=0.06, gap=0.015,
                     va='center', fontproperties=_fp(lang, fontsize), color=th['ink'])
     for key, (y0, h) in right_pos.items():
         ax.add_patch(patches.Rectangle((x1, y0), node_width, h,
-                                       facecolor='#888888', edgecolor='none'))
+                                       facecolor=node_color[key],
+                                       edgecolor='none'))
         if label:
             ax.text(x1 + node_width + 0.01, y0 + h / 2.0, str(key),
                     ha='left', va='center', fontproperties=_fp(lang, fontsize),
                     color=th['ink'])
 
-    ax.set_xlim(-0.18, 1.18)
+    if layout is not None:
+        axes_w = max(layout['axes_w'], 0.5)
+    else:
+        axes_w = max(fig.get_figwidth() * 0.7, 0.5)
+    a = (lw + 0.12) / axes_w if label else 0.04
+    b = (rw + 0.12) / axes_w if label else 0.04
+    if a + b < 0.82:
+        span = 1.0 / (1.0 - a - b)
+        ax.set_xlim(-a * span, 1.0 + b * span)
+    else:
+        ax.set_xlim(-a, 1.0 + b)
     ax.set_ylim(-0.02, 1.02)
     ax.set_axis_off()
-    if title:
-        ax.set_title(title, color=th['ink'],
-                     fontproperties=_fp(lang, 13 * th['font_scale'], 'bold'))
     if dpi:
         fig.set_dpi(dpi)
     return fig, ax
@@ -1212,6 +1872,14 @@ def plot_cube(coords, values_by_time, times=None, cmap='Viridis',
     lon = arr[:, 0]
     lat = arr[:, 1]
 
+    th = _th_values(theme, style, fontsize)
+    eff = _eff_scale(th)
+    face = th['face']
+    ink = th['ink']
+    muted = th['muted']
+    title_pt = 13.0 * eff
+    cb_label_text = cbar_label or z_label
+
     try:
         plotly_go = require('plotly.graph_objects', extra='geo3d')
 
@@ -1220,26 +1888,71 @@ def plot_cube(coords, values_by_time, times=None, cmap='Viridis',
         xs = np.tile(lon, n_time)
         ys = np.tile(lat, n_time)
 
+        fig_h_px = float(figsize[1]) * 100.0
+        outer_top_px = 22.0
+        title_lines = _line_count(title or '')
+        title_h_px = title_lines * title_pt * 1.35 if title else 0.0
+        top_margin = outer_top_px + title_h_px + (14.0 if title else 0.0)
+        cb_pt = max(8.0, 9.0 * eff)
+        cb_wrapped = '\n'.join(_wrap_text(cb_label_text, 1.35, cb_pt))
+        right_margin = max(74.0, _text_width_in(cb_label_text, cb_pt) * 100.0 + 62.0)
+        grid_color = _colors().to_hex(_blend_face(muted, 0.45, face))
+        axis_font = dict(color=ink, size=max(9, int(round(10.0 * eff))))
+        axis_title_font = dict(color=ink, size=max(10, int(round(11.5 * eff))))
+
         fig = plotly_go.Figure(data=[plotly_go.Scatter3d(
             x=xs, y=ys, z=z_axis, mode='markers',
-            marker=dict(size=size, color=flat_value, colorscale=cmap,
-                        opacity=opacity,
-                        colorbar=dict(title=cbar_label or z_label)),
-        )])
-        fig.update_layout(
-            scene=dict(
-                xaxis_title=_style.t('geo.lon', lang),
-                yaxis_title=_style.t('geo.lat', lang),
-                zaxis=dict(title=z_label, tickvals=list(range(n_time)),
-                           ticktext=[str(t) for t in times]),
+            marker=dict(
+                size=size, color=flat_value, colorscale=cmap,
+                opacity=opacity,
+                colorbar=dict(
+                    title=dict(text=cb_wrapped, side='top',
+                               font=dict(color=ink, size=max(9, int(round(cb_pt))))),
+                    thickness=16, len=0.72, x=1.02, xanchor='left',
+                    tickfont=dict(color=ink, size=max(8, int(round(cb_pt)))),
+                    outlinewidth=0.5, outlinecolor=muted),
             ),
-            title=title,
+        )])
+        layout = dict(
+            paper_bgcolor=face,
+            plot_bgcolor=face,
+            font=dict(color=ink, size=max(9, int(round(10.5 * eff)))),
+            margin=dict(l=72, r=int(right_margin), t=int(top_margin), b=58),
+            scene=dict(
+                xaxis=dict(title=dict(text=_style.t('geo.lon', lang),
+                                      font=axis_title_font),
+                           tickfont=axis_font, gridcolor=grid_color,
+                           zerolinecolor=grid_color, backgroundcolor=face),
+                yaxis=dict(title=dict(text=_style.t('geo.lat', lang),
+                                      font=axis_title_font),
+                           tickfont=axis_font, gridcolor=grid_color,
+                           zerolinecolor=grid_color, backgroundcolor=face),
+                zaxis=dict(title=dict(text=z_label, font=axis_title_font),
+                           tickvals=list(range(n_time)),
+                           ticktext=[str(t) for t in times],
+                           tickfont=axis_font, gridcolor=grid_color,
+                           zerolinecolor=grid_color, backgroundcolor=face),
+            ),
+            title=dict(
+                text=title,
+                x=0.5, xref='container', xanchor='center',
+                y=1.0 - outer_top_px / fig_h_px, yref='container',
+                yanchor='top',
+                font=dict(color=ink, size=max(11, int(round(title_pt))))),
         )
+        fig.update_layout(**layout)
         return fig, None
     except ImportError:
         plt = _plt()
         fig = plt.figure(figsize=figsize)
-        ax = fig.add_subplot(111, projection='3d')
+        fig.patch.set_facecolor(face)
+        title_h = _title_height_in(title, title_pt)
+        top_band = 0.24 + title_h + (0.16 if title else 0.0)
+        fig_h = float(figsize[1])
+        axes_bottom = 0.10
+        axes_h = max(0.35, 1.0 - top_band / fig_h - axes_bottom)
+        ax = fig.add_axes([0.08, axes_bottom, 0.74, axes_h], projection='3d')
+        ax.set_facecolor(face)
 
         z_axis = np.repeat(np.arange(n_time), arr.shape[0])
         flat_value = values.reshape(-1)
@@ -1247,18 +1960,31 @@ def plot_cube(coords, values_by_time, times=None, cmap='Viridis',
         ys = np.tile(lat, n_time)
         sc = ax.scatter(xs, ys, z_axis, c=flat_value, cmap=cmap.lower(),
                         s=size * 4, alpha=opacity)
-        base = 10.0 if fontsize is None else float(fontsize)
+        base = (10.0 if fontsize is None else float(fontsize)) * _global_scale()
         ax.set_zticks(list(range(n_time)))
         ax.set_zticklabels([str(t) for t in times],
                            fontproperties=_fp(lang, base * 0.7))
-        ax.set_xlabel(_style.t('geo.lon', lang), fontproperties=_fp(lang, base * 0.8))
-        ax.set_ylabel(_style.t('geo.lat', lang), fontproperties=_fp(lang, base * 0.8))
-        ax.set_zlabel(z_label, fontproperties=_fp(lang, base * 0.8))
+        ax.set_xlabel(_style.t('geo.lon', lang), color=ink,
+                      fontproperties=_fp(lang, base * 0.8))
+        ax.set_ylabel(_style.t('geo.lat', lang), color=ink,
+                      fontproperties=_fp(lang, base * 0.8))
+        ax.set_zlabel(z_label, color=ink,
+                      fontproperties=_fp(lang, base * 0.8))
+        for axis in (ax.xaxis, ax.yaxis, ax.zaxis):
+            axis.pane.set_facecolor(face)
+            axis.pane.set_edgecolor(muted)
+            axis._axinfo['grid']['color'] = grid_color
         if title:
-            ax.set_title(title, fontproperties=_fp(lang, base * 1.1, 'bold'))
-        cb = fig.colorbar(sc, ax=ax, shrink=0.6)
-        cb.ax.set_title(cbar_label or z_label, pad=6,
-                        fontproperties=_fp(lang, base * 0.7))
+            fig.text(0.5, 1.0 - 0.24 / fig_h, title, ha='center', va='top',
+                     color=ink,
+                     fontproperties=_fp(lang, 13 * th['font_scale'], 'bold'))
+        cinfo = _cbar_metrics(cb_label_text, th)
+        bar_x = 0.90
+        bar_y = axes_bottom + axes_h * 0.15
+        bar_h = axes_h * 0.70
+        cax_rect = [bar_x, bar_y, cinfo['bar_w'] / float(figsize[0]), bar_h]
+        _attach_colorbar(fig, None, sc, th, lang, cb_label_text,
+                         cinfo=cinfo, rect=cax_rect)
         if dpi:
             fig.set_dpi(dpi)
         return fig, ax
