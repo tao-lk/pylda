@@ -33,6 +33,8 @@
       search: '搜索词',
       png: '导出 PNG',
       csv: '导出 CSV',
+      fieldHead: '字段说明',
+      fieldMeaning: '含义',
       reset: '复位视图',
       resetBtn: '复位',
       zin: '放大',
@@ -80,6 +82,8 @@
       search: 'search terms',
       png: 'Export PNG',
       csv: 'Export CSV',
+      fieldHead: 'Field notes',
+      fieldMeaning: 'Description',
       reset: 'Reset view',
       resetBtn: 'Reset',
       zin: 'Zoom in',
@@ -103,6 +107,126 @@
       shapeLabel: 'Shape',
       styleNames: { bubble: 'Bubble', report: 'Report', academic: 'Academic', dark: 'Dark' },
       themeNames: { vivid: 'Vivid', muted: 'Muted', okabe: 'CVD-safe', cool: 'Cool', warm: 'Warm' }
+    }
+  };
+
+  // 每张图表尾附字段说明，正文数据区保持原样，旧脚本从首行读表不受影响
+  var FIELD_NOTES = {
+    zh: {
+      bubble: {
+        term: '词项文本',
+        category: '所属主题，格式为Topic加主题号',
+        freq: '该词在所属主题内的期望词次数',
+        total: '该词在全语料中的总频次，由各主题期望词计数汇总',
+        prob: '该词在所属主题内的概率，由logprob取指数还原',
+        logprob: '主题内词概率的自然对数',
+        loglift: '提升度的自然对数，等于ln主题内概率减ln语料词概率，大于0表示相对语料更集中',
+        coherence: '所属主题的一致性分数，同一主题下所有行相同'
+      },
+      sim: {
+        topic: '行标签列，写主题号',
+        topicCol: '该列主题与行主题的相似度，等于1减JS散度，范围0到1，对角线恒为1'
+      },
+      cluster: {
+        step: '合并步骤，从1起',
+        left: '左子节点，叶子记T加主题号，内部节点记C加合并步数',
+        right: '右子节点',
+        distance: '原始平均连接距离，不是图上归一化高度',
+        size: '合并后包含的主题数',
+        members: '合并后包含的主题号，空格分隔'
+      },
+      docmap: {
+        doc_index: '文档在输入语料中的序号，从0起',
+        topicCol: '文档属于该列主题的概率',
+        dom_topic: '文档的主导主题，格式为T加主题号',
+        confidence: '主导主题概率，取该文档各主题概率的最大值',
+        x: '文档在二维主题地图上的横坐标',
+        y: '文档在二维主题地图上的纵坐标'
+      },
+      flow: {
+        slice_index: '时间段序号，从0起',
+        slice: '时间段标签',
+        topic_id: '该时间段内的主题号，格式为T加主题号，跨段不通用',
+        chain: '主题链编号，格式为C加编号，同一链跨段对应',
+        share: '该主题在该时间段的占比',
+        top_terms: '主题短标签词'
+      },
+      network: {
+        subnet: '子网名，全局网记global，主题子网记T加主题号',
+        source: '边起点词',
+        target: '边终点词',
+        npmi: '文档级归一化点互信息，范围负1到1，越高共现越强',
+        cooccur: '两词共同出现的文档数',
+        mix: '综合边权，全局网为0.55乘NPMI加0.45乘非负余弦，主题子网等于NPMI',
+        cosine: '两词PPMI-SVD词向量的余弦相似度，无语料或向量不可用时为0',
+        cross_topic: '是否跨主题边，1是0否，仅全局网标记',
+        source_freq: '起点词在语料中的频次',
+        target_freq: '终点词在语料中的频次'
+      },
+      cloud: {
+        topic_id: '主题号',
+        rank: '该词在该主题内的排名，从1起',
+        term: '词项文本',
+        weight: '该词在主题内的概率'
+      }
+    },
+    en: {
+      bubble: {
+        term: 'term text',
+        category: 'topic label in the form Topic plus topic number',
+        freq: 'expected count of the term within its topic',
+        total: 'total corpus frequency of the term, summed over topic expected counts',
+        prob: 'within-topic term probability reconstructed from logprob',
+        logprob: 'natural log of the within-topic term probability',
+        loglift: 'natural log of lift, ln within-topic probability minus ln corpus term probability, above 0 means concentrated in the topic',
+        coherence: 'coherence score of the topic, repeated on every term row of that topic'
+      },
+      sim: {
+        topic: 'row label column holding the topic id',
+        topicCol: 'similarity between this column topic and the row topic, 1 minus JS divergence, 0 to 1, diagonal fixed at 1'
+      },
+      cluster: {
+        step: 'merge step starting from 1',
+        left: 'left child node, T plus topic number for a leaf and C plus merge step for an internal node',
+        right: 'right child node',
+        distance: 'raw average linkage distance, not the normalised height in the plot',
+        size: 'number of topics merged into the node',
+        members: 'topic ids contained in the merge, space separated'
+      },
+      docmap: {
+        doc_index: 'document index in the input corpus, starting from 0',
+        topicCol: 'probability that the document belongs to this topic',
+        dom_topic: 'dominant topic of the document in the form T plus topic number',
+        confidence: 'largest topic probability of the document',
+        x: 'horizontal coordinate on the two-dimensional topic map',
+        y: 'vertical coordinate on the two-dimensional topic map'
+      },
+      flow: {
+        slice_index: 'time slice index starting from 0',
+        slice: 'time slice label',
+        topic_id: 'topic id within this slice in the form T plus topic number, not comparable across slices',
+        chain: 'topic chain id in the form C plus number, matching the same chain across slices',
+        share: 'share of the topic in this time slice',
+        top_terms: 'short label terms of the topic'
+      },
+      network: {
+        subnet: 'subnet name, global for the global network and T plus topic number for a topic subnet',
+        source: 'source term of the edge',
+        target: 'target term of the edge',
+        npmi: 'document-level normalised pointwise mutual information from -1 to 1, higher means stronger co-occurrence',
+        cooccur: 'number of documents containing both terms',
+        mix: 'combined edge weight, 0.55 times NPMI plus 0.45 times non-negative cosine on the global network and NPMI on topic subnets',
+        cosine: 'cosine similarity of PPMI-SVD term vectors, 0 when corpus vectors are unavailable',
+        cross_topic: 'whether the edge crosses topics, 1 yes and 0 no, marked on the global network only',
+        source_freq: 'corpus frequency of the source term',
+        target_freq: 'corpus frequency of the target term'
+      },
+      cloud: {
+        topic_id: 'topic id',
+        rank: 'rank of the term within the topic starting from 1',
+        term: 'term text',
+        weight: 'within-topic probability of the term'
+      }
     }
   };
 
@@ -1879,8 +2003,34 @@
     return (base + '_' + suffix).replace(/[\\/:*?"<>|]/g, '_');
   };
 
-  Viewer.prototype.saveCSV = function (suffix, rows) {
-    var blob = new Blob(['\ufeff' + this.csvRows(rows)], { type: 'text/csv;charset=utf-8' });
+  Viewer.prototype.fieldDesc = function (view, key) {
+    var table = FIELD_NOTES[this.lang] || FIELD_NOTES.zh;
+    return (table[view] || {})[key] || '';
+  };
+
+  // 表头按原顺序生成字段说明，主题列统一回落到 topicCol，其余动态列由动态映射指定
+  Viewer.prototype.csvNotes = function (view, head, dynamic) {
+    var self = this;
+    return head.map(function (name) {
+      var key = name;
+      if (dynamic && Object.prototype.hasOwnProperty.call(dynamic, name)) {
+        key = dynamic[name];
+      } else if (/^T\d+$/.test(name)) {
+        key = 'topicCol';
+      }
+      return [name, self.fieldDesc(view, key)];
+    });
+  };
+
+  Viewer.prototype.saveCSV = function (suffix, rows, notes) {
+    var out = rows.slice();
+    if (notes && notes.length) {
+      var t = I18N[this.lang] || I18N.zh;
+      out.push([]);
+      out.push([t.fieldHead, t.fieldMeaning]);
+      for (var i = 0; i < notes.length; i++) { out.push(notes[i]); }
+    }
+    var blob = new Blob(['\ufeff' + this.csvRows(out)], { type: 'text/csv;charset=utf-8' });
     var a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = this.csvFile(suffix) + '.csv';
@@ -1926,7 +2076,9 @@
       }
       rows.push(row);
     }
-    return this.saveCSV('topic_terms', rows);
+    var dyn = {};
+    if (per) { dyn[head[head.length - 1]] = 'coherence'; }
+    return this.saveCSV('topic_terms', rows, this.csvNotes('bubble', head, dyn));
   };
 
   // 相似度：K 行 K 列宽表，首行首列是主题号，格值是 1 减 JS 散度，对角线恒为 1
@@ -1937,7 +2089,7 @@
     for (var i = 0; i < m.length; i++) {
       rows.push([ids[i] || ('T' + (i + 1))].concat(m[i]));
     }
-    return this.saveCSV('topic_similarity', rows);
+    return this.saveCSV('topic_similarity', rows, this.csvNotes('sim', rows[0]));
   };
 
   // 聚类：一步一行，距离是原始平均连接距离，不是图上归一化后的高度。
@@ -1950,13 +2102,14 @@
       return v < k ? 'T' + self.topics[v] : 'C' + (v - k + 1);
     };
     var merges = (this.views.cluster || {}).merges || [];
-    var rows = [['step', 'left', 'right', 'distance', 'size', 'members']];
+    var head = ['step', 'left', 'right', 'distance', 'size', 'members'];
+    var rows = [head];
     for (var i = 0; i < merges.length; i++) {
       var m = merges[i];
       var mem = (m.members || []).map(function (v) { return 'T' + self.topics[v]; });
       rows.push([m.step, name(m.left), name(m.right), m.distance, m.size, mem.join(' ')]);
     }
-    return this.saveCSV('topic_cluster', rows);
+    return this.saveCSV('topic_cluster', rows, this.csvNotes('cluster', head));
   };
 
   // 文档分布：一行一篇抽样文档，K 列主题概率，后面跟着它在图上的位置
@@ -1978,7 +2131,7 @@
                dm.conf ? dm.conf[i] : '', dm.x ? dm.x[i] : '', dm.y ? dm.y[i] : '');
       rows.push(row);
     }
-    return this.saveCSV('doc_topic', rows);
+    return this.saveCSV('doc_topic', rows, this.csvNotes('docmap', head));
   };
 
   // 演变：一行是某段的一个主题。主题号跨段不通用，认链要看 chain，
@@ -1988,7 +2141,8 @@
     var nodes = fl.nodes || [];
     var slices = fl.slices || [];
     var cloud = (this.views.cloud && this.views.cloud.topics) || [];
-    var rows = [['slice_index', 'slice', 'topic_id', 'chain', 'share', 'top_terms']];
+    var head = ['slice_index', 'slice', 'topic_id', 'chain', 'share', 'top_terms'];
+    var rows = [head];
     for (var t = 0; t < nodes.length; t++) {
       for (var i = 0; i < nodes[t].length; i++) {
         var nd = nodes[t][i];
@@ -2002,7 +2156,7 @@
                    'T' + (nd.t + 1), 'C' + (nd.c + 1), nd.s, words || '']);
       }
     }
-    return this.saveCSV('topic_flow', rows);
+    return this.saveCSV('topic_flow', rows, this.csvNotes('flow', head));
   };
 
   // 共现：导下拉框当前选中的那一档。边里存的是节点下标，
@@ -2022,8 +2176,9 @@
     }
     var nodes = sub.nodes || [];
     var edges = sub.edges || [];
-    var rows = [['subnet', 'source', 'target', 'npmi', 'cooccur', 'mix', 'cosine',
-                 'cross_topic', 'source_freq', 'target_freq']];
+    var head = ['subnet', 'source', 'target', 'npmi', 'cooccur', 'mix', 'cosine',
+                'cross_topic', 'source_freq', 'target_freq'];
+    var rows = [head];
     for (var i = 0; i < edges.length; i++) {
       var e = edges[i];
       var a = nodes[e[0]] || {};
@@ -2031,20 +2186,21 @@
       rows.push([name, a.t, b.t, e[2], e[3], e[5], e[6],
                  e[4] ? 1 : 0, a.f, b.f]);
     }
-    return this.saveCSV('topic_cooccurrence', rows);
+    return this.saveCSV('topic_cooccurrence', rows, this.csvNotes('network', head));
   };
 
   // 词云：一行一个词，权重是该词在主题内的概率，rank 从 1 起
   Viewer.prototype.csv_cloud = function () {
     var topics = (this.views.cloud && this.views.cloud.topics) || [];
-    var rows = [['topic_id', 'rank', 'term', 'weight']];
+    var head = ['topic_id', 'rank', 'term', 'weight'];
+    var rows = [head];
     for (var t = 0; t < topics.length; t++) {
       var tid = this.topics[t] != null ? this.topics[t] : t + 1;
       for (var i = 0; i < topics[t].length; i++) {
         rows.push([tid, i + 1, topics[t][i].t, topics[t][i].w]);
       }
     }
-    return this.saveCSV('topic_words', rows);
+    return this.saveCSV('topic_words', rows, this.csvNotes('cloud', head));
   };
 
   global.PyldaVis = {
