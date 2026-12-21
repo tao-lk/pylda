@@ -131,6 +131,89 @@
     return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')';
   }
 
+  // 图例统一走这条排版：按实际字宽排成若干行，逐行居中，色块、行高与间距
+  // 都按字号缩放。返回高度直接参与各视图的底部留白，导出抬档时不会溢出画布
+  function legendBand(v, items, x0, x1, opts) {
+    opts = opts || {};
+    var ctx = v.ctx;
+    var fs = v.fontScale || 1;
+    var fontSize = opts.fontSize || 10;
+    ctx.font = v.fnt(opts.weight || '500', fontSize);
+    var swW = (opts.swatch === 'dot' ? 9 : 10) * fs;
+    var textGap = (opts.textGap != null ? opts.textGap : 7) * fs;
+    var gapX = (opts.gapX != null ? opts.gapX : 26) * fs;
+    var rowH = (opts.rowH != null ? opts.rowH : 21) * fs;
+    var padY = (opts.padY != null ? opts.padY : 7) * fs;
+    var maxW = Math.max(x1 - x0, 1);
+    var rows = [], cur = [], curW = 0;
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      var w = swW + textGap + ctx.measureText(it.label || '').width;
+      if (cur.length && curW + gapX + w > maxW) {
+        rows.push({ cells: cur, w: curW });
+        cur = []; curW = 0;
+      }
+      cur.push({ item: it, w: w });
+      curW += (cur.length > 1 ? gapX : 0) + w;
+    }
+    if (cur.length) { rows.push({ cells: cur, w: curW }); }
+    var chips = [];
+    for (var r = 0; r < rows.length; r++) {
+      var row = rows[r];
+      var cx = x0 + Math.max(0, (maxW - row.w) / 2);
+      for (var c = 0; c < row.cells.length; c++) {
+        var cell = row.cells[c];
+        chips.push({ item: cell.item, x: cx, w: cell.w, row: r,
+                     cy: padY + r * rowH + rowH / 2 });
+        cx += cell.w + gapX;
+      }
+    }
+    return { chips: chips, rows: rows.length, rowH: rowH, padY: padY,
+             swW: swW, textGap: textGap, height: padY * 2 + rows.length * rowH,
+             x0: x0, x1: x1 };
+  }
+
+  function drawLegendPanel(v, band, x, y, w, h) {
+    if (!band || !band.chips.length) { return; }
+    var ctx = v.ctx;
+    var fs = v.fontScale || 1;
+    ctx.save();
+    ctx.fillStyle = v.S.legendBg || '#fbfcfe';
+    ctx.strokeStyle = v.S.line || 'rgba(0,0,0,0.08)';
+    ctx.lineWidth = 1;
+    roundPath(ctx, x + 0.5, y + 0.5, Math.max(w - 1, 1), Math.max(h - 1, 1),
+              Math.min(8 * fs, Math.max(h - 2, 1) / 2));
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawLegendBand(v, band, yTop, opts) {
+    if (!band || !band.chips.length) { return; }
+    opts = opts || {};
+    var ctx = v.ctx;
+    ctx.save();
+    ctx.font = v.fnt(opts.weight || '500', opts.fontSize || 10);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    for (var i = 0; i < band.chips.length; i++) {
+      var chip = band.chips[i];
+      var it = chip.item;
+      var cy = yTop + chip.cy;
+      ctx.fillStyle = it.color;
+      if (opts.swatch === 'box') {
+        ctx.fillRect(chip.x, cy - band.swW / 2, band.swW, band.swW);
+      } else {
+        ctx.beginPath();
+        ctx.arc(chip.x + band.swW / 2, cy, band.swW / 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = v.S.labelInk;
+      ctx.fillText(it.label, chip.x + band.swW + band.textGap, cy);
+    }
+    ctx.restore();
+  }
+
   // ---------- 交互命中区 ----------
   // 视图绘制时把可命中的几何体与提示字段存到 v 上，主查看器把指针坐标按当前
   // 缩放平移反变换后调用 hitAt 判断，再用 tipHTML 生成悬停提示。
@@ -395,30 +478,32 @@
       minx = Math.min(minx, xs[i]); maxx = Math.max(maxx, xs[i]);
       miny = Math.min(miny, dm.y[i]); maxy = Math.max(maxy, dm.y[i]);
     }
-    // 图例按可用宽度先排一遍，量出占几行；行数加口径行数决定底部留白，
-    // 主题一多图例会折行，固定 76 像素的底边会让第二行图例压到画布外
+    // 图例按可用宽度排成居中行，高度回填到底部留白；主题多时会折行，
+    // 固定底边会让第二行压到画布外，这里先量再留
     var counts = {};
     for (var q0 = 0; q0 < n; q0++) { counts[dm.topic[q0]] = (counts[dm.topic[q0]] || 0) + 1; }
-    ctx.font = v.fnt('500', 11);
-    var legendW = Math.max(v.w - 34 - 34, 80);
-    var chips = [], chipX = 0, legendRow = 0;
+    var legendItems = [];
     for (var ci0 = 0; ci0 < v.topics.length; ci0++) {
-      var label0 = L(v, '主题 ' + v.topics[ci0] + '  ' + (counts[ci0] || 0) + ' 篇',
-                        'Topic ' + v.topics[ci0] + '  ' + (counts[ci0] || 0) + ' docs');
-      var wlab0 = ctx.measureText(label0).width + 26;
-      if (chipX + wlab0 > legendW && chipX > 0) { chipX = 0; legendRow++; }
-      chips.push({ label: label0, x: chipX, row: legendRow, i: ci0 });
-      chipX += wlab0;
+      legendItems.push({
+        label: L(v, '主题 ' + v.topics[ci0] + '  ' + (counts[ci0] || 0) + ' 篇',
+                   'Topic ' + v.topics[ci0] + '  ' + (counts[ci0] || 0) + ' docs'),
+        i: ci0,
+        color: v.palette[ci0 % v.palette.length]
+      });
     }
-    var rowH = 20 * v.fontScale;
-    var legendH = (legendRow + 1) * rowH;
+    var legend = legendBand(v, legendItems, 34, v.w - 34,
+                            { swatch: 'dot', fontSize: 11, gapX: 24, rowH: 22, padY: 7 });
+    var fsDm = v.fontScale || 1;
+    var legGapDm = 12 * fsDm;
+    var capGapDm = 10 * fsDm;
     var cap = capBox(v, L(v, 'UMAP 降维后的文档分布，共 ' + (dm.total || n) + ' 篇'
                             + (dm.total && dm.total > n ? '，随机抽样 ' + n + ' 篇绘制' : '')
                             + '，颜色为主题归属，透明度为归属置信度',
                             'UMAP projection of ' + (dm.total || n) + ' documents'
                             + (dm.total && dm.total > n ? ', ' + n + ' sampled for drawing' : '')
                             + '; colour is the dominant topic, alpha the confidence'), 34);
-    var b = box(v, 34, VIEW_TOP, 34, 12 + legendH + 10 + cap.h + 10);
+    var b = box(v, 34, VIEW_TOP, 34,
+                legGapDm + legend.height + capGapDm + cap.h + 12);
     var spanx = Math.max(maxx - minx, 1e-6);
     var spany = Math.max(maxy - miny, 1e-6);
     var k = Math.min((b.w - 24) / spanx, (b.h - 24) / spany);
@@ -469,44 +554,27 @@
       }
     }
 
-    // 底部图例：每个主题一个色点加样本数，位置沿用上面量好的行与列
-    var lTop = b.y + b.h + 12;
-    ctx.font = v.fnt('500', 11);
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    for (var ci = 0; ci < chips.length; ci++) {
-      var chip = chips[ci];
-      var ly = lTop + chip.row * rowH + rowH / 2;
-      ctx.fillStyle = v.palette[chip.i % v.palette.length];
-      ctx.beginPath();
-      ctx.arc(b.x + chip.x + 5, ly, 5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = v.S.labelInk;
-      ctx.fillText(chip.label, b.x + chip.x + 14, ly);
-    }
-    drawCap(v, cap, b.x, lTop + legendH + 8);
+    // 底部图例：独立底板与图区隔开，每个主题一个色点加样本数
+    var lTop = b.y + b.h + legGapDm;
+    drawLegendPanel(v, legend, b.x, lTop, b.w, legend.height);
+    drawLegendBand(v, legend, lTop, { swatch: 'dot', fontSize: 11 });
+    drawCap(v, cap, b.x, lTop + legend.height + capGapDm);
   };
 
-  // 图例按实际字宽先排一遍，返回每块的落点与共占几行。
-  // 行数要参与底部留白，只能量不能猜：窄画布上十二个主题会折成三行，
-  // 按主题数猜两行就会少留一行，图注最后压在最后一行图例上
+  // 主题演变图例按实际字宽排成居中行，行高与色块随字号缩放，
+  // 行数回填给底部留白，窄画布折行时不会压到图注
   function flowLegend(v, last, k, x0, x1) {
-    var ctx = v.ctx;
-    ctx.font = v.fnt('500', 10);
-    var chips = [], lx = x0, row = 0;
+    var items = [];
     for (var j = 0; j < k; j++) {
       var nd = (last || [])[j] || {};
       var code = 'T' + (nd.p === undefined ? j : nd.p);
       var pct = (nd.s || 0) * 100;
       var shown = pct >= 10 ? String(Math.round(pct)) : String(Math.round(pct * 10) / 10);
-      var text = code + ' ' + shown + '%';
-      var w = ctx.measureText(text).width + 24;
-      if (lx + w > x1 && lx > x0) { lx = x0; row += 1; }
-      chips.push({ x: lx, row: row, text: text,
+      items.push({ label: code + ' ' + shown + '%',
                    color: v.palette[((nd.c === undefined ? j : nd.c) % v.palette.length)] });
-      lx += w;
     }
-    return { chips: chips, rows: row + 1 };
+    return legendBand(v, items, x0, x1,
+                      { swatch: 'box', fontSize: 10, gapX: 28, rowH: 21, padY: 7 });
   }
 
   // 主题演变按口径分派：单模型切成色带河流，分阶段对齐画成桑基
@@ -614,16 +682,21 @@
                     : capBox(v, L(v, '单模型口径：色带宽度是该主题在该段的平均占比，各段之和恒为1，只有强弱迁移，没有生灭',
                                    'One model; ribbon width is the topic mean share per slice, '
                                    + 'each slice sums to 1, so there are no births or deaths'), 66);
-    var rowH = 15 * v.fontScale;
     var k = nodes[0].length;
-    // 图例先按实际字宽排出落点，行数回填给底部留白
+    var fsFlow = v.fontScale || 1;
+    // 图例先按实际字宽排出落点，高度回填给底部留白
     var pad = Math.min(26, Math.max(v.w - 102, 40) * 0.035);
     var x0 = 56 + pad, x1 = v.w - 46 - pad;
     var legend = flowLegend(v, nodes[n - 1], k, x0, x1);
-    // 底部两行：段名与篇数，下面若干行放图例。图例进画布，色带里就不再写字
-    var labH = 15 * v.fontScale + 16 + legend.rows * rowH + 16;
+    // 横轴下面先排段名与篇数，再留一段空隙和图例底板，最后才是图注
+    var axisH = 10 + 25 * fsFlow;
+    var legGap = 10 * fsFlow;
+    var capGap = 12 * fsFlow;
+    var legTop = 0;
+    var labH = axisH + legGap + legend.height + capGap;
     var area = flowBox(v, 56, VIEW_TOP, 46, (tight ? 30 : 46) + labH + 32 + cap.h);
     var top = area.y + 4, bot = area.y + area.h * 0.94;
+    legTop = bot + axisH + legGap;
     var hgt = bot - top;
     var col = function (i, j) {
       var nd = (nodes[i] || [])[j] || {};
@@ -673,7 +746,10 @@
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
       ctx.fillText(String(slices[0]), bx + bw / 2, bot + 10);
-      drawCap(v, cap, area.x, bot + labH + 14);
+      drawLegendPanel(v, legend, x0 - 10 * fsFlow, legTop,
+                      (x1 - x0) + 20 * fsFlow, legend.height);
+      drawLegendBand(v, legend, legTop, { swatch: 'box', fontSize: 10 });
+      drawCap(v, cap, area.x, legTop + legend.height + capGap);
       return;
     }
 
@@ -815,19 +891,10 @@
     // 统一挪到轴下图例，色块加主题号与末段占比。
     // 每条色带都要在图例里有对应项，省略任何一条都会让读者对不上号；
     // 占比不足一成的给一位小数，否则一堆主题都显示 0%。
-    // 落点与行数取自上面量好的排布，和底部留白共用同一份布局
-    var ly0 = bot + 10 + 15 * v.fontScale + 16 + rowH * 0.5;
-    ctx.font = v.fnt('500', 10);
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    for (var jl = 0; jl < legend.chips.length; jl++) {
-      var ch = legend.chips[jl];
-      var ly = ly0 + ch.row * rowH;
-      ctx.fillStyle = ch.color;
-      ctx.fillRect(ch.x, ly - 5, 10, 10);
-      ctx.fillStyle = v.S.labelInk;
-      ctx.fillText(ch.text, ch.x + 14, ly);
-    }
+    // 图例放在独立底板里，和横轴段名、篇数拉开层次
+    drawLegendPanel(v, legend, x0 - 10 * fsFlow, legTop,
+                    (x1 - x0) + 20 * fsFlow, legend.height);
+    drawLegendBand(v, legend, legTop, { swatch: 'box', fontSize: 10 });
 
     // 时间轴：一条细线加每段短刻度，段名挂在刻度下方
     ctx.strokeStyle = ink(v, 0.22);
@@ -868,7 +935,7 @@
         ctx.fillText(cnt + ' 篇', xi(si), bot + 10 + 15 * v.fontScale);
       }
     }
-    drawCap(v, cap, area.x, bot + labH + 14);
+    drawCap(v, cap, area.x, legTop + legend.height + capGap);
   };
 
   // 分阶段对齐：每个阶段一列节点，节点高为占比，相邻阶段按匹配关系连成带
@@ -1175,9 +1242,9 @@
                      + edges.length + ' 条边，密度 ' + dens + '，线宽是 NPMI',
                      'Top ' + nodes.length + ' terms of topic ' + (tint + 1) + ', '
                      + edges.length + ' edges, density ' + dens + '; width is NPMI'), 40);
-    // 全局网络按词的最强主题上色，底部补一行颜色图例；只列实际出现在网里的主题，
+    // 全局网络按词的最强主题上色，底部补一块颜色图例；只列实际出现在网里的主题，
     // 把没进图的主题也写上去会让读者以为颜色空着是渲染漏了
-    var legendChips = [], legendRows = 0, legendH = 0, legRowH = 17 * v.fontScale;
+    var legend = null;
     if (sel === 'g') {
       var seenT = {}, tOrder = [];
       for (var lt = 0; lt < nodes.length; lt++) {
@@ -1185,21 +1252,27 @@
         if (!seenT[kk]) { seenT[kk] = 1; tOrder.push(kk); }
       }
       tOrder.sort(function (a, b3) { return a - b3; });
-      ctx.font = v.fnt('500', 10);
-      var lx = 40, lrow = 0, maxLx = v.w - 40;
+      var legendItems = [];
       for (var li = 0; li < tOrder.length; li++) {
         var tid = tOrder[li];
         var tName = (v.topics[tid] !== undefined) ? v.topics[tid] : (tid + 1);
-        var lab = L(v, '主题 ', 'Topic ') + tName;
-        var cwL = 12 + ctx.measureText(lab).width + 18;
-        if (lx + cwL > maxLx && lx > 40) { lx = 40; lrow += 1; }
-        legendChips.push({ x: lx, row: lrow, text: lab, k: tid });
-        lx += cwL;
+        legendItems.push({
+          label: L(v, '主题 ', 'Topic ') + tName,
+          k: tid,
+          color: v.palette[tid % v.palette.length]
+        });
       }
-      legendRows = legendChips.length ? lrow + 1 : 0;
-      legendH = legendRows * legRowH;
+      if (legendItems.length) {
+        legend = legendBand(v, legendItems, 40, v.w - 40,
+                            { swatch: 'dot', fontSize: 10, gapX: 22, rowH: 22, padY: 7 });
+      }
     }
-    var b = box(v, 40, VIEW_TOP, 40, 14 + cap.h + 10 + (legendH ? legendH + 8 : 0));
+    var fsNw = v.fontScale || 1;
+    var legGapNw = 12 * fsNw;
+    var capGapNw = 10 * fsNw;
+    var legH = legend ? legend.height : 0;
+    var b = box(v, 40, VIEW_TOP, 40,
+                (legend ? legGapNw + legH + capGapNw : 12 * fsNw) + cap.h + 12);
     // 网坐标由 Python 端的力导向布局给出，中心不落在原点，跨度也不定。
     // 原来按原点居中、半径取半短边，小语料的图会缩在角落里，导出成静态图后
     // 四周全是空白，也没法再滚轮拉近。这里改成按节点包围盒适配，
@@ -1415,23 +1488,13 @@
     v.nwHit = { pts: pts, nodes: nodes, edges: edges, edgeGeo: edgeGeo,
                 hasSem: semOn, globalView: sel === 'g', topic: tint };
     drawLabels();
-    if (legendH) {
-      ctx.font = v.fnt('500', 10);
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      for (var lc = 0; lc < legendChips.length; lc++) {
-        var chip = legendChips[lc];
-        var ly = b.y + b.h + 10 + chip.row * legRowH + legRowH / 2;
-        ctx.fillStyle = v.palette[chip.k % v.palette.length];
-        ctx.beginPath();
-        ctx.arc(chip.x + 5, ly, 4.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = v.S.labelInk;
-        ctx.fillText(chip.text, chip.x + 13, ly);
-      }
-      drawCap(v, cap, b.x, b.y + b.h + 10 + legendH + 8);
+    if (legend) {
+      var lTopNw = b.y + b.h + legGapNw;
+      drawLegendPanel(v, legend, b.x, lTopNw, b.w, legend.height);
+      drawLegendBand(v, legend, lTopNw, { swatch: 'dot', fontSize: 10 });
+      drawCap(v, cap, b.x, lTopNw + legend.height + capGapNw);
     } else {
-      drawCap(v, cap, b.x, b.y + b.h + 12);
+      drawCap(v, cap, b.x, b.y + b.h + 12 * fsNw);
     }
   };
 

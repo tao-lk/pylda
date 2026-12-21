@@ -287,8 +287,10 @@ class TestQuickInterface(unittest.TestCase):
         # 补充视图的悬停与选中：命中表由视图脚本登记，主查看器只做坐标反变换与状态切换
         self.assertIn('V.hitAt = function (v, x, y) {', views)
         self.assertIn('v.simHit = null; v.clHit = null; v.dmHit = null; v.fsHit = null;', views)
-        # 全局共现网底部带主题颜色图例
-        self.assertIn('var legendChips = [], legendRows = 0, legendH = 0', views)
+        # 图例统一按实际字宽居中排布，各图复用同一块底板与文字绘制
+        self.assertIn('function legendBand(v, items, x0, x1, opts) {', views)
+        self.assertIn('function drawLegendPanel(v, band, x, y, w, h) {', views)
+        self.assertIn('function drawLegendBand(v, band, yTop, opts) {', views)
         # 共现主题子网的悬停按当前选中主题写，词的最强主题只在不同时另列一行
         self.assertIn('globalView: sel === \'g\', topic: tint', views)
         self.assertIn("L(v, '当前主题', 'Current topic ')", views)
