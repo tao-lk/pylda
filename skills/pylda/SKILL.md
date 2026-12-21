@@ -1,6 +1,6 @@
 ---
 name: pylda
-version: 0.2.35
+version: 0.2.36
 display_name: 主题建模与分析
 display_name_en: Topic Modeling and Analysis
 description: LDA主题建模与主题分析全流程。做LDA建模、主题词表、文档主题分布、主题相似度、层次聚类、文档分布、主题演变、词云、共现网络、主题评价与排序、指标融合诊断、主题情感结构与演化、构念映射、模糊集组态分析、政策文本PMC指数与曲面、文本地理空间统计，或统一调整出图语言、字体、字号、配色与尺寸时用pylda。已装gensim的项目改import即可复用。凡是用户提到pylda、pylda-topic、主题模型出图、LDAvis、主题图谱、QCA组态、fsQCA、主题情感、构念效度、PMC指数、政策文本编码、空间自相关与热点分析，都先读本文件
