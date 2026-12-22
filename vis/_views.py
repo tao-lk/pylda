@@ -287,6 +287,7 @@ def topic_flow(stage_models, stage_corpora=None, stage_shares=None, labels=None,
     if stage_corpora is not None:
         counts = [len(c) if c is not None else None for c in stage_corpora]
     return {"slices": labels or ["第 %d 段" % (i + 1) for i in range(n)],
+            "autoSlices": not labels,
             "counts": counts,
             "nodes": nodes,
             "links": out_links,
@@ -825,6 +826,7 @@ def _topic_flow_single(doc_topic_dists, time_slices=None, n_slices=4):
     """
     dt = np.asarray(doc_topic_dists, dtype="float64")
     n, k = dt.shape
+    auto_slices = time_slices is None
     if time_slices is None:
         edges = np.linspace(0, n, n_slices + 1).astype(int)
         labels = ["第 %d 段" % (i + 1) for i in range(n_slices)]
@@ -852,6 +854,7 @@ def _topic_flow_single(doc_topic_dists, time_slices=None, n_slices=4):
             if w >= 0.002:
                 links.append([t, i, i, round(float(w), 5), 1.0])
     return {"slices": labels,
+            "autoSlices": auto_slices,
             "counts": [int(len(g)) for g in groups],
             "nodes": nodes,
             "links": links,

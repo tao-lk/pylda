@@ -119,6 +119,21 @@ class TestViewsPayload(unittest.TestCase):
         self.assertEqual(views['flow']['mode'], 'aligned')
         self.assertTrue(views['meta']['flowAligned'])
 
+    def test_flow_auto_slice_flag_marks_generated_labels(self):
+        """自动生成的占位段名要打标记，前端才能按界面语言重写而不动用户标签。"""
+        single = self._views(flow_mode='single', n_slices=3)['flow']
+        self.assertTrue(single['autoSlices'])
+        n = len(common_texts)
+        explicit = self._views(flow_mode='single',
+                               time_slices=['早'] * (n // 2) + ['晚'] * (n - n // 2))['flow']
+        self.assertFalse(explicit['autoSlices'])
+        self.assertEqual(explicit['slices'], ['早', '晚'])
+        aligned = self._views(stage_models=[self.model])['flow']
+        self.assertTrue(aligned['autoSlices'])
+        named = self._views(stage_models=[self.model], stage_labels=['阶段甲'])['flow']
+        self.assertFalse(named['autoSlices'])
+        self.assertEqual(named['slices'], ['阶段甲'])
+
     def test_coherence_written_into_payload(self):
         scores = topic_coherence_scores(model=self.model, corpus=common_corpus,
                                         texts=common_texts,
@@ -297,6 +312,11 @@ class TestQuickInterface(unittest.TestCase):
         self.assertIn("L(v, '全模型最强主题', 'Strongest topic overall ')", views)
         self.assertIn('viewHitAt = function (sx, sy) {', plus)
         self.assertIn("self.cv.style.cursor = self.boxMode ? 'crosshair' : (vh ? 'pointer' : 'move');", plus)
+        # 中英切换覆盖到页面上容易漏掉的动态文案与工具属性
+        self.assertIn("L(v, cnt + ' 篇', cnt + ' docs')", views)
+        self.assertIn("L(v, '第 ' + (i + 1) + ' 段', 'Stage ' + (i + 1))", views)
+        self.assertIn('fontBtn.title = t.font;', plus)
+        self.assertIn('Viewer.prototype.flowSliceLabel = function (fl, t) {', plus)
 
 
 if __name__ == '__main__':

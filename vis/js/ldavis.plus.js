@@ -1681,6 +1681,8 @@
     var csv = this.root.querySelector('[data-act="csv"]');
     png.textContent = t.png;
     csv.textContent = t.csv;
+    var fontBtn = this.root.querySelector('[data-act="font"]');
+    if (fontBtn) { fontBtn.title = t.font; }
     this.root.querySelector('.ldv-lam').firstChild.textContent = t.lam + ' ';
     // 两个下拉框的选项名来自插件，切语言时按当前语言重写文字，不能重建 select 否则会丢选中态
     var sSel = this.root.querySelector('#ldv-style');
@@ -1729,6 +1731,7 @@
     }
     this.applyHead();
     this.renderTerms();
+    this.hideTip();
     this.draw();
   };
 
@@ -2136,10 +2139,18 @@
 
   // 演变：一行是某段的一个主题。主题号跨段不通用，认链要看 chain，
   // 同一条链在各段的编号与占比连起来就是「主题×时间段」
+  // 演变图未传标签时由载荷标记占位段名，切语言后按当前语言重写，用户标签保持原样
+  Viewer.prototype.flowSliceLabel = function (fl, t) {
+    var s = fl && fl.slices ? fl.slices[t] : null;
+    if ((fl && fl.autoSlices) || s == null) {
+      return this.lang === 'en' ? 'Stage ' + (t + 1) : '第 ' + (t + 1) + ' 段';
+    }
+    return s;
+  };
+
   Viewer.prototype.csv_flow = function () {
     var fl = (this.views.flow || {});
     var nodes = fl.nodes || [];
-    var slices = fl.slices || [];
     var cloud = (this.views.cloud && this.views.cloud.topics) || [];
     var head = ['slice_index', 'slice', 'topic_id', 'chain', 'share', 'top_terms'];
     var rows = [head];
@@ -2152,7 +2163,7 @@
         if (!words && cloud[nd.t]) {
           words = cloud[nd.t].slice(0, 2).map(function (x) { return x.t; }).join('·');
         }
-        rows.push([t, slices[t] != null ? slices[t] : '第' + (t + 1) + '段',
+        rows.push([t, this.flowSliceLabel(fl, t),
                    'T' + (nd.t + 1), 'C' + (nd.c + 1), nd.s, words || '']);
       }
     }

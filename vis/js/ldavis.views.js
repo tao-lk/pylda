@@ -12,6 +12,15 @@
   // 视图里的固定文案都过这一道，中英切换只改页面语言，不改数据
   function L(v, zh, en) { return v.lang === 'en' ? en : zh; }
 
+  // 演变图未传标签时由 Python 生成中文占位段名，切到英文后改按序号显示英文占位
+  function sliceText(v, fl, i) {
+    if (fl && fl.autoSlices) {
+      return L(v, '第 ' + (i + 1) + ' 段', 'Stage ' + (i + 1));
+    }
+    var s = fl && fl.slices ? fl.slices[i] : null;
+    return s == null ? '' : String(s);
+  }
+
   // 页签目录只管顺序，实际出哪几个看数据：演变、共现、词云都可能没算
   V.kinds = ['sim', 'cluster', 'docmap', 'flow', 'network', 'cloud'];
 
@@ -745,7 +754,7 @@
       ctx.font = v.fnt('500', 11);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
-      ctx.fillText(String(slices[0]), bx + bw / 2, bot + 10);
+      ctx.fillText(sliceText(v, fl, 0), bx + bw / 2, bot + 10);
       drawLegendPanel(v, legend, x0 - 10 * fsFlow, legTop,
                       (x1 - x0) + 20 * fsFlow, legend.height);
       drawLegendBand(v, legend, legTop, { swatch: 'box', fontSize: 10 });
@@ -806,7 +815,8 @@
     var lines = [];
     for (var j2 = 0; j2 <= k; j2++) { lines.push(curve(bounds[j2])); }
     v.fsHit = { single: false, x0: x0, x1: x1, top: top, bot: bot, hgt: hgt, xs: xs,
-                bounds: bounds, n: n, k: k, nodes: nodes, slices: slices };
+                bounds: bounds, n: n, k: k, nodes: nodes, slices: slices,
+                autoSlices: fl.autoSlices };
     // 悬停或选中的色带保持原饱和度，其余色带压淡，窄带叠在一起时也能认出哪条亮着
     var hotFs = -1, hotFsSel = false;
     if (!v.exportMode) {
@@ -923,7 +933,7 @@
     }
     for (var si = 0; si < n; si++) {
       if (si % every !== 0 && si !== n - 1) { continue; }
-      var nm = String(slices[si]);
+      var nm = sliceText(v, fl, si);
       if (nm.length > 10) { nm = nm.slice(0, 10); }
       ctx.fillStyle = v.S.labelInk;
       ctx.font = v.fnt('500', 11);
@@ -932,7 +942,7 @@
       if (cnt !== undefined && cnt !== null) {
         ctx.fillStyle = v.S.muted;
         ctx.font = v.fnt('400', 10);
-        ctx.fillText(cnt + ' 篇', xi(si), bot + 10 + 15 * v.fontScale);
+        ctx.fillText(L(v, cnt + ' 篇', cnt + ' docs'), xi(si), bot + 10 + 15 * v.fontScale);
       }
     }
     drawCap(v, cap, area.x, legTop + legend.height + capGap);
@@ -1171,12 +1181,12 @@
       ctx.font = v.fnt('500', 11);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'top';
-      ctx.fillText(slices[c], x + colW / 2, b.y + b.h + 8);
+      ctx.fillText(sliceText(v, fl, c), x + colW / 2, b.y + b.h + 8);
       var cnt = fl.counts && fl.counts[c];
       if (cnt !== undefined && cnt !== null) {
         ctx.fillStyle = v.S.muted;
         ctx.font = v.fnt('400', 10);
-        ctx.fillText(cnt + ' 篇', x + colW / 2, b.y + b.h + 8 + 15 * v.fontScale);
+        ctx.fillText(L(v, cnt + ' 篇', cnt + ' docs'), x + colW / 2, b.y + b.h + 8 + 15 * v.fontScale);
       }
     }
     var skNodes = [], skXs = [];
@@ -1191,6 +1201,7 @@
       skNodes.push(sl);
     }
     v.skHit = { xs: skXs, nodes: skNodes, links: linkHits, slices: slices,
+                autoSlices: fl.autoSlices,
                 born: bornM, died: diedM };
     drawCap(v, cap, b.x, b.y + b.h + labH + 10);
   };
@@ -1901,7 +1912,7 @@
           var code2 = (nd2.p === undefined ? j2 : nd2.p);
           return { key: 'fs:' + j2,
                    html: tipHtml('T' + code2,
-                     [String(fs.slices[si]) + L(v, ' 占比 ', ' share ') +
+                     [sliceText(v, fs, si) + L(v, ' 占比 ', ' share ') +
                       ((nd2.s || 0) * 100).toFixed(1) + '%']) };
         }
       }
@@ -1972,7 +1983,7 @@
             else if (sk.died[ky]) { rowsS.push(L(v, '下段消亡', 'Ends after this stage')); }
             else if (c2 > 0) { rowsS.push(L(v, '延续自上一段', 'Continued from previous stage')); }
             return { key: 'sk-n:' + c2 + ':' + t3,
-                     html: tipHtml(String(sk.slices[c2]) + ' · ' + L(v, '主题 ', 'Topic ') +
+                     html: tipHtml(sliceText(v, sk, c2) + ' · ' + L(v, '主题 ', 'Topic ') +
                                    (sn.t + 1) + (sn.wd ? ' ' + sn.wd : ''), rowsS) };
           }
         }
@@ -1991,7 +2002,7 @@
           var dtxt = dst ? ('T' + (dst.t + 1) + (dst.wd ? ' ' + dst.wd : '')) : ('T' + (lk.j + 1));
           return { key: 'sk-l:' + lk.e,
                    html: tipHtml(stxt + ' → ' + dtxt,
-                     [String(sk.slices[lk.c]) + ' → ' + String(sk.slices[lk.c + 1]),
+                     [sliceText(v, sk, lk.c) + ' → ' + sliceText(v, sk, lk.c + 1),
                       L(v, '流量占比 ', 'Band share ') + (lk.weight * 100).toFixed(1) + '%',
                       L(v, '对齐相似度 ', 'Alignment similarity ') + Number(lk.sim).toFixed(3)]) };
         }
