@@ -783,6 +783,24 @@ def test_plot_surface3d_footer_style_params():
         plt.close(f)
 
 
+def test_plot_surface3d_footer_sits_under_dim_table():
+    """三维图有左栏分表时，维度对照排在分表下方，画布底边不再被拉长。"""
+    import matplotlib.pyplot as plt
+
+    schema = pmc.variable_table(_small_schema(dims=9))
+    mat = pd.DataFrame(1, index=['d1'], columns=schema['var_id'])
+    scores = pmc.score_table(mat, schema)
+    fig, _ = pmc.plot_surface3d(scores, doc='d1')
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    foot = [t for t in fig.texts if t.get_text().startswith('X1 ')][0]
+    foot_box = foot.get_window_extent(renderer)
+    table_box = fig.axes[-1].get_window_extent(renderer)
+    assert foot_box.x0 >= table_box.x0 and foot_box.x1 <= table_box.x1
+    assert foot_box.y1 <= table_box.y0
+    plt.close(fig)
+
+
 def test_plot_radar_compare_styles_and_selection():
     """多政策雷达自动区分颜色线型标记，可按 docs 选子集并生成图例。"""
     import matplotlib.pyplot as plt
@@ -811,6 +829,30 @@ def test_plot_radar_compare_styles_and_selection():
         pmc.plot_radar_compare(scores, docs=['missing'])
     plt.close(fig)
     plt.close(fig2)
+
+
+def test_plot_radar_layout_keeps_legend_and_title_close():
+    """对比雷达图例放到圆下方居中，标题贴住顶部维度标签，不留大块空白。"""
+    import matplotlib.pyplot as plt
+
+    plt.close('all')
+    schema = pmc.variable_table(_small_schema(dims=9))
+    mat = pd.DataFrame(1, index=['d1', 'd2', 'd3'], columns=schema['var_id'])
+    scores = pmc.score_table(mat, schema)
+    fig, ax = pmc.plot_radar_compare(scores, docs=['d1', 'd2', 'd3'])
+    fig.canvas.draw()
+    renderer = fig.canvas.get_renderer()
+    box = ax.get_window_extent(renderer)
+    leg = fig.legends[0].get_window_extent(renderer)
+    assert leg.y1 < box.y0
+    assert abs((leg.x0 + leg.x1) / 2.0
+               - (fig.bbox.x0 + fig.bbox.x1) / 2.0) < 2.0
+    top = max(lab.get_window_extent(renderer).y1 for lab in ax.get_xticklabels()
+              if lab.get_text())
+    title = ax.title.get_window_extent(renderer)
+    assert title.y0 > top
+    assert title.y0 - top < 14.0 * fig.dpi / 72.0
+    plt.close(fig)
 
 
 def test_plot_radar_draws_text_above_data():

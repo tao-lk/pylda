@@ -293,9 +293,9 @@ by_dim = pmc.agreement_table(pooled, schema, by='dim_id')
 | `plot_scores(scores)` | 文档乘维度热力图 | `order`、`annotate`、`names`、`footnote_size`、`footnote_color` | 行按指数降序，列按理论顺序不排。`names=True` 在轴下给编号与维度名对照，默认按轴宽折行居中，深色主文字，可用 `footnote_size`、`footnote_color` 直接调，不必外部后处理 |
 | `plot_pmc(graded)` | 指数条形 | `ref`、`xlim`、`annotate` | 条从 0 起，三条分级线按维度数换算，维度数不一致时自动关线 |
 | `plot_surface(scores, doc='S1')` | 单文档 3×3 二维曲面 | `cmap`、`cbar`、`annotate` | 行自上而下 X1 到 X3，列以 X1、X4、X7 起头。0.5 为中性色 |
-| `plot_surface3d(scores, doc='S1')` | 单文档三维曲面 | `table`、`subtitle`、`panel`、`labels`、`label_id`、`mesh`、`floor`、`levels`、`view`、`faceted`、`elev`、`azim`、`factor`、`contour`、`footer`、`footer_size`、`footer_color`、`total_order` | 格点打点保留可核对位置，双三次插值只影响呈现。`zlim` 固定 0 到 1 才能跨文档比。默认左栏带九维分表、标题下行带指数与等级、右缘色条竖排，九个格点始终挂维度编号，`faceted=True` 时返回 `(figure, axes列表)`；底部维度行默认深色主文字，窄画布折行，`footer_size` 与 `footer_color` 可直接调；十维体系可把九个可视化维度传给 `order`、全部维度传给 `total_order`，隐藏维度不画但仍计入指数与等级 |
+| `plot_surface3d(scores, doc='S1')` | 单文档三维曲面 | `table`、`subtitle`、`panel`、`labels`、`label_id`、`mesh`、`floor`、`levels`、`view`、`faceted`、`elev`、`azim`、`factor`、`contour`、`footer`、`footer_size`、`footer_color`、`total_order` | 格点打点保留可核对位置，双三次插值只影响呈现。`zlim` 固定 0 到 1 才能跨文档比。默认左栏带九维分表、标题下行带指数与等级、右缘色条竖排，九个格点始终挂维度编号，`faceted=True` 时返回 `(figure, axes列表)`；维度名行默认深色主文字，带分表时排在左栏下方，无分表时放图底，窄画布折行，`footer_size` 与 `footer_color` 可直接调；十维体系可把九个可视化维度传给 `order`、全部维度传给 `total_order`，隐藏维度不画但仍计入指数与等级 |
 | `plot_radar(scores, doc='S1')` | 九维雷达 | `values`、`labels`、`fill`、`labelpad` | 径向固定 0 到 1，不按最大值缩放，否则单份永远满格 |
-| `plot_radar_compare(scores, docs=...)` | 多政策雷达对比 | `docs`、`order`、`fill`、`legend`、`markers`、`values`、`labelpad` | 多份政策叠在一张极坐标图上，自动分配分类颜色、实线虚线点划线点线与顶点标记，右侧图例列出政策；`docs` 缺省取全部，未知编号报错；多条填充默认关闭，避免叠色遮线 |
+| `plot_radar_compare(scores, docs=...)` | 多政策雷达对比 | `docs`、`order`、`fill`、`legend`、`markers`、`values`、`labelpad` | 多份政策叠在一张极坐标图上，自动分配分类颜色、实线虚线点划线点线与顶点标记，自建画布时图例在圆下方横排居中列出政策；`docs` 缺省取全部，未知编号报错；多条填充默认关闭，避免叠色遮线 |
 | `plot_compare(cmp['table'])` | 精确率召回率 F1 分组条形 | `annotate` | 三项一起画，单看任一项都能被操纵 |
 
 常用组合：
@@ -325,8 +325,8 @@ pmc.plot_radar_compare(scores, docs=['S1', 'S2', 'S3', 'S4'])
 - 多份政策比较用 `faceted=True`：两列排布，各格标题带指数与等级，面板字母在左上，九维名只在末格下方写一次，色条共享一条
 - 三维曲面嵌进子图时 `footer='auto'` 不列九维名，避免多张子图把同一行字叠印；`table=False` 关掉分表，避免小格塞不下
 - 热力图对照行与三维底部维度行都按画布宽度折行居中，默认字号接近基准字号、颜色取主文字色；外部按 `X1 ` 前缀查找唯一文本对象的旧后处理仍可运行
-- 雷达图维度名是四字时 `labelpad` 要放大，`subplots_adjust` 留边，否则字被右边界切
-- 多份政策比较维度差异用 `plot_radar_compare`，每份政策自动分配颜色、实线虚线点划线点线与顶点标记，图例在右侧；`docs` 可按指定顺序选出政策子集
+- 雷达图维度名是四字时靠 `labelpad` 调圆周间距，自建画布会按维度名宽度预留侧边距，标题与图例位置自动贴合
+- 多份政策比较维度差异用 `plot_radar_compare`，每份政策自动分配颜色、实线虚线点划线点线与顶点标记，图例在圆下方横排居中；`docs` 可按指定顺序选出政策子集
 - 十维体系可配九维曲面，`order` 决定九个显示维度，`total_order` 传完整十个维度，隐藏维度仍进入指数与等级计算；不传 `total_order` 时沿用旧版九维口径
 - 中英双语报告出两套图，不在图内混排
 

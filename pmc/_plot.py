@@ -193,7 +193,7 @@ def _scale():
 
 
 def _fig_footnote(fig, dims, dim_names, size, color, y=0.022, linespacing=1.45,
-                  max_width=None, per_line=None):
+                  max_width=None, per_line=None, x=0.5, ha='center'):
     """画布底部的维度编号与名称行，窄画布自动折行。"""
     if per_line is None:
         per_line = max(1, len(dims))
@@ -204,7 +204,7 @@ def _fig_footnote(fig, dims, dim_names, size, color, y=0.022, linespacing=1.45,
     if not rows:
         return None, 0
     text = _footnote_text(rows)
-    t = fig.text(0.5, y, text, ha='center', va='bottom', fontsize=size,
+    t = fig.text(x, y, text, ha=ha, va='bottom', fontsize=size,
                  color=color, linespacing=linespacing,
                  fontproperties=_font(size))
     return t, len(rows)
@@ -563,10 +563,14 @@ def _draw3d(ax, grid, dims, conf, sz, opts, lang, label_offset):
     return surf
 
 
-def _colorbar3d(fig, mappable, ax, conf, sz, lang, own_fig=True):
-    cb = fig.colorbar(mappable, ax=ax, fraction=0.030 if own_fig else 0.040,
-                      pad=0.105 if own_fig else 0.13,
-                      shrink=0.58 if own_fig else 0.46, aspect=20)
+def _colorbar3d(fig, mappable, ax, conf, sz, lang, own_fig=True, cax=None):
+    if cax is None:
+        cb = fig.colorbar(mappable, ax=ax, fraction=0.030 if own_fig else 0.040,
+                          pad=0.105 if own_fig else 0.13,
+                          shrink=0.58 if own_fig else 0.46, aspect=20)
+    else:
+        # 自建画布单独划出色条轴，避免 colorbar 反向压缩三维轴导致上下留白
+        cb = fig.colorbar(mappable, cax=cax)
     cb.ax.tick_params(labelsize=sz['small'], length=2, width=0.6)
     for lab in cb.ax.get_yticklabels():
         lab.set_fontproperties(_font(sz['small']))
@@ -689,7 +693,8 @@ def plot_surface3d(scores, doc=None, order=None, ax=None, cmap=None,
     label_offset : float
         坐标轴刻度标签离轴的间距。
     footer : {'auto', True, False}
-        是否在图底列出九个维度名。auto 只在函数自建画布时列。
+        是否列出九个维度名。auto 只在函数自建画布时列；带左侧分表时
+        排在分表下方，否则放在图底。
     table : bool
         是否画左上角九维分表。拼版每格不画，避免压住曲面。
     labels : bool, optional
@@ -802,7 +807,7 @@ def plot_surface3d(scores, doc=None, order=None, ax=None, cmap=None,
         if table:
             ax = fig.add_axes([0.30, ax_bottom, 0.56, ax_height], projection='3d')
             # 分表下移一点，给上方标题与副标题留出完整行高
-            banner = [0.025, 0.50, 0.26, 0.30]
+            banner = [0.025, 0.52, 0.26, 0.28]
         else:
             ax = fig.add_axes([0.05, ax_bottom, 0.80, ax_height], projection='3d')
     else:
@@ -822,11 +827,17 @@ def plot_surface3d(scores, doc=None, order=None, ax=None, cmap=None,
 
     surf = _draw3d(ax, grid, dims, conf, sz, opts, lang, label_offset)
     if colorbar:
-        _colorbar3d(fig, surf, ax, conf, sz, lang, own_fig=own_fig)
+        cax = None
+        if own_fig:
+            # 色条另起一轴，不压缩三维轴；高度取三维轴大半，垂直居中
+            p = ax.get_position()
+            cax = fig.add_axes([p.x1 + 0.026, p.y0 + p.height * 0.20,
+                                0.018, p.height * 0.62])
+        _colorbar3d(fig, surf, ax, conf, sz, lang, own_fig=own_fig, cax=cax)
     head = title if title is not None else '%s %s' % (
         _style.t('pmc.surface3d', lang), label)
-    # 主副标题都按色条收边后的轴包围盒定位：三维轴会按等比例居中收缩，
-    # 色条再把轴宽让出一截，用收缩前的位置标题会离曲面很远
+    # 主副标题都按三维轴实际包围盒定位，三维轴会按等比例居中收缩，
+    # 用收缩前的位置标题会离曲面很远
     ax.set_title('')
     pos = ax.get_position()
     fig.text(pos.x0 + pos.width / 2.0, pos.y1 + 0.048, head, ha='center',
@@ -851,10 +862,23 @@ def plot_surface3d(scores, doc=None, order=None, ax=None, cmap=None,
                  fontproperties=_font(sz['label']))
 
     if names and show_footer:
-        # 九个维度名贴在三根轴上必然互相压，统一放图底按宽折行
-        _fig_footnote(fig, dims, names, note_size, note_color, y=0.022,
-                      max_width=fig.get_figwidth() * 72.0 * 0.92,
-                      per_line=len(dims))
+        # 有左栏分表时维度对照跟着分表排在左栏下方，利用曲面左侧本来就
+        # 空出来的位置，画布底边随即收紧；没有分表才在整幅图底部居中排
+        if table and banner is not None:
+            bx, by, bw, bh = banner
+            max_w = bw * fig.get_figwidth() * 72.0 * 0.94
+            rows = _footnote_rows(dims, names, note_size * _scale(),
+                                  max_width=max_w, per_line=len(dims))
+            foot_h = len(rows) * note_size * _scale() * 1.45
+            foot_y = max(0.02, by - 0.018 - foot_h / (fig.get_figheight() * 72.0))
+            _fig_footnote(fig, dims, names, note_size, note_color, y=foot_y,
+                          max_width=max_w, per_line=len(dims),
+                          x=bx + bw / 2.0, ha='center')
+        else:
+            # 九个维度名贴在三根轴上必然互相压，统一放图底按宽折行
+            _fig_footnote(fig, dims, names, note_size, note_color, y=0.022,
+                          max_width=fig.get_figwidth() * 72.0 * 0.92,
+                          per_line=len(dims))
     return fig, ax
 
 
@@ -915,12 +939,23 @@ def plot_radar(scores, doc=None, order=None, ax=None, title=None,
     if ax is None:
         fig = _plt().figure(figsize=figsize)
         fig.set_dpi(_style.cfg()['dpi'])
-        ax = fig.add_subplot(111, polar=True)
-        # 极坐标的刻度标签画在轴框外，默认边距下水平方向的四字维度名
-        # 会被画布右边缘切掉半个字，这里先让出左右侧栏
-        fig.subplots_adjust(left=0.17, right=0.83, top=0.84, bottom=0.12)
+        fig_w, fig_h = fig.get_size_inches()
+        label_list = ['%s %s' % (d, names.get(d, '')) if names.get(d) else d
+                      for d in dims] if labels else [''] * len(dims)
+        max_em = max([_text_em(s) for s in label_list] or [0.0])
+        # 标签字号与间距固定按点算，留白也跟着按点算，换画布尺寸不跑位
+        side_in = min(0.22 * fig_w,
+                      (labelpad + max_em * sz['tick'] * 0.95 + 4.0) / 72.0)
+        title_pad = 6.0
+        top_in = (title_pad + sz['title'] * 1.25 + 4.0) / 72.0
+        bottom_in = (labelpad + sz['tick'] * 1.15 + 4.0) / 72.0
+        diam = max(1.2, min(fig_w - 2.0 * side_in,
+                            fig_h - top_in - bottom_in))
+        ax = fig.add_axes([(fig_w - diam) / 2.0 / fig_w, bottom_in / fig_h,
+                           diam / fig_w, diam / fig_h], polar=True)
     else:
         fig = ax.figure
+        title_pad = 42
     if dpi:
         fig.set_dpi(dpi)
 
@@ -972,9 +1007,9 @@ def plot_radar(scores, doc=None, order=None, ax=None, title=None,
 
     head = title if title is not None else '%s %s' % (
         _style.t('pmc.radar', lang), docs[target])
-    # 极坐标的顶部维度标签从圆外伸出，标题 pad 给少了会被它压住
+    # 极坐标的顶部维度标签从圆外伸出，标题由轴自动避开标签再留一点小间距
     ax.set_title(head, fontproperties=_font(sz['title'], 'bold'),
-                 color=conf['ink'], pad=42, zorder=12)
+                 color=conf['ink'], pad=title_pad, zorder=12)
     return fig, ax
 
 
@@ -1018,7 +1053,7 @@ def plot_radar_compare(scores, docs=None, order=None, ax=None, title=None,
     title : str, optional
         缺省为当前语言的“PMC雷达图对比”。
     figsize : tuple
-        自建画布尺寸，多政策时右侧预留图例栏。
+        自建画布尺寸，多政策时在圆下方横向排布图例。
     fill : float
         每条曲线填充透明度，缺省0不填充，避免多条半透明面叠在一起。
     gridlines : int
@@ -1065,16 +1100,41 @@ def plot_radar_compare(scores, docs=None, order=None, ax=None, title=None,
     names = _names_of(table)
 
     own_fig = ax is None
+    leg_cols = 0
+    leg_y = 0.0
     if own_fig:
         fig = _plt().figure(figsize=figsize)
         fig.set_dpi(_style.cfg()['dpi'])
-        ax = fig.add_subplot(111, polar=True)
+        fig_w, fig_h = fig.get_size_inches()
+        label_list = ['%s %s' % (d, names.get(d, '')) if names.get(d) else d
+                      for d in dims] if labels else [''] * len(dims)
+        max_em = max([_text_em(s) for s in label_list] or [0.0])
+        side_in = min(0.22 * fig_w,
+                      (labelpad + max_em * sz['tick'] * 0.95 + 4.0) / 72.0)
+        title_pad = 6.0
+        top_in = (title_pad + sz['title'] * 1.25 + 4.0) / 72.0
+        bottom_label_in = (labelpad + sz['tick'] * 1.15 + 4.0) / 72.0
         if legend:
-            fig.subplots_adjust(left=0.13, right=0.57, top=0.86, bottom=0.10)
+            # 图例移到圆下方横排，多系列按每行最多四个折行
+            leg_cols = len(selected) if len(selected) <= 4 else 3
+            leg_rows = int(np.ceil(len(selected) / float(leg_cols)))
+            leg_h = (leg_rows * (sz['small'] * 1.65 + 4.0) + 4.0) / 72.0
+            bottom_in = bottom_label_in + 0.06 + leg_h
         else:
-            fig.subplots_adjust(left=0.17, right=0.83, top=0.84, bottom=0.12)
+            leg_h = 0.0
+            bottom_in = bottom_label_in + 0.04
+        avail_w = max(1.2, fig_w - 2.0 * side_in)
+        avail_h = max(1.2, fig_h - top_in - bottom_in)
+        # 横向对比图给圆形定一个宽度上限，避免为了填满宽画布把图撑得散
+        cap = fig_w * (0.48 if legend else 0.56)
+        diam = max(1.2, min(avail_w, avail_h, cap))
+        x0 = (fig_w - diam) / 2.0 / fig_w
+        y0 = bottom_in / fig_h
+        ax = fig.add_axes([x0, y0, diam / fig_w, diam / fig_h], polar=True)
+        leg_y = (y0 * fig_h - bottom_label_in - 0.03) / fig_h
     else:
         fig = ax.figure
+        title_pad = 42
     if dpi:
         fig.set_dpi(dpi)
 
@@ -1129,10 +1189,12 @@ def plot_radar_compare(scores, docs=None, order=None, ax=None, title=None,
     if legend:
         handles, texts = ax.get_legend_handles_labels()
         if own_fig:
-            leg = fig.legend(handles, texts, loc='center left',
-                             bbox_to_anchor=(0.69, 0.5), frameon=False,
-                             prop=_font(sz['small']), labelspacing=0.6,
-                             handlelength=2.6, borderaxespad=0.0)
+            leg = fig.legend(handles, texts, loc='upper center',
+                             bbox_to_anchor=(0.5, leg_y), ncol=leg_cols,
+                             frameon=False, prop=_font(sz['small']),
+                             labelspacing=0.4, handlelength=2.4,
+                             handletextpad=0.6, columnspacing=1.8,
+                             borderaxespad=0.0)
         else:
             leg = ax.legend(handles, texts, loc='center left',
                             bbox_to_anchor=(1.12, 0.5), frameon=False,
@@ -1143,7 +1205,7 @@ def plot_radar_compare(scores, docs=None, order=None, ax=None, title=None,
 
     head = title if title is not None else _style.t('pmc.radar_compare', lang)
     ax.set_title(head, fontproperties=_font(sz['title'], 'bold'),
-                 color=conf['ink'], pad=42, zorder=12)
+                 color=conf['ink'], pad=title_pad, zorder=12)
     return fig, ax
 
 
