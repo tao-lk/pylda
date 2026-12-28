@@ -1,6 +1,6 @@
 ---
 name: pylda
-version: 0.2.38
+version: 0.2.39
 display_name: 主题建模与分析
 display_name_en: Topic Modeling and Analysis
 description: LDA主题建模与主题分析全流程。做LDA建模、主题词表、文档主题分布、主题相似度、层次聚类、文档分布、主题演变、词云、共现网络、主题评价与排序、指标融合诊断、主题情感结构与演化、构念映射、模糊集组态分析、政策文本PMC指数与曲面、文本地理空间统计，或统一调整出图语言、字体、字号、配色与尺寸时用pylda。已装gensim的项目改import即可复用。凡是用户提到pylda、pylda-topic、主题模型出图、LDAvis、主题图谱、QCA组态、fsQCA、主题情感、构念效度、PMC指数、政策文本编码、空间自相关与热点分析，都先读本文件
@@ -135,7 +135,7 @@ pylda.reset_theme()                             # 回到模块默认
 
 | 名称 | 用途 |
 |---|---|
-| `default` | 屏幕阅读与网页，主色序列为深绿、暗金、砖红、靛蓝 |
+| `default` | 屏幕阅读与网页，分类色为 Okabe-Ito 色觉友好序列，连续量默认 viridis |
 | `paper` | 黑白印刷与投稿，弱对比、细线宽 |
 | `muted` | 低饱和，适合多图并排不抢视觉 |
 | `dark` | 深色底，演示文稿用 |
@@ -665,7 +665,7 @@ core = qca.core_conditions(pars, inter)
 - `solution_membership` 用模糊并交算每条解的隶属度，可用来画解的散点
 - 0.2.11 修过一个最小覆盖的支配消解缺陷：两个素蕴含项覆盖同一组正目标时互相支配、双双被删，`cover` 清空后抛 `ValueError: max() arg is an empty sequence`。0.2.11 起等价项按字典序保留一个。遇到这个报错先升版本，不要改数据绕过
 - `plot_xy` 把一致性、覆盖度、一致区例数与条件高且结果高的例数写在小图标题里，x 接近 0 那一列的点不会被遮。多面板传 `quadrants=False` 关掉四角注记
-- `plot_solution` 按解隶属度 0.5 分实心与空心，右下角列解项清单，`terms_max` 控制列几项。两张图按扁比例出图，方形画布会留出大片空三角
+- `plot_solution` 按解隶属度 0.5 分实心与空心，图例置于坐标区右下方，解项清单列在图下方左侧，`terms_max` 控制列几项。两张图按扁比例出图，方形画布会留出大片空三角
 
 ## 十二、政策文本 PMC
 
