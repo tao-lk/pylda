@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
 """情感结构、差异与演化的六张图。
 
-配色沿用评价层的红绿灰三分：正面绿、负面红、中性灰。词云依赖
-wordcloud，其余只依赖 matplotlib。所有函数都接受现成的 ax，方便
-拼版；不给 ax 时各自建画布并返回坐标轴，词云与差异图返回的是多轴
-数组，调用方按返回值决定后续操作。
+配色走主题层：正面取分类首色，负面取第四个分类色，中性取辅助灰，
+    paper 档自动落成灰阶，不靠红绿一对颜色作为唯一区分线索。词云依赖
+    wordcloud，其余只依赖 matplotlib。所有函数都接受现成的 ax，方便
+    拼版；不给 ax 时各自建画布并返回坐标轴，词云与差异图返回的是多轴
+    数组，调用方按返回值决定后续操作。
 """
 
 import os
@@ -14,9 +15,11 @@ import numpy as np
 from .. import _style
 from .._draw import matrix_text_color
 
-POS = '#4C9A6A'
-NEG = '#C0504D'
-NEU = '#9AA0A6'
+# 默认极性色沿用色觉友好组合；具体出图时仍按当前 style 取，
+# 让 paper 档能落回灰阶，不让红绿成为唯一区分线索
+POS = '#0072B2'
+NEG = '#D55E00'
+NEU = '#8A8A8A'
 
 
 def _plt():
@@ -33,11 +36,9 @@ def _size(fontsize=None):
 
 
 def _palette(style=None):
-    """三分配色跟随主题，paper 档退成灰阶以免印刷后红绿难分。"""
+    """正面、中性、负面三色随主题走。"""
     conf = _style.colors(style)
-    if (style or _style.get_theme()['style']) == 'paper':
-        return POS, NEU, NEG
-    return POS, NEU, NEG
+    return conf['categorical'][0], conf['muted'], conf['categorical'][3]
 
 
 def _cjk_font_path():
@@ -156,7 +157,8 @@ def plot_sentiment_cloud(tokenized, labels, positive=1, negative=-1, neutral=0,
     title_map = {'pos': _style.t('sent.cloud.pos', lang),
                  'neg': _style.t('sent.cloud.neg', lang),
                  'neu': _style.t('sent.cloud.neu', lang)}
-    color_map = {'pos': POS, 'neg': NEG, 'neu': NEU}
+    pos_c, neu_c, neg_c = _palette(style)
+    color_map = {'pos': pos_c, 'neg': neg_c, 'neu': neu_c}
 
     n = len(panels)
     if figsize is None:
@@ -227,7 +229,8 @@ def plot_sentiment_hist(score, bins=24, fit='auto', neutral_band=0.0,
 
     conf = _style.colors(style)
     sz = _size(fontsize)
-    color = color or conf['categorical'][3]
+    pos_c, neu_c, neg_c = _palette(style)
+    color = color or pos_c
 
     s = np.asarray(score, dtype=float).ravel()
     s = s[np.isfinite(s)]
@@ -264,7 +267,7 @@ def plot_sentiment_hist(score, bins=24, fit='auto', neutral_band=0.0,
                                 _style.t('sent.fit', lang))
             if fit == 'auto':
                 label += (' ' if joiner else '，') + _style.t('sent.auto', lang)
-            ax.plot(xs, np.where(np.isfinite(ys), ys, np.nan), color=NEG,
+            ax.plot(xs, np.where(np.isfinite(ys), ys, np.nan), color=neg_c,
                     linewidth=1.8, label=label if fit_label else None)
             top = max(top, float(np.nanmax(ys[np.isfinite(ys)])))
         info.update({
@@ -274,7 +277,7 @@ def plot_sentiment_hist(score, bins=24, fit='auto', neutral_band=0.0,
         })
 
     if neutral_band and neutral_band > 0:
-        ax.axvspan(0.5 - neutral_band, 0.5 + neutral_band, color=NEU, alpha=0.12,
+        ax.axvspan(0.5 - neutral_band, 0.5 + neutral_band, color=neu_c, alpha=0.12,
                    linewidth=0)
         ax.text(0.5, 0.03, _style.t('sent.band', lang),
                 transform=ax.get_xaxis_transform(), ha='center', va='bottom',
@@ -345,6 +348,7 @@ def plot_topic_pie(profile, min_docs=1, ax=None, figsize=None, title=True,
     """
     plt = _plt()
     conf = _style.colors(style)
+    pos_c, neu_c, neg_c = _palette(style)
     sz = _size(fontsize)
     title_fontsize = sz['title'] if title_fontsize is None else float(title_fontsize)
     table = profile.reset_index(drop=True)
@@ -391,12 +395,12 @@ def plot_topic_pie(profile, min_docs=1, ax=None, figsize=None, title=True,
                       fontsize=sz['annot'], fontproperties=_style.font(sz['annot']))
             ax_i.axis('off')
             continue
-        wedges, _txt = ax_i.pie(vals, colors=[POS, NEU, NEG], startangle=90,
+        wedges, _txt = ax_i.pie(vals, colors=[pos_c, neu_c, neg_c], startangle=90,
                                 counterclock=False,
                                 wedgeprops=dict(width=0.42, edgecolor='white', linewidth=1.2))
         net = r['net'] if np.isfinite(r['net']) else 0.0
         ax_i.text(0, 0, '%+.2f' % net, ha='center', va='center', fontsize=sz['value'],
-                  color=POS if net >= 0 else NEG,
+                  color=pos_c if net >= 0 else neg_c,
                   fontproperties=_style.font(sz['value'], 'bold'))
         if title:
             ax_i.set_title('%s  n=%.0f' % (r['name'], r['n']), fontsize=title_fontsize,
@@ -409,9 +413,9 @@ def plot_topic_pie(profile, min_docs=1, ax=None, figsize=None, title=True,
 
     from matplotlib.patches import Patch as _Patch
 
-    handles = [_Patch(facecolor=POS, label=_style.t('sent.pos', lang)),
-               _Patch(facecolor=NEU, label=_style.t('sent.neu', lang)),
-               _Patch(facecolor=NEG, label=_style.t('sent.neg', lang))]
+    handles = [_Patch(facecolor=pos_c, label=_style.t('sent.pos', lang)),
+               _Patch(facecolor=neu_c, label=_style.t('sent.neu', lang)),
+               _Patch(facecolor=neg_c, label=_style.t('sent.neg', lang))]
     fig.legend(handles=handles, loc='lower center', ncol=3, frameon=False,
                prop=_style.font(sz['legend']), bbox_to_anchor=(0.5, -0.01))
     # 顶部留出 4% 给总标题，否则总标题会压住第一行的面板标题
@@ -441,6 +445,7 @@ def plot_sentiment_diff(profile, test=None, sort_by='net', figsize=(11.0, 4.6),
 
     conf = _style.colors(style)
     sz = _size(fontsize)
+    pos_c, neu_c, neg_c = _palette(style)
     cmap = cmap or conf['div']
     cat_cn = {'pos': _style.t('sent.pos', lang), 'neu': _style.t('sent.neu', lang),
               'neg': _style.t('sent.neg', lang)}
@@ -461,7 +466,7 @@ def plot_sentiment_diff(profile, test=None, sort_by='net', figsize=(11.0, 4.6),
 
     names = table['name'].astype(str).tolist()
     left = np.zeros(len(table))
-    for j, (key, color) in enumerate(zip(cols, [POS, NEU, NEG])):
+    for j, (key, color) in enumerate(zip(cols, [pos_c, neu_c, neg_c])):
         ax_bar.barh(names, share[:, j], left=left, color=color, height=0.62,
                     edgecolor='none', label=cat_cn[key])
         left += share[:, j]
@@ -576,8 +581,11 @@ def plot_sentiment_trend(trend, names=None, key='net', ax=None, figsize=(8.0, 4.
 
     periods = list(dict.fromkeys(trend['period'].astype(str).tolist()))
     x = {p: i for i, p in enumerate(periods)}
-    cmap = cmap or 'tab10'
-    cmap = plt.get_cmap(cmap) if hasattr(plt, 'get_cmap') else plt.cm.get_cmap(cmap)
+    if cmap is not None:
+        cmap_obj = plt.get_cmap(cmap) if hasattr(plt, 'get_cmap') else plt.cm.get_cmap(cmap)
+    else:
+        cmap_obj = None
+    series = _style.series_styles(trend['topic'].nunique(), style)
 
     for idx, (t, sub) in enumerate(trend.groupby('topic', sort=True)):
         sub = sub.sort_values('period')
@@ -590,20 +598,22 @@ def plot_sentiment_trend(trend, names=None, key='net', ax=None, figsize=(8.0, 4.
         if not xs:
             continue
         name = names[int(t)] if names is not None else str(sub['name'].iloc[0])
-        color = cmap(idx % 10)
+        base_color, linestyle, marker = series[idx % len(series)]
+        color = cmap_obj(idx % 10) if cmap_obj is not None else base_color
         if rolling and int(rolling) > 1 and len(xs) >= int(rolling):
             # min_periods 取 1，端点只拿得到一侧的观测，允许它算，否则曲线两端
             # 各留一个空档，首期与末期的点孤零零挂在外面
             smooth = Series(ys).rolling(int(rolling), center=True,
                                         min_periods=1).mean()
-            ax.plot(smooth.index, smooth.to_numpy(), '-', linewidth=1.9, color=color,
+            ax.plot(smooth.index, smooth.to_numpy(), linestyle=linestyle,
+                    marker=marker, markersize=4.2, linewidth=1.9, color=color,
                     label=name, alpha=0.95, zorder=3)
             if show_points:
-                ax.plot(xs, ys, 'o', markersize=3.8, color=color, alpha=0.34,
-                        markeredgewidth=0, zorder=2)
+                ax.plot(xs, ys, linestyle='none', marker=marker, markersize=3.8,
+                        color=color, alpha=0.34, markeredgewidth=0, zorder=2)
         else:
-            ax.plot(xs, ys, 'o-', markersize=4.5, linewidth=1.6, color=color,
-                    label=name, alpha=0.92)
+            ax.plot(xs, ys, linestyle=linestyle, marker=marker, markersize=4.5,
+                    linewidth=1.6, color=color, label=name, alpha=0.92)
 
     ax.axhline(0, color=conf['muted'], linewidth=0.9, linestyle='--')
     ax.set_xticks(range(len(periods)))
@@ -634,6 +644,7 @@ def plot_polarization(profile, ax=None, figsize=(6.4, 4.4), label=True, lang=Non
     """
     plt = _plt()
     conf = _style.colors(style)
+    pos_c, neu_c, neg_c = _palette(style)
     sz = _size(fontsize)
     table = profile[profile['enough']].reset_index(drop=True)
     if len(table) == 0:
@@ -650,7 +661,7 @@ def plot_polarization(profile, ax=None, figsize=(6.4, 4.4), label=True, lang=Non
     # 按净情感排序后再画，相邻主题的标签上下交替，避免两点挨近时文字叠在一起
     table = table.sort_values('net').reset_index(drop=True)
     sizes = 40 + 260 * (table['n'] / max(float(table['n'].max()), 1e-9))
-    colors = [POS if v >= 0 else NEG for v in table['net']]
+    colors = [pos_c if v >= 0 else neg_c for v in table['net']]
     ax.scatter(table['net'], table['polar'], s=sizes, c=colors, alpha=0.78,
                edgecolors='white', linewidths=1.1, zorder=3)
 

@@ -116,7 +116,7 @@ def _wrap_label(text, width=7):
 
 def plot_radar(scores, dims=None, labels=None, ax=None, cmap=None,
                label_width=7, rpad=1.22, lang=None, style=None, fontsize=None,
-               figsize=None, dpi=None, title=None, fill=0.10, ncol=None):
+               figsize=None, dpi=None, title=None, fill=0.05, ncol=None):
     """多案例的构念画像。
 
     Parameters
@@ -177,12 +177,18 @@ def plot_radar(scores, dims=None, labels=None, ax=None, cmap=None,
         palette = plt.get_cmap(cmap).colors
     else:
         palette = list(cmap)
+    # 案例数多时颜色之外再错开线型与顶点标记，灰度打印仍能认出各案例
+    series = _style.series_styles(s.shape[0], style)
     for i in range(s.shape[0]):
         values = s[i].tolist()
         values += values[:1]
         name = labels[i] if labels is not None else 'case %d' % i
         color = palette[i % len(palette)]
-        ax.plot(angles, values, linewidth=1.6, label=str(name), color=color)
+        _, linestyle, marker = series[i % len(series)]
+        ax.plot(angles, values, linewidth=1.6, label=str(name), color=color,
+                linestyle=linestyle, marker=marker, markersize=4.2,
+                markerfacecolor=color, markeredgecolor='white',
+                markeredgewidth=0.6)
         ax.fill(angles, values, alpha=fill, color=color)
 
     ax.set_xticks(angles[:-1])
@@ -198,6 +204,11 @@ def plot_radar(scores, dims=None, labels=None, ax=None, cmap=None,
     ax.set_yticks(ticks)
     ax.set_yticklabels(['%.2f' % t for t in ticks], fontproperties=fp(sz['cbar']),
                        color=conf['faint'])
+    for lab in ax.get_yticklabels():
+        # 多条案例填充叠在一起时刻度数字会被底色吞掉，加同色底板保持可读
+        lab.set_bbox(dict(facecolor=conf['panel'], edgecolor='none',
+                          alpha=0.78, pad=0.8))
+        lab.set_zorder(6)
     ax.set_rlabel_position(90)
     ax.grid(color=conf['grid'], linewidth=0.7)
     # 极坐标默认那道黑外框比参考圆重得多，会抢走曲线，压成浅灰

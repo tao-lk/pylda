@@ -23,8 +23,8 @@ from .. import _style
 from .._draw import matrix_text_color
 
 # 分级配色，与 grade 的四个标签对应
-GRADE_COLOR = {'perfect': '#2E6B4F', 'good': '#6A9A5B',
-               'acceptable': '#C9A227', 'low': '#B0553F', '未分级': '#9A9A9A'}
+GRADE_COLOR = {'perfect': '#0072B2', 'good': '#56B4E9',
+               'acceptable': '#E69F00', 'low': '#D55E00', '未分级': '#9A9A9A'}
 
 _GRADE_KEY = ('perfect', 'good', 'acceptable', 'low')
 

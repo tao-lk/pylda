@@ -227,8 +227,10 @@ def plot_solution(result, conditions, outcome, ax=None, color=None, s=30,
             ax.figure.subplots_adjust(bottom=0.44)
 
     if labels:
-        ax.legend(prop=fp(sz['legend']), frameon=False, loc='upper left',
-                  bbox_to_anchor=(0.02, 0.99), handletextpad=0.4)
+        # 图例放在坐标区右下方，避开左上角的低一致性区提示文字
+        ax.legend(prop=fp(sz['legend']), frameon=False, loc='upper right',
+                  bbox_to_anchor=(0.99, -0.16), ncol=1,
+                  handletextpad=0.4, borderaxespad=0.0)
     if dpi:
         ax.figure.set_dpi(dpi)
     return ax

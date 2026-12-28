@@ -1872,7 +1872,7 @@ def plot_cube(coords, values_by_time, times=None, cmap='Viridis',
     lon = arr[:, 0]
     lat = arr[:, 1]
 
-    th = _th_values(theme, style, fontsize)
+    th = _th_values(None, style, fontsize)
     eff = _eff_scale(th)
     face = th['face']
     ink = th['ink']
@@ -1970,6 +1970,7 @@ def plot_cube(coords, values_by_time, times=None, cmap='Viridis',
                       fontproperties=_fp(lang, base * 0.8))
         ax.set_zlabel(z_label, color=ink,
                       fontproperties=_fp(lang, base * 0.8))
+        grid_color = _colors().to_hex(_blend_face(muted, 0.45, face))
         for axis in (ax.xaxis, ax.yaxis, ax.zaxis):
             axis.pane.set_facecolor(face)
             axis.pane.set_edgecolor(muted)

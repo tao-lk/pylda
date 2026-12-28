@@ -44,7 +44,11 @@ def _axis_name(value, key, lang=None):
 
 def plot_kscan(table, ax=None, pick=None, lang=None, style=None,
                fontsize=None, figsize=None, dpi=None):
-    """一致性曲线与困惑度曲线并排，两个量纲各占一条纵轴。
+    """一致性曲线与困惑度曲线上下分栏，共用主题数横轴。
+
+    两个量的单位和量级不同，共用一条纵轴会失真，左右双纵轴又会让两条
+    曲线的交叉位置随轴范围任意变化。默认画成上下两个共享横轴的面板；
+    传入现成 ax 时仍在该轴上兼容旧画法，不改变外部拼版。
 
     Parameters
     ----------
@@ -66,12 +70,44 @@ def plot_kscan(table, ax=None, pick=None, lang=None, style=None,
 
     conf = _style.colors(style)
     sz = _size(fontsize)
-    c1, c2 = conf['categorical'][3], conf['categorical'][2]
+    c1, c2 = conf['categorical'][0], conf['categorical'][3]
+    k = table['K'].to_numpy()
 
     if ax is None:
-        _, ax = plt.subplots(figsize=figsize or (6.8, 3.8),
-                             dpi=dpi or _style.cfg()['dpi'])
-    k = table['K'].to_numpy()
+        _, (ax, ax_p) = plt.subplots(
+            2, 1, sharex=True, figsize=figsize or (6.8, 4.9),
+            dpi=dpi or _style.cfg()['dpi'],
+            gridspec_kw={'height_ratios': [1.15, 1.0], 'hspace': 0.12})
+        ax.plot(k, table['coherence'].to_numpy(), 'o-', color=c1,
+                linewidth=conf['line_w'], markersize=4.8)
+        ax.set_ylabel(_style.t('assess.coherence', lang),
+                      fontproperties=_style.font(sz['axis']))
+        ax_p.plot(k, table['perplexity'].to_numpy(), 's--', color=c2,
+                  linewidth=conf['line_w'], markersize=4.8)
+        ax_p.set_ylabel(_style.t('assess.perplexity', lang),
+                        fontproperties=_style.font(sz['axis']))
+        ax_p.set_xlabel(_style.t('assess.k_axis', lang),
+                        fontproperties=_style.font(sz['axis']))
+        ax_p.xaxis.set_major_locator(MaxNLocator(integer=True))
+        if pick is not None:
+            for axis in (ax, ax_p):
+                axis.axvline(int(pick), color=conf['muted'],
+                             linestyle=(0, (2, 2)), linewidth=1)
+            ax.text(int(pick), 0.96, ' K=%d' % int(pick),
+                    transform=ax.get_xaxis_transform(), va='top',
+                    fontsize=sz['annot'], color=conf['ink'],
+                    fontproperties=_style.font(sz['annot']),
+                    bbox=dict(facecolor=conf['panel'], edgecolor='none', alpha=0.82))
+        for axis in (ax, ax_p):
+            for lab in list(axis.get_xticklabels()) + list(axis.get_yticklabels()):
+                lab.set_fontproperties(_style.font(sz['tick']))
+            axis.grid(True, linestyle=(0, (1, 3)), alpha=0.45, color=conf['faint'])
+            _style.decorate(axis, style, grid=False)
+        # 上图不重复写 K 刻度值，横轴语义由下方面板一次说明
+        ax.tick_params(axis='x', labelbottom=False)
+        ax._pylda_perplexity_ax = ax_p
+        return ax
+
     ax.plot(k, table['coherence'].to_numpy(), 'o-', color=c1, linewidth=conf['line_w'],
             markersize=4.5, label=_style.t('assess.coherence', lang))
     ax.set_xlabel(_style.t('assess.k_axis', lang), fontproperties=_style.font(sz['axis']))
@@ -96,7 +132,7 @@ def plot_kscan(table, ax=None, pick=None, lang=None, style=None,
                 transform=ax.get_xaxis_transform(), va='top',
                 fontsize=sz['annot'], color=conf['ink'],
                 fontproperties=_style.font(sz['annot']),
-                bbox=dict(facecolor='white', edgecolor='none', alpha=0.72))
+                bbox=dict(facecolor=conf['panel'], edgecolor='none', alpha=0.82))
 
     handles = ax.get_legend_handles_labels()[0] + ax2.get_legend_handles_labels()[0]
     labels = ax.get_legend_handles_labels()[1] + ax2.get_legend_handles_labels()[1]
@@ -120,6 +156,8 @@ def _quadrant_labels(ax, rows, x_cut, size=8):
     """
     if not len(rows):
         return
+    from matplotlib.transforms import Bbox
+
     mid = x_cut if x_cut is not None else float(np.nanmean(rows['x']))
     span = float(np.nanmax(rows['y']) - np.nanmin(rows['y']))
     band = 0.06 * span if np.isfinite(span) else 0.0
@@ -165,15 +203,26 @@ def _quadrant_labels(ax, rows, x_cut, size=8):
             out = int(round(9 * k)) if side else -int(round(9 * k))
             toward = 'left' if side else 'right'
             away = 'right' if side else 'left'
-            up = int(round(7 * k)) if not alt else -int(round(18 * k))
-            down = int(round(-13 * k)) if up > 0 else int(round(9 * k))
-            far = int(round(-26 * k)) if up > 0 else int(round(21 * k))
-            very = int(round(34 * k))
-            cands = [(out, up, toward), (-out, up, away),
-                     (out, down, toward), (-out, down, away),
-                     (out, far, toward), (-out, far, away),
-                     (out, very, toward), (-out, very, away),
-                     (0, 12, 'center'), (0, -16, 'center')]
+            # 相邻点上下交替时只是调整优先顺序，正负方向都要保留候选。
+            # 只给一个方向会在点密集处把标签推到邻居标签上，白底也盖不住错位。
+            up_first = 7 if not alt else -13
+            down_first = -13 if not alt else 7
+            cands = [(out, int(round(up_first * k)), toward),
+                     (-out, int(round(up_first * k)), away),
+                     (out, int(round(down_first * k)), toward),
+                     (-out, int(round(down_first * k)), away),
+                     (0, int(round(12 * k)), 'center'),
+                     (0, int(round(-16 * k)), 'center'),
+                     (out, int(round(22 * k)), toward),
+                     (-out, int(round(22 * k)), away),
+                     (out, int(round(-26 * k)), toward),
+                     (-out, int(round(-26 * k)), away),
+                     (0, int(round(27 * k)), 'center'),
+                     (0, int(round(-32 * k)), 'center'),
+                     (out, int(round(36 * k)), toward),
+                     (-out, int(round(36 * k)), away),
+                     (out, int(round(-40 * k)), toward),
+                     (-out, int(round(-40 * k)), away)]
             hit = None
             best_cost = None
             best_box = None
@@ -201,7 +250,10 @@ def _quadrant_labels(ax, rows, x_cut, size=8):
                 if cost == 0:
                     break
             if best_box is not None:
-                taken.append(best_box)
+                # 两个标签只隔一两像素时视觉上仍会连成一句话，已占位置
+                # 向外扩三像素再参与碰撞判断，给相邻标签留出明确空隙
+                taken.append(Bbox.from_extents(best_box.x0 - 3, best_box.y0 - 3,
+                                               best_box.x1 + 3, best_box.y1 + 3))
             if hit is not None and best_cost:
                 # 所有候选都有代价时压在最上层，白底盖住底下的点，至少不串位
                 hit.set_zorder(6)
@@ -246,12 +298,15 @@ def plot_quadrant(table, ax=None, label=True, colors=None, lang=None, style=None
 
     palette = colors or {
         '继续保持': conf['categorical'][0],
-        '急需改进': conf['categorical'][2],
+        '急需改进': conf['categorical'][3],
         '低优先': conf['muted'],
         '过度供给': conf['categorical'][1],
     }
+    # 颜色与标记同时编码象限，灰度打印或色觉异常时仍能靠形状区分
+    marks = {'继续保持': 'o', '急需改进': 'v', '低优先': 's', '过度供给': '^'}
     for q, sub in table.groupby('quadrant'):
-        ax.scatter(sub['x'], sub['y'], s=86, color=palette.get(q, conf['categorical'][3]),
+        ax.scatter(sub['x'], sub['y'], s=86, color=palette.get(q, conf['categorical'][0]),
+                   marker=marks.get(q, 'o'),
                    edgecolors='white', linewidths=0.9,
                    label=_quad_name(q, lang), zorder=3)
 
@@ -271,6 +326,9 @@ def plot_quadrant(table, ax=None, label=True, colors=None, lang=None, style=None
                 fontsize=sz['quad'], color=conf['faint'], zorder=1,
                 fontproperties=_style.font(sz['quad']))
 
+    # 先留出标签空间再排标签；顺序反过来时，右上方标签会因为贴到旧轴框
+    # 被所有候选位置判越界，最后只能压住相邻标签
+    ax.margins(x=0.18, y=0.16)
     if label:
         _quadrant_labels(ax, table.reset_index(drop=True), x_cut, size=sz['annot'])
 
@@ -280,8 +338,6 @@ def plot_quadrant(table, ax=None, label=True, colors=None, lang=None, style=None
                   fontproperties=_style.font(sz['axis']))
     for lab in list(ax.get_xticklabels()) + list(ax.get_yticklabels()):
         lab.set_fontproperties(_style.font(sz['tick']))
-    # 留出标签空间，点不会贴到边框
-    ax.margins(x=0.18, y=0.16)
     if grid:
         ax.grid(True, linestyle=(0, (1, 3)), alpha=0.45, color=conf['faint'])
     # 图例移到画布外，避免压住象限名与数据标签

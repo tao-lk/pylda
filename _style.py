@@ -47,10 +47,10 @@ _FONT_CACHE = {}
 # 配色。每个 style 给出主色序列、参考线与文字色、缺失格填充色
 STYLES = {
     'default': {
-        'seq': 'RdBu_r',
+        'seq': 'viridis',
         'div': 'RdBu_r',
-        'categorical': ('#2E6B4F', '#C9A227', '#B0553F', '#3B6EA5', '#7A5195',
-                        '#4C8C8C', '#8C6D46', '#5B5B5B'),
+        'categorical': ('#0072B2', '#E69F00', '#009E73', '#D55E00', '#CC79A7',
+                        '#56B4E9', '#F0E442', '#666666'),
         'ink': '#1A1A1A',
         'muted': '#8A8A8A',
         'faint': '#C8C8C8',
@@ -95,10 +95,10 @@ STYLES = {
         'line_w': 1.5,
     },
     'dark': {
-        'seq': 'RdBu_r',
+        'seq': 'viridis',
         'div': 'RdBu_r',
-        'categorical': ('#66C2A5', '#FC8D62', '#8DA0CB', '#E78AC3', '#A6D854',
-                        '#FFD92F', '#E5C494', '#B3B3B3'),
+        'categorical': ('#56B4E9', '#E69F00', '#009E73', '#D55E00', '#CC79A7',
+                        '#F0E442', '#0072B2', '#B3B3B3'),
         'ink': '#EAEAEA',
         'muted': '#A8A8A8',
         'faint': '#5A5A5A',
@@ -473,6 +473,22 @@ def colors(style=None):
     return STYLES.get(name, STYLES['default'])
 
 
+def series_styles(count, style=None):
+    """生成多条曲线共用的颜色、线型与标记组合。
+
+    颜色只承担一个维度，线型与标记同时错开，灰度打印或红绿色觉异常时
+    仍能靠形状认系列。同一张图里系列顺序固定，跨图同义系列才会同色。
+    """
+    conf = colors(style)
+    palette = conf['categorical']
+    dashes = ('-', '--', '-.', ':')
+    markers = ('o', 's', '^', 'D', 'v', 'P', 'X', '*')
+    return [(palette[i % len(palette)],
+             dashes[i % len(dashes)],
+             markers[i % len(markers)])
+            for i in range(int(count))]
+
+
 def lang_of(lang=None):
     """把语言参数归一成 zh 或 en。"""
     key = _norm_lang(lang) if lang is not None else _STATE['lang']
@@ -616,7 +632,7 @@ def decorate(ax, style=None, grid=None, spines=('top', 'right')):
 
 
 def colorbar(fig, mappable, ax=None, label=None, size=7, fraction=0.04,
-             pad=0.02, lang=None):
+             pad=0.02, lang=None, style=None):
     """统一色条：细长、字号小、标签可选中英。"""
     cb = fig.colorbar(mappable, ax=ax, fraction=fraction, pad=pad)
     cb.ax.tick_params(labelsize=size, length=2, width=0.6)
@@ -625,5 +641,5 @@ def colorbar(fig, mappable, ax=None, label=None, size=7, fraction=0.04,
     if label:
         cb.set_label(label, fontproperties=font(size + 0.5))
     cb.outline.set_linewidth(0.5)
-    cb.outline.set_edgecolor(colors()['faint'])
+    cb.outline.set_edgecolor(colors(style)['faint'])
     return cb
