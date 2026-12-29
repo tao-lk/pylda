@@ -66,6 +66,16 @@
 |---|---|---|
 | `ValueError: max() arg is an empty sequence` | 0.2.10 及更早的 QCA 支配消解缺陷 | 升到 0.2.11 以上 |
 | `ValueError` 提示锚点不严格递增 | 分位锚点撞在一起，或写反 | 先把列缩放到 0 到 1 再传固定锚点，或显式给 `anchors=` |
+| `ValueError: 变量体系未通过校验` | 缺结果变量、等级判据不全、切点或锚点不合规 | 按报错逐条改 `role`、`rubric`、`lexicon_cutpoints`、`anchors`；只查建议缺项时传 `strict=False` 看 `attrs['errors']` 与 `attrs['issues']` |
+| `以下变量没有词典词表` | 变量没有 `terms`，或覆盖时传了空列表 | 补 `terms`，或在 `lexicon_code` 传 `terms={'变量编号': [...]}` |
+| `词典切点需要 N 个` | 有序变量没有 `lexicon_cutpoints`，或覆盖数量不对 | 切点数量等于 `max_value - min_value`，严格递增正整数 |
+| 人工表 `ok=False` | 有漏填、重复、正等级缺证据、证据回原文失败或编码者不足 | 看 `missing`、`invalid`、`unverified`、`issues`；`manual_check` 只传人工表，不传三法合并长表 |
+| `模型编码有 N 条不合格，缺 M 个变量` | `strict=True` 时有非法条目或漏项 | 或传 `strict=False` 看 `invalid` 与 `missing`，修提示词或判据后再跑 |
+| 模型结果 `verified=False` | 模型给证据不在原文，或改写了原句 | 查 `evidence` 与原文，人工复核后再定稿；不要关闭 `verify` |
+| `以下变量没有校准锚点` | codebook 缺 `anchors` | 补三个严格递增锚点；只用人工编码也建议补齐，校准前必须有 |
+| `原始编码越界` 或 `必须是有限整数` | 原始矩阵不是 codebook 量程内的整数，或直接拿校准后矩阵再校准 | 从 `to_raw_matrix` 取原始矩阵，先冻结原始值再 `calibrate_coded` |
+| `avoid_half 不能仍取0.5` | 想把 0.5 替换成 0.5 | 传 `lower`、`upper` 或 0 到 1 之间非 0.5 的数值 |
+| 校准后仍有缺失 | 原始矩阵有平票或人工漏填，`calibrate_coded` 保留 NaN | 先处理复核队列，再显式补值或删例；不要直接拿含缺失表进真值表 |
 | 中间解退化成复杂解 | 没给 `directional` | 显式给方向性期望，`diagnostics.note` 会写明原因 |
 | 条件数超限 | 超过 10 个条件 | 合并或删条件，4 到 6 个是常见规模 |
 

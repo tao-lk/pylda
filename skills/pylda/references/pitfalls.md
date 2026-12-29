@@ -54,6 +54,14 @@
 
 - 锚点顺序是完全不隶属、交叉点、完全隶属，写反直接报错
 - 分位锚点在离散或大量取零的列上会撞在一起，锚点不严格递增就抛错。先把列缩放到 0 到 1 再传固定锚点可以绕开，但论文里要换回量表刻度
+- `codebook` 的结构错误与建议缺项分开：缺 outcome、无序变量缺等级判据、切点数不对、锚点不递增直接抛错；缺词表、排除项、正反例、锚点只写 `attrs['issues']`。`strict=False` 只延后跨行与结构校验，逐行字段解析错误仍然直接抛错
+- `lexicon_code` 只做字面匹配，不处理否定、反讽与隐含语义；长词优先、命中区间不复用，有序变量必须给与量程跨度等长的严格递增正整数切点
+- `manual_sheet` 是空白骨架。`manual_check` 要传人工表本身；把三法合并后的长表传进去会把非人工行记成 `issues`，导致 `ok=False`。人工表里的 `final`、`adjudicated`、`裁决` 等裁决者优先于独立编码者多数决
+- `to_raw_matrix` 平票默认留缺失并记 `attrs['ties']`，不随机取也不自动补零；补零或补其他值必须显式传 `fill`，补了多少格记 `attrs['filled']`。多个裁决者取值不一致也留缺失
+- `llm_code` 的证据必须回原文校验，找不到的标 `verified=False` 并留在长表进复核队列。零值证据可以留空，若模型给了原文否定句也照样回验；不要因为 `strict=True` 只查格式合格就跳过人工复核
+- `llm_coding_stability` 只有多轮才有稳定率，单轮整体是 NaN。`coding_review` 的 alpha 只算独立人工之间，机器对参照的一致率不是“准确率”，三种方法不合成总分
+- `calibrate_coded` 按 codebook 理论量程归一，不按样本极值归一；样本只观察到 1 和 2 时不会把有序量表 0 到 2 的交叉点 1 缩错。缺失保持 NaN，进 `truthtable` 前必须显式处理
+- `avoid_half` 默认 None，`calibrate` 与 `calibrate_frame` 旧行为不变，交叉点仍可能返回 0.5；只有显式传 `lower`、`upper` 或 0 到 1 之间的值时，才替换恰好 0.5 的格
 - `solution='intermediate'` 不给 `directional` 不报错，只在 `diagnostics.note` 写明并按复杂解处理，同时发 `RuntimeWarning`。要真中间解必须显式给方向性期望
 - 三种解的 pattern 顺序与条件表列序绑定。条件列改了顺序，pattern 的解读跟着变
 - 核心条件取简约解与中间解的交集，两者都要先算出来，不要只跑一种

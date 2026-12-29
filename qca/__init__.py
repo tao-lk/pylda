@@ -11,9 +11,25 @@ import 不受影响。
 """
 
 _EXPORTS = {
+    # 变量体系与编码
+    'codebook': '_codebook',
+    'make_coding_long': '_coding',
+    'lexicon_code': '_coding',
+    'manual_sheet': '_coding',
+    'manual_check': '_coding',
+    'to_raw_matrix': '_coding',
+    'CODING_COLUMNS': '_coding',
+    'METHODS': '_coding',
+    'build_coding_prompt': '_llm_coding',
+    'parse_coding_output': '_llm_coding',
+    'validate_coding_items': '_llm_coding',
+    'llm_code': '_llm_coding',
+    'llm_coding_stability': '_llm_coding',
+    'coding_review': '_review',
     # 校准
     'calibrate': '_calibrate',
     'calibrate_frame': '_calibrate',
+    'calibrate_coded': '_calibrate',
     # 必要性
     'necessity': '_necessity',
     # 真值表

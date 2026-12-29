@@ -26,7 +26,34 @@ def _logit(values):
     return np.log(v / (1.0 - v))
 
 
-def calibrate(x, anchors=None, method='direct'):
+def _half_replacement(avoid_half):
+    """把避开0.5的写法收成一个替换值。None表示保持原行为。"""
+    if avoid_half is None or avoid_half is False:
+        return None
+    if isinstance(avoid_half, str):
+        text = avoid_half.strip().lower()
+        if text in ('lower', 'low', 'below'):
+            return 0.499
+        if text in ('upper', 'high', 'above'):
+            return 0.501
+        try:
+            avoid_half = float(text)
+        except ValueError:
+            raise ValueError("avoid_half 只接受 None、lower、upper 或0到1之间的数值，收到 %r"
+                             % avoid_half)
+    try:
+        val = float(avoid_half)
+    except (TypeError, ValueError):
+        raise ValueError("avoid_half 只接受 None、lower、upper 或0到1之间的数值，收到 %r"
+                         % (avoid_half,))
+    if not np.isfinite(val) or val <= 0.0 or val >= 1.0:
+        raise ValueError('avoid_half 数值必须在0到1之间，收到 %r' % (avoid_half,))
+    if abs(val - 0.5) < 1e-12:
+        raise ValueError('avoid_half 不能仍取0.5')
+    return val
+
+
+def calibrate(x, anchors=None, method='direct', avoid_half=None):
     """把原始值校准成 0 到 1 的模糊集隶属度。
 
     Parameters
@@ -40,6 +67,10 @@ def calibrate(x, anchors=None, method='direct'):
         缺省 0.5。
     method : {'direct', 'crisp'}
         direct 是模糊集三锚点校准，crisp 是二分阈值。
+    avoid_half : None, str or float
+        是否处理恰好等于0.5的隶属度。None保持原行为，lower把0.5替换为
+        0.499，upper替换为0.501，也可给0到1之间的具体数值。只替换严格
+        等于0.5的值，不改变其他案例。
 
     Returns
     -------
@@ -61,11 +92,13 @@ def calibrate(x, anchors=None, method='direct'):
     if values.size == 0:
         raise ValueError('输入为空')
 
+    half_to = _half_replacement(avoid_half)
     if method == 'crisp':
         thr = 0.5 if anchors is None else float(anchors)
         out = (values >= thr).astype(float)
         result = pd.Series(out, index=index, name=name)
-        result.attrs.update({'method': 'crisp', 'anchors': (thr,), 'scaled': False})
+        result.attrs.update({'method': 'crisp', 'anchors': (thr,), 'scaled': False,
+                             'avoid_half': half_to})
         return result
 
     scaled = False
@@ -111,6 +144,8 @@ def calibrate(x, anchors=None, method='direct'):
     lower = 0.5 - 0.5 * (lc - lv) / (lc - ln)
     out = np.where(lv >= lc, upper, lower)
     out = np.clip(out, 0.0, 1.0)
+    if half_to is not None:
+        out = np.where(np.isclose(out, 0.5, rtol=0.0, atol=1e-12), half_to, out)
 
     result = pd.Series(out, index=index, name=name)
     result.attrs.update({
@@ -119,11 +154,12 @@ def calibrate(x, anchors=None, method='direct'):
         'anchors_original': anchors_original,
         'scaled': scaled,
         'scale_range': (lo, hi) if scaled else (float(values.min()), float(values.max())),
+        'avoid_half': half_to,
     })
     return result
 
 
-def calibrate_frame(frame, anchors=None, method='direct', inplace=False):
+def calibrate_frame(frame, anchors=None, method='direct', inplace=False, avoid_half=None):
     """逐列校准一张条件表。
 
     ``anchors`` 可以是一个三元组，所有列共用；也可以是 ``{列名: 三元组}``，
@@ -144,10 +180,82 @@ def calibrate_frame(frame, anchors=None, method='direct', inplace=False):
             a = anchors[list(target.columns).index(col)]
         else:
             a = anchors
-        calibrated = calibrate(target[col], anchors=a, method=method)
+        calibrated = calibrate(target[col], anchors=a, method=method, avoid_half=avoid_half)
         target[col] = calibrated.to_numpy()
         used[col] = calibrated.attrs.get('anchors')
 
     target.attrs['calibration'] = used
     target.attrs['method'] = method
+    target.attrs['avoid_half'] = _half_replacement(avoid_half)
     return target
+
+
+def calibrate_coded(raw, book, avoid_half=None):
+    """按codebook里逐变量登记的锚点校准原始编码矩阵。
+
+    原始矩阵应当来自 to_raw_matrix。缺失值不会被填补，校准后仍为NaN，
+    进入truthtable前必须显式处理。缺锚点直接报错，不用样本分位顶替。
+
+    有界量表按codebook的理论量程归一，不按样本最小最大值归一。否则
+    0到2的有序量表若样本只观察到1和2，锚点1会被样本缩放成0，交叉点
+    含义整体错位。计数变量量程无上界，用锚点与观察极值的并集作临时
+    量程，报告里保留原始锚点与缩放后锚点。
+    """
+    from ._codebook import _coerce_codebook, var_range
+
+    book = _coerce_codebook(book)
+    if not isinstance(raw, pd.DataFrame):
+        raise TypeError('raw 需要案例乘变量的 DataFrame，收到 %r' % type(raw).__name__)
+    var_ids = book['var_id'].tolist()
+    missing_cols = [v for v in var_ids if v not in raw.columns]
+    if missing_cols:
+        raise ValueError('原始矩阵缺变量列：%s' % '、'.join(missing_cols))
+    anchors = book.attrs.get('anchors') or {}
+    no_anchor = [v for v in var_ids if anchors.get(v) is None]
+    if no_anchor:
+        raise ValueError('以下变量没有校准锚点，先在 codebook 里补 anchors：%s'
+                         % '、'.join(no_anchor))
+
+    out = pd.DataFrame(index=raw.index, columns=var_ids, dtype=float)
+    used = {}
+    scaled_used = {}
+    for _, r in book.iterrows():
+        vid = r['var_id']
+        vals = raw[vid].astype(float)
+        nonnull = vals.dropna()
+        if not np.isfinite(nonnull.to_numpy()).all() or (nonnull % 1 != 0).any():
+            raise ValueError('%s 的原始编码必须是有限整数' % vid)
+        a = tuple(float(x) for x in anchors[vid])
+        lo, hi = var_range(book, vid)
+        if (nonnull < lo).any() or (hi is not None and (nonnull > hi).any()):
+            raise ValueError('%s 的原始编码越界，允许范围 %d 到 %s'
+                             % (vid, lo, '不限' if hi is None else hi))
+        if hi is not None:
+            span = float(hi - lo)
+            if span <= 0:
+                raise ValueError('%s 的理论量程无效' % vid)
+            sv = (vals - lo) / span
+            sa = tuple((x - lo) / span for x in a)
+        else:
+            finite = vals.dropna()
+            vmin = float(finite.min()) if len(finite) else a[0]
+            vmax = float(finite.max()) if len(finite) else a[2]
+            base = min(vmin, a[0])
+            top = max(vmax, a[2])
+            span = top - base if top > base else 1.0
+            sv = (vals - base) / span
+            sa = tuple((x - base) / span for x in a)
+        calibrated = calibrate(sv, anchors=sa, avoid_half=avoid_half)
+        out[vid] = calibrated.to_numpy()
+        used[vid] = a
+        scaled_used[vid] = sa
+
+    out.attrs['calibration'] = used
+    out.attrs['calibration_scaled'] = scaled_used
+    out.attrs['method'] = 'direct'
+    out.attrs['avoid_half'] = _half_replacement(avoid_half)
+    out.attrs['schema_hash'] = book.attrs.get('schema_hash')
+    out.attrs['condition_ids'] = list(book.attrs.get('condition_ids', []))
+    out.attrs['outcome'] = book.attrs.get('outcome')
+    out.attrs['missing'] = int(raw[var_ids].isna().sum().sum())
+    return out
