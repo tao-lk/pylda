@@ -1,6 +1,6 @@
 ---
 name: pylda
-version: 0.2.39
+version: 0.2.40
 display_name: 主题建模与分析
 display_name_en: Topic Modeling and Analysis
 description: LDA主题建模与主题分析全流程。做LDA建模、主题词表、文档主题分布、主题相似度、层次聚类、文档分布、主题演变、词云、共现网络、主题评价与排序、指标融合诊断、主题情感结构与演化、构念映射、模糊集组态分析、政策文本PMC指数与曲面、文本地理空间统计，或统一调整出图语言、字体、字号、配色与尺寸时用pylda。已装gensim的项目改import即可复用。凡是用户提到pylda、pylda-topic、主题模型出图、LDAvis、主题图谱、QCA组态、fsQCA、主题情感、构念效度、PMC指数、政策文本编码、空间自相关与热点分析，都先读本文件
@@ -40,9 +40,10 @@ description_en: End-to-end LDA topic modeling and topic analysis. Covers corpus 
 | BERTopic、Top2Vec、大模型聚类结果 | 评价、情感、地理、QCA | 第七节，先整理成矩阵 |
 | 文档主题矩阵 + 情感标签 | 排序、融合诊断、情感结构 | 第八节 |
 | 主题词 + 理论量表 | 构念得分、案例画像 | 第九节 |
-| 条件变量 + 结果变量 | 必要性、真值表、三种解 | 第十节 |
-| 政策文本全文 + 自建维度表 | 二值编码、指数、九维曲面 | 第十一节 |
-| 经纬度 + 主题或情感 | 空间自相关、热点、核密度 | 第十二节 |
+| 原始文本 + fsQCA变量体系 | 原始量表编码、信度、复核 | 第十一节 |
+| 条件变量 + 结果变量 | 必要性、真值表、三种解 | 第十一节 |
+| 政策文本全文 + 自建维度表 | 二值编码、指数、九维曲面 | 第十二节 |
+| 经纬度 + 主题或情感 | 空间自相关、热点、核密度 | 第十三节 |
 | 要改中英文、字体、字号、配色、画布尺寸 | 统一主题设置 | 第三节 |
 | 只想知道某个函数怎么传参 | 参数与返回结构 | 按函数名搜本文，或读 `references/plots.md` |
 
@@ -52,6 +53,7 @@ description_en: End-to-end LDA topic modeling and topic analysis. Covers corpus 
 - 本包不做地理编码。经纬度必须由外部给出，`geo` 只负责落单元与统计
 - 本包不做深度学习主题模型。BERTopic 那类结果只能接进来做后续分析
 - `pmc` 不做维度自动发现、不做加权、不内置网络调用。维度是理论选择，等权是原模型口径，LLM 只接受调用者给的可调用对象
+- `qca` 的编码层只输出原始量表整数，不输出模糊隶属度，也不把词典、人工、LLM 三种结果加权合成。包内不发网络请求，`llm_code` 只接受调用者给的 `backend`
 
 ## 二、安装与版本核对
 
@@ -641,6 +643,59 @@ pars = qca.minimize(cond, out, freq=1, incl=0.85, solution='parsimonious')
 core = qca.core_conditions(pars, inter)
 ```
 
+### 11.1 内容分析编码层
+
+fsQCA 的编码与校准分两层。`codebook` 定义原始量表，词典法、人工编码、LLM 编码只往长表写原始整数与证据，校准另由 `calibrate_coded` 完成。
+
+```python
+import pandas as pd
+from pylda import qca
+
+book = qca.codebook({
+    'digital': {
+        'role': 'condition', 'kind': 'ordinal', 'max_value': 2,
+        'definition': '数字化建设推进程度',
+        'rubric': {0: '未涉及', 1: '单点应用', 2: '系统部署'},
+        'terms': ['数字化', '数字平台'], 'excludes': ['仅提信息化规划'],
+        'example_high': '建设统一数字平台', 'example_low': '未涉及数字化',
+        'lexicon_cutpoints': (1, 2), 'anchors': (0, 1, 2),
+    },
+    'performance': {
+        'role': 'outcome', 'kind': 'ordinal', 'max_value': 2,
+        'definition': '绩效目标明确程度',
+        'rubric': {0: '未提绩效', 1: '有要求无量化', 2: '有量化指标'},
+        'terms': ['绩效'], 'example_high': '满意度提升至95%',
+        'example_low': '未提绩效', 'lexicon_cutpoints': (1, 2),
+        'anchors': (0, 1, 2),
+    },
+})
+lex = qca.lexicon_code(texts, book)
+man = qca.manual_sheet(book, list(texts), coders=('h1', 'h2'))
+# 人工填完 raw_value 与 evidence 后
+chk = qca.manual_check(man, book, texts=texts)
+llm = qca.llm_code(texts, book, backend, runs=2, verify=True)
+long = pd.concat([lex['long'], man, llm['long']], ignore_index=True)
+review = qca.coding_review(long, book, reference='manual')
+raw = qca.to_raw_matrix(long, book, method='manual')
+cal = qca.calibrate_coded(raw, book, avoid_half='lower')
+cond = cal[book.attrs['condition_ids']]
+out = cal[book.attrs['outcome']]
+```
+
+口径要点：
+
+- codebook 必须恰好一个 `outcome`，至少一个 `condition`，条件不超过 10 个；`kind` 只接受 `binary`、`ordinal`、`count`。有序变量必须有 `max_value` 与覆盖全部等级的 `rubric`，`anchors` 严格递增，`lexicon_cutpoints` 长度等于量程跨度且为严格递增正整数
+- 结构性错误抛 `ValueError`；缺词表、排除项、正反例、锚点写进 `book.attrs['issues']`，只用人工编码时不必强填词典。`book.attrs['schema_hash']` 绑定变量定义与量表，跨批次比较前先核对
+- 长表列为 `qca.CODING_COLUMNS`，`method` 取 `lexicon`、`manual`、`llm`，`raw_value` 是原始量表上的可空整数，没有模糊隶属度列
+- 词典法做 NFKC 归一、空白折叠、长词优先、占用区间不复用、英文数字边界检查；二值记命中，计数记非重叠次数，有序按切点映射。不处理否定、反讽与隐含语义
+- `manual_sheet` 按编码者分开生成空白骨架，`manual_check` 检查重复、缺行、未填、正等级缺证据、证据回原文与编码者数。`final`、`adjudicated`、`adjudicator`、`referee`、`裁决`、`终审` 是裁决者，收矩阵时优先
+- `llm_code` 调 `build_coding_prompt` 让模型只输出原始整数与逐字证据；`parse_coding_output` 解析代码围栏与裸数组，`validate_coding_items` 查未知编号、重复、非整数、越界、正等级缺证据、置信度。`strict=True` 时不合格或缺失变量直接抛错
+- 证据逐条回原文校验，找不到的标 `verified=False` 并写进 `note`，记录保留在长表并进复核队列。零值证据可空，若给了原文否定表述也回验；编造的证据会被标出
+- `llm_coding_stability` 只在同一格多轮采样时算稳定率，单轮整体稳定率是 NaN，不是 1.0
+- `coding_review` 只对独立人工编码者算内部 alpha，二值与有序用 ordinal 距离，计数用 interval 距离，默认排除裁决者；机器对参照报精确一致率、相差不超过 1 比例、MAE、偏差、一致性 alpha，二值另报精确率、召回率、F1。复核队列汇总缺失、人工不一致、机器分歧、模型多轮不稳、证据未校验、置信度低与平票
+- `to_raw_matrix` 对多编码者或多轮取多数决，平票留缺失并记入 `attrs['ties']`；`fill` 缺省不补，显式补值记 `attrs['filled']`
+- `calibrate_coded` 按 codebook 锚点校准：有界量表按理论量程归一，不按样本极值归一；计数变量用锚点与观察极值的并集。缺失保持 NaN，进真值表前先处理。`avoid_half` 默认 None 保持旧行为，取 `lower`/`upper` 或 0 到 1 之间具体值时只替换恰好 0.5 的格
+
 标准流程：
 
 1. 定条件与结果。结果不能由条件线性合成，案例数至少是条件数的四倍
@@ -831,7 +886,7 @@ fig, ax = geo.plot_choropleth(table, units, 'topic_0', annotate=True)
 - 排序报告要给三指标原值、权重、归一化方法与扰动区间
 - 融合结论要分两句：前提是否满足，满足的部分排序是否稳
 - 情感报告要写明极性来源与中性带，软硬权重不能混
-- QCA 报告要给三种解、核心条件、每组态的一致性与 PRI、频次阈值
+- QCA 报告要给三种解、核心条件、每组态的一致性与 PRI、频次阈值；用了编码层时另报 codebook 哈希、三法覆盖率、人工内部 alpha、证据未校验格数与复核队列处理结果
 - PMC 报告要给变量表全文、三种方法各自覆盖率、合并规则、缺失格数与处理方式、分级阈值与维度数
 - 地理报告要写单元数、权重构造、是否行标准化、置换次数、边界来源与审图号
 
@@ -844,6 +899,8 @@ fig, ax = geo.plot_choropleth(table, units, 'topic_0', annotate=True)
 - import 时会把本 skill 同步到 `~/.agents/skills/pylda`，设环境变量 `PYLDA_NO_SKILL=1` 可关闭。同步判据只有版本号，改了 SKILL.md 但没升版本时，已装同版本的机器不会覆盖，需要 `pylda._skill_install.install(pylda.__version__, force=True)` 重写
 - 主题层只改自己的状态，不动 `rcParams`。想让第三方库的图也跟着变字体，要自己设 `rcParams`，不要指望 `set_theme`
 - `pmc` 的缺失一路保留到指数层。看到 `complete=False` 先查是哪些格没编码，不要直接拿指数排序
+- `qca` 编码层不要把 LLM 输出的原始等级直接当模糊隶属度，也不要把 `verified=False` 的证据格静默用于定稿。先复核，再用 `to_raw_matrix` 冻结原始值，最后 `calibrate_coded`
+- `calibrate_coded` 不能用样本最小最大值代替 codebook 理论量程，否则样本只观察到部分等级时交叉点会错位；`avoid_half` 默认不改旧行为，需要避开 0.5 时显式传
 
 ## 十七、端到端最小示例
 

@@ -10,7 +10,7 @@
 
 除包名外，模块路径、类名、方法签名、参数默认值、属性与数值行为均与gensim一致，既有代码仅需将`gensim`替换为`pylda`，其余部分无需改动。可视化独立为`pylda.vis`，`import pylda.vis`不再加载pyLDAvis。
 
-包版本由`pylda.__version__`给出，与上游4.4.0解耦，按本包节奏递增，当前为0.2.39。`utils.gensim_version`为同值别名，名称沿用上游，不作改动。
+包版本由`pylda.__version__`给出，与上游4.4.0解耦，按本包节奏递增，当前为0.2.40。`utils.gensim_version`为同值别名，名称沿用上游，不作改动。
 
 ![主题气泡图](https://raw.githubusercontent.com/tao-lk/pylda/main/images/bubble.png)
 
@@ -63,7 +63,7 @@
 - `geo`把文档级主题分布落到空间单元，做Moran、Gi\*、核密度、时空聚类与静态、交互、三维三类出图
 - `assess`把主题分布与情感标签交叉成R、P、F三项指标，做加权排序、权重扰动、融合前提诊断、重要性绩效象限与K值扫描；情感层另有主题构成、卡方差异、极化度、时间演化与六张配套图，连续情感分的区间统一与分布拟合也在这里
 - `construct`用种子词典把主题映射到理论构念，输出文档级与案例级得分、覆盖率与映射质量诊断
-- `qca`提供模糊集三锚点校准、必要性检验、真值表与复杂解、中间解、简约解三种布尔最小化，行为与R语言QCA包对齐
+- `qca`提供fsQCA内容分析编码层与模糊集组态分析：变量体系校验、词典法、人工编码、大模型编码三法同表，证据回原文校验、多轮稳定率、人工信度与机器对照复核队列，再进入三锚点校准、必要性检验、真值表与复杂解、中间解、简约解三种布尔最小化，行为与R语言QCA包对齐
 - `pmc`做政策文本的PMC指数模型：变量表校验、词典法、人工表、LLM编码三法同表，一级得分、指数、分级、3×3方阵与曲面、信度与复核队列；三种编码法可单用也可合并，出图七张
 
 ## 包结构
@@ -845,11 +845,82 @@ pars_sol = qca.minimize(cond, out, freq=1, incl=0.9, solution='parsimonious')
 core = qca.core_conditions(pars_sol, inter_sol)
 ```
 
+### 内容分析编码层
+
+fsQCA进入校准之前先要在原始量表上编码。`qca`把这一步独立出来：`codebook`定义变量、角色、量表范围、等级判据、词典与校准锚点；词典法、人工编码、大模型编码只往同一张长表写原始整数与证据，不直接输出0到1隶属度。原始值矩阵先冻结，再由`calibrate_coded`按codebook锚点校准。
+
+```python
+import pandas as pd
+from pylda import qca
+
+book = qca.codebook({
+    "digital": {
+        "role": "condition", "kind": "ordinal", "max_value": 2,
+        "definition": "数字化建设推进程度",
+        "rubric": {0: "未涉及", 1: "单点应用", 2: "系统部署"},
+        "terms": ["数字化", "数字平台"], "excludes": ["仅提信息化规划"],
+        "example_high": "建设统一数字平台", "example_low": "未涉及数字化",
+        "lexicon_cutpoints": (1, 2), "anchors": (0, 1, 2),
+    },
+    "coordination": {
+        "role": "condition", "kind": "binary",
+        "definition": "是否建立跨部门协同机制",
+        "excludes": ["独立推进"], "example_high": "建立跨部门协同机制",
+        "example_low": "各部门独立推进", "anchors": (0, 0.5, 1),
+    },
+    "performance": {
+        "role": "outcome", "kind": "ordinal", "max_value": 2,
+        "definition": "绩效目标明确程度",
+        "rubric": {0: "未提绩效", 1: "有要求无量化", 2: "有量化指标"},
+        "terms": ["绩效"], "example_high": "满意度提升至95%",
+        "example_low": "未提绩效", "lexicon_cutpoints": (1, 2),
+        "anchors": (0, 1, 2),
+    },
+})
+
+lex = qca.lexicon_code(texts, book)
+man = qca.manual_sheet(book, list(texts), coders=("h1", "h2"))
+# 人工填完 raw_value 与 evidence 后
+chk = qca.manual_check(man, book, texts=texts)
+llm = qca.llm_code(texts, book, backend, runs=2, temperature=0.0, verify=True)
+long = pd.concat([lex["long"], man, llm["long"]], ignore_index=True)
+
+review = qca.coding_review(long, book, reference="manual")
+raw = qca.to_raw_matrix(long, book, method="manual")
+cal = qca.calibrate_coded(raw, book, avoid_half="lower")
+cond = cal[book.attrs["condition_ids"]]
+out = cal[book.attrs["outcome"]]
+```
+
+`backend`由调用者提供，签名是`backend(messages, temperature=..., json_mode=...)`，返回模型回复字符串或结构化对象；包内不发网络请求，不保管凭据。`texts`是按案例组织的字典或文本序列。
+
+口径与边界：
+
+- codebook列顺序固定为`var_id`、`var_name`、`role`、`kind`、`min_value`、`max_value`、`definition`、`rubric`、`terms`、`excludes`、`example_high`、`example_low`、`lexicon_cutpoints`、`anchors`、`notes`。`role`只接受`condition`与`outcome`，必须恰好一个结果变量、至少一个条件变量、条件数不超过10。`kind`只接受`binary`、`ordinal`、`count`。有序变量必须给`max_value`与覆盖全部等级的`rubric`；`anchors`必须严格递增；`lexicon_cutpoints`只用于有序变量，长度等于`max_value - min_value`，取值严格递增正整数
+- 结构性错误直接抛错，缺少词典词表、排除项、正反例或锚点这类建议性缺项写入`book.attrs["issues"]`，不阻止只用人工编码的流程。`book.attrs["schema_hash"]`绑定变量定义、量表、判据、词典、示例与锚点，用来核对跨批次编码是否同一套体系
+- 长表固定使用`qca.CODING_COLUMNS`，`method`取`lexicon`、`manual`、`llm`，`raw_value`是原始量表上的可空整数，证据、定位、是否回验、置信度与备注都保留。长表不存模糊隶属度，避免把校准选择混进编码环节
+- 词典法先做NFKC归一与空白折叠，大小写可忽略，长词优先，已占用字符区间不再复用，英文与数字词要求两侧不是字母或数字。二值变量按是否命中记0或1，计数变量记非重叠命中次数，有序变量按`lexicon_cutpoints`映射等级。词典只做字面匹配，不处理否定、反讽与隐含语义，零命中和词表命中明细要回去看判据
+- 人工表由`manual_sheet`按编码者分开生成，初始值留空；`manual_check`检查重复、缺行、未填、正等级缺证据、文本证据回原文与编码者数。人工表里的`final`、`adjudicated`、`adjudicator`、`referee`、`裁决`、`终审`作为裁决者，收矩阵时优先于独立编码者多数决
+- 模型编码用`build_coding_prompt`拼四段提示，模型只输出原始整数与逐字证据。`parse_coding_output`容忍代码围栏、裸数组与前后说明；`validate_coding_items`拒绝未知编号、重复编号、非整数、越界值、正等级缺证据与越界置信度，`strict=True`时不合格或缺失变量直接抛错
+- 证据回原文在`llm_code`内完成，支持`verify=True`。原文找不到的证据标`verified=False`并在`note`写明，记录仍留在长表里进复核队列，不静默丢弃。零值证据可以留空，若模型给了原文否定表述也照样回验，编造的证据会被标出
+- 多轮采样才能测稳定率，`llm_coding_stability`按案例乘变量报多数值、多数占比、不同取值数、极差、平均绝对偏差与稳定/不稳定标记。单轮结果的整体稳定率记NaN并提示未测，不用1.0冒充稳定
+- `coding_review`不做三法加权合成。人工内部信度只对独立人工编码者计算，按变量调用Krippendorff alpha，二值与有序变量用ordinal距离，计数变量用interval距离，默认排除裁决者。机器对参照报精确一致率、相差不超过1的比例、平均绝对误差、偏差方向与一致性alpha，二值变量另报精确率、召回率与F1
+- 复核队列汇总人工缺失、人工不一致、参照缺失、词典缺失、人工与词典不一致、模型缺失、模型多轮不一致、稳定率低、证据未校验、置信度低、人工与模型不一致、词典与模型不一致与模型多数决平票，分high与medium优先级。取哪套原始值由研究者按复核结果决定
+- `to_raw_matrix`按案例乘变量收矩阵。同一格多位编码者或多轮采样按多数决，平票留缺失并记入`attrs["ties"]`；`fill`缺省保留缺失，显式填值必须落在对应变量量程内，补了多少格记在`attrs["filled"]`
+- `calibrate_coded`按codebook逐变量锚点校准。有界量表按codebook的理论量程归一，不按样本最小最大值归一，避免样本只观察到1和2时把交叉点1整体错位；无上界计数变量用锚点与观察极值的并集作临时量程，原始锚点与缩放后锚点都记在attrs。缺失保持NaN，进入`truthtable`前必须显式处理
+- `avoid_half`是显式选择项，默认不改`calibrate`与`calibrate_frame`旧行为，交叉点仍可能返回0.5。取`lower`把恰好0.5替换为0.499，取`upper`替换为0.501，也可传0到1之间的具体值，结果attrs记录实际替换值
+
 ### 公开函数
 
 | 环节 | 函数 |
 |---|---|
-| 校准 | `calibrate`、`calibrate_frame` |
+| 变量体系与长表 | `codebook`、`make_coding_long`、`CODING_COLUMNS`、`METHODS` |
+| 词典法 | `lexicon_code` |
+| 人工编码 | `manual_sheet`、`manual_check` |
+| 大模型编码 | `build_coding_prompt`、`parse_coding_output`、`validate_coding_items`、`llm_code`、`llm_coding_stability` |
+| 复核 | `coding_review` |
+| 原始矩阵 | `to_raw_matrix` |
+| 校准 | `calibrate`、`calibrate_frame`、`calibrate_coded` |
 | 必要性 | `necessity` |
 | 真值表 | `truthtable` |
 | 布尔最小化 | `minimize`、`core_conditions`、`solution_membership` |
@@ -858,6 +929,7 @@ core = qca.core_conditions(pars_sol, inter_sol)
 ### 数值口径
 
 - 直接校准走Ragin 2008的三锚点法，在对数几率尺度上以交叉点为0.5分段线性接1与0，与R语言QCA包的`calibrate`默认行为一致。缺省锚点取样本的5、50、95分位数
+- `calibrate_coded`按codebook量表的理论量程归一，再套用各变量锚点；计数变量量程无上界，用锚点与观察极值的并集归一。`avoid_half`默认None，保持交叉点0.5的旧行为，取`lower`或`upper`时只替换严格等于0.5的隶属度
 - 必要条件一致性为`Σmin(X,Y)/ΣX`，覆盖度为`Σmin(X,Y)/ΣY`，`RoN`为`Σ(1-X)/Σ(1-min(X,Y))`。`RoN`低说明条件接近恒为1，一致性过得去但没解释力
 - 真值表的组态隶属度取该组案例各条件的最小值，不是先把案例二分化再算
 - 复杂解只用赋值为1的观察组态；简约解把全部未观察组态当无关项；中间解只纳入与方向性期望兼容的余项
@@ -1062,9 +1134,9 @@ queue = pmc.review_queue(long, schema=schema)  # 需要人读原文的格子
 python -m pytest test -q
 ```
 
-`test`目录为移植自gensim的官方LDA测试，仅改导入路径，覆盖训练、推理、增量更新、序列化、多核与一致性；`test_api_compat.py`逐模块核对公开名字集合、签名、成员与基类，并确认导入pylda不加载gensim。新包另有`test_geo.py`、`test_assess.py`、`test_construct.py`、`test_qca.py`、`test_pmc.py`、`test_views.py`。
+`test`目录为移植自gensim的官方LDA测试，仅改导入路径，覆盖训练、推理、增量更新、序列化、多核与一致性；`test_api_compat.py`逐模块核对公开名字集合、签名、成员与基类，并确认导入pylda不加载gensim。新包另有`test_geo.py`、`test_assess.py`、`test_construct.py`、`test_qca.py`、`test_qca_coding.py`、`test_pmc.py`、`test_views.py`。
 
-本机235项通过，约146秒。全量像卡住是因为`ensemblelda`三条用例连续占约70秒、`multiprocessing`按逻辑核拉起子进程各自重导入依赖，`-q`期间无输出。想要更快的反馈可加：
+本机当前完整套件收集303项，近期实测`qca`、`test_qca_coding.py`、`pmc`与`test_api_compat.py`四组合计95项全部通过。全量像卡住是因为`ensemblelda`三条用例连续占约70秒、`multiprocessing`按逻辑核拉起子进程各自重导入依赖，`-q`期间无输出。想要更快的反馈可加：
 
 ```bash
 $env:OMP_NUM_THREADS=4; $env:NUMBA_NUM_THREADS=4
@@ -1118,6 +1190,8 @@ python -m pytest test -q -p no:cacheprovider -k "not multiprocessing"
 - 补充视图的框选与缩放只影响当前页签，切换页签不会复位
 - 情感分布拟合只支持连续分布，离散分布显式拒绝；样本少于20条时结论只作参考
 - 五个分析包的图都是静态matplotlib，交互与三维只在`geo`里提供
+- `qca`的编码层只接受`binary`、`ordinal`、`count`三种原始量表，不把三种编码法加权合成为一个分数，也不替研究者决定采用哪套原始值。大模型编码需要调用者传入`backend`，包内不发网络请求也不保管凭据；证据未回验或多轮不稳的格子必须进入复核队列
+- `qca`的词典法只做字面匹配，不处理否定、反讽与隐含语义；`calibrate_coded`遇到缺失保留NaN，进入真值表前要显式补值或删例，不能把缺格自动当零
 - `pmc`的曲面要求九个一级变量、按列填充，八维或十维体系先用`plot_radar`或`plot_radar_compare`看形状，或按零方差规则删并后再进曲面；十维体系可把九个可视化维度传给`order`、全部维度传给`total_order`，让隐藏维度仍计入指数；曲面是描述性呈现，凹陷面积与体积都不作统计量
 - `pmc`的词典法只做字面匹配，不做同义扩展与句法分析；LLM编码的结果未过证据回原文校验就不可用于报告
 - `pmc`不自带模型调用，`llm_encode`需要调用者传入`backend`，包不保管凭据
